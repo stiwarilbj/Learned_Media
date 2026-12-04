@@ -1,0 +1,31 @@
+html:has(.project-lab-learning),
+body:has(.project-lab-learning) {
+  overflow-x: clip;
+}
+
+.project-lab-learning > [data-project-lab-embed] {
+  position: sticky;
+  inset-block-start: 0;
+  min-block-size: var(--nav-height, 54px);
+  background-color: #cfe2ff;
+  z-index: 2;
+}
+
+.project-lab-fallback {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: clamp(1rem, 3vw, 3rem);
+  min-block-size: var(--nav-height, 54px);
+  color: #1b242d;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.project-lab-learning .top-navigation {
+  top: var(--nav-height, 54px);
+}
+
+.project-lab-learning .video-tabs {
+  top: calc(68px + var(--nav-height, 54px));
+  scroll-margin-top: calc(78px + var(--nav-height, 54px));
+}
