@@ -1,4 +1,4 @@
-.project-lab-learning {
+:root:has(.project-lab-learning) {
   --project-lab-header-height: var(--nav-height, 54px);
 }
 
