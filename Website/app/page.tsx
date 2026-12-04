@@ -574,6 +574,7 @@ export default function HomePage() {
   }, [clearTopicDetourStatusNotice, workspaceId]);
   const [toast, setToast] = useState("");
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const confirmationDialogRef = useRef<HTMLDialogElement>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [apiKey, setApiKey] = useState("");
   const [keysHydrated, setKeysHydrated] = useState(false);
@@ -1208,13 +1209,11 @@ export default function HomePage() {
   }, [confirmation]);
 
   useEffect(() => {
-    if (!confirmation) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeConfirmation();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [closeConfirmation, confirmation]);
+    const dialog = confirmationDialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [confirmation]);
 
   useEffect(() => () => {
     generationAbortController.current?.abort();
@@ -3806,17 +3805,25 @@ export default function HomePage() {
           {showGoToTop && <button type="button" className="go-to-top" onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }}>Go to top</button>}
         </div>
       </main>
-      {confirmation && <div className="confirmation-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeConfirmation(); }}>
-        <section className="confirmation-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title" aria-describedby="confirmation-message" onMouseDown={(event) => event.stopPropagation()}>
+      {confirmation && <dialog
+        ref={confirmationDialogRef}
+        className="confirmation-backdrop"
+        role="alertdialog"
+        aria-labelledby="confirmation-title"
+        aria-describedby="confirmation-message"
+        onCancel={(event) => { event.preventDefault(); closeConfirmation(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) closeConfirmation(); }}
+      >
+        <div className="confirmation-dialog">
           <span className="eyebrow">Please confirm</span>
           <h2 id="confirmation-title">{confirmation.title}</h2>
           <p id="confirmation-message">{confirmation.message}</p>
           <div className="confirmation-actions">
             <button type="button" className="ghost-button" onClick={closeConfirmation}>Cancel</button>
-            <button type="button" className="danger-button" onClick={confirmPendingAction} autoFocus>{confirmation.confirmLabel}</button>
+            <button type="button" className="danger-button" onClick={confirmPendingAction}>{confirmation.confirmLabel}</button>
           </div>
-        </section>
-      </div>}
+        </div>
+      </dialog>}
     </div></CardDownloadsProvider>
   );
 }
