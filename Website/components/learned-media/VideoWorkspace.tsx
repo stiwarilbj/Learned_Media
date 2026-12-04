@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import type { YouTubeChannelRecord, YouTubeTopic, YouTubeVideo, YouTubeWorkspaceState } from "@/lib/youtube";
 import { YOUTUBE_TOPICS, filterYouTubeVideos, partitionYouTubeVideoResults, relatedYouTubeVideos, selectRandomVideos } from "@/lib/youtube";
@@ -136,6 +136,25 @@ function VideoTabs({ activeTab, savedCount, onTabChange }: { activeTab: YouTubeW
 export function VideoWorkspace({ workspaceId, workspace, videoById, channelById, videosByChannel, videosByTopic, youtubeStatus, error, searchResults, searchReasons, smartSearchLoading, searchPhase, smartSearchRan, searchHasMore, onOpenSettings, onTabChange, onSearchChange, onSmartSearch, onCancelSearch, onTopicChange, onShuffle, onShowMore, onOpenVideo, onOpenChannel, onBack, onBackFromChannel, onSaveVideo, onPlaybackPosition, playbackFlushRef, onChannelOrder, onPauseImport, onResumeImport, onRetryImport, onRefreshVideos }: VideoWorkspaceProps) {
   const [endedIdentity, setEndedIdentity] = useState<string | null>(null);
   const showMoreRef = useRef<HTMLDivElement>(null);
+  const videoViewRef = useRef<HTMLElement>(null);
+  const tabChangePending = useRef(false);
+
+  const changeTab = (tab: YouTubeWorkspaceState["activeTab"]) => {
+    tabChangePending.current = tab !== workspace.activeTab || Boolean(workspace.selectedVideoId || workspace.selectedChannelId);
+    onTabChange(tab);
+  };
+
+  useLayoutEffect(() => {
+    if (!tabChangePending.current) return;
+    tabChangePending.current = false;
+    const videoView = videoViewRef.current;
+    // A sticky tab can be clicked while the heading is above the viewport.
+    videoView?.scrollIntoView({ block: "start" });
+    const selectedTab = videoView?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+    selectedTab?.focus({ preventScroll: true });
+    selectedTab?.scrollIntoView({ block: "nearest" });
+  }, [workspace.activeTab, workspace.selectedVideoId, workspace.selectedChannelId]);
+
   const savedIds = useMemo(() => new Set(workspace.savedIds), [workspace.savedIds]);
   const deferredSearchText = useDeferredValue(workspace.searchText);
   const activeVideo = workspace.selectedVideoId ? videoById.get(workspace.selectedVideoId) : undefined;
@@ -187,8 +206,8 @@ export function VideoWorkspace({ workspaceId, workspace, videoById, channelById,
     return () => observer.disconnect();
   }, [onShowMore, smartSearchRan, workspace.activeTab, workspace.discoverIds.length, workspace.searchText, workspace.selectedChannelId, workspace.selectedVideoId, workspace.videos.length]);
 
-  if (activeVideo) return <section className="content-view video-workspace">
-    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={onTabChange} />
+  if (activeVideo) return <section className="content-view video-workspace" ref={videoViewRef}>
+    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={changeTab} />
     <button type="button" className="text-button video-back-button" onClick={() => { setEndedIdentity(null); onBack(); }}><Icon name="chevronRight" size={15} /> Back to videos</button>
     <div className="video-player-layout">
       <div className="video-player-column">
@@ -200,10 +219,10 @@ export function VideoWorkspace({ workspaceId, workspace, videoById, channelById,
     </div>
   </section>;
 
-  if (activeChannel) return <section className="content-view video-workspace">
+  if (activeChannel) return <section className="content-view video-workspace" ref={videoViewRef}>
     <button type="button" className="text-button video-back-button" onClick={onBackFromChannel}><Icon name="chevronRight" size={15} /> All channels</button>
     <div className="view-heading video-heading"><div><span className="eyebrow">Channel catalog</span><h1>{activeChannel.name}</h1><p>{activeChannel.videoCount.toLocaleString()} imported videos from this approved channel</p></div></div>
-    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={onTabChange} />
+    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={changeTab} />
     <div className="video-controls"><label className="video-search"><Icon name="search" size={16} /><input type="search" value={workspace.searchText} onChange={(event) => onSearchChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onSmartSearch(); } }} placeholder="Search this channel" aria-label="Search this channel" enterKeyHint="search" /></label><button type="button" className="ghost-button" onClick={onSmartSearch} disabled={smartSearchLoading || !workspace.searchText.trim()} title="Search by meaning in the approved catalog">{smartSearchLoading ? "Searching" : "Smart search"}</button><select value={workspace.channelOrder} onChange={(event) => onChannelOrder(event.target.value as YouTubeWorkspaceState["channelOrder"])} aria-label="Sort channel videos"><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="random">Random</option></select></div>
     <SearchProgress loading={smartSearchLoading} phase={searchPhase} onCancel={onCancelSearch} />
     {searchPhase === "error" && error && <p className="video-search-error" role="alert">{error}</p>}
@@ -212,18 +231,18 @@ export function VideoWorkspace({ workspaceId, workspace, videoById, channelById,
   </section>;
 
   const sortedChannels = [...workspace.channels].sort((a, b) => a.name.localeCompare(b.name));
-  if (workspace.activeTab === "channels") return <section className="content-view video-workspace"><div className="view-heading video-heading"><div><span className="eyebrow">Approved creators</span><h1>Channels worth wandering through</h1><p>Every catalog here is limited to the channels you approved</p></div></div>{workspace.libraryIncomplete && <ImportNotice error={error} onPause={onPauseImport} onResume={onResumeImport} onRetry={onRetryImport} />}<VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={onTabChange} />{sortedChannels.length ? <div className="channel-grid">{sortedChannels.map((channel) => <button type="button" className="channel-card" key={channel.id} onClick={() => onOpenChannel(channel.id)}>{channel.thumbnailUrl ? <img src={channel.thumbnailUrl} alt="" /> : <span className="channel-avatar">{channel.name.slice(0, 1)}</span>}<span><strong>{channel.name}</strong><small>{channel.videoCount.toLocaleString()} videos</small></span><Icon name="chevronRight" size={17} /></button>)}</div> : <EmptyVideoSetup onOpenSettings={onOpenSettings} />}</section>;
+  if (workspace.activeTab === "channels") return <section className="content-view video-workspace" ref={videoViewRef}><div className="view-heading video-heading"><div><span className="eyebrow">Approved creators</span><h1>Channels worth wandering through</h1><p>Every catalog here is limited to the channels you approved</p></div></div>{workspace.libraryIncomplete && <ImportNotice error={error} onPause={onPauseImport} onResume={onResumeImport} onRetry={onRetryImport} />}<VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={changeTab} />{sortedChannels.length ? <div className="channel-grid">{sortedChannels.map((channel) => <button type="button" className="channel-card" key={channel.id} onClick={() => onOpenChannel(channel.id)}>{channel.thumbnailUrl ? <img src={channel.thumbnailUrl} alt="" /> : <span className="channel-avatar">{channel.name.slice(0, 1)}</span>}<span><strong>{channel.name}</strong><small>{channel.videoCount.toLocaleString()} videos</small></span><Icon name="chevronRight" size={17} /></button>)}</div> : <EmptyVideoSetup onOpenSettings={onOpenSettings} />}</section>;
 
   let videos = searchResults;
   if (workspace.activeTab === "saved") videos = savedVideos;
   if (workspace.activeTab === "history") videos = historyVideos;
   const title = workspace.activeTab === "saved" ? "Saved videos" : workspace.activeTab === "history" ? "Watch history" : "A calmer way to find something good";
-  return <section className="content-view video-workspace">
+  return <section className="content-view video-workspace" ref={videoViewRef}>
     <div className="view-heading video-heading"><div><span className="eyebrow">Learned Media Videos</span><h1>{title}</h1><p>{workspace.activeTab === "saved" ? "The videos you saved for another time" : workspace.activeTab === "history" ? "Videos you have opened in this workspace" : "Discover approved creators, search their full imported catalogs, and watch without leaving your workspace"}</p></div>{workspace.activeTab === "discover" && <div className="video-heading-actions"><button type="button" className="secondary-button" onClick={onRefreshVideos} disabled={youtubeStatus === "connecting" || youtubeStatus === "refreshing"}><Icon name="reset" size={15} /> Refresh videos</button><button type="button" className="secondary-button" onClick={onShuffle} disabled={!workspace.videos.length}><Icon name="reset" size={15} /> Shuffle</button><button type="button" className="primary-button small" onClick={onShowMore} disabled={!workspace.videos.length || Boolean(workspace.searchText.trim() && !searchHasMore)}><Icon name="plus" size={15} /> Show more</button></div>}</div>
     {(youtubeStatus === "connecting" || youtubeStatus === "refreshing") && <ImportNotice error={error} onPause={onPauseImport} onResume={onResumeImport} onRetry={onRetryImport} />}
     {youtubeStatus === "error" && <ImportNotice error={error} onPause={onPauseImport} onResume={onResumeImport} onRetry={onRetryImport} />}
     {workspace.libraryIncomplete && youtubeStatus !== "connecting" && youtubeStatus !== "refreshing" && <div className="video-incomplete"><Icon name="help" size={15} /> This library is still incomplete. You can browse now and resume importing from Settings</div>}
-    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={onTabChange} />
+    <VideoTabs activeTab={workspace.activeTab} savedCount={workspace.savedIds.length} onTabChange={changeTab} />
     {workspace.activeTab === "discover" && <>
       <div className="video-controls"><label className="video-search"><Icon name="search" size={16} /><input type="search" value={workspace.searchText} onChange={(event) => onSearchChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onSmartSearch(); } }} placeholder="Search approved videos" aria-label="Search approved videos" enterKeyHint="search" /></label><button type="button" className="ghost-button" onClick={onSmartSearch} disabled={smartSearchLoading || !workspace.searchText.trim()} title="Search by meaning in the approved catalog">{smartSearchLoading ? "Searching" : "Smart search"}</button></div>
       <SearchProgress loading={smartSearchLoading} phase={searchPhase} onCancel={onCancelSearch} />
