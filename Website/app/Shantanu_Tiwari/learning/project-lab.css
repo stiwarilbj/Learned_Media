@@ -1,0 +1,30 @@
+:root:has(.project-lab-learning) {
+  --project-lab-header-height: var(--nav-height, 54px);
+}
+
+.project-lab-learning > [data-project-lab-embed] {
+  position: sticky;
+  inset-block-start: 0;
+  min-block-size: var(--project-lab-header-height);
+  background-color: #cfe2ff;
+  z-index: 2;
+}
+
+.project-lab-fallback {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: clamp(1rem, 3vw, 3rem);
+  min-block-size: var(--project-lab-header-height);
+  color: #1b242d;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.project-lab-learning .top-navigation {
+  top: var(--project-lab-header-height);
+}
+
+.project-lab-learning .video-tabs {
+  top: calc(68px + var(--project-lab-header-height));
+  scroll-margin-top: calc(78px + var(--project-lab-header-height));
+}

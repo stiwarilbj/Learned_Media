@@ -96,9 +96,14 @@ For explicit multi-part questions, the answer prompt also includes a short local
 
 ## Account credentials and sessions
 
-Google OAuth must be enabled in Supabase with redirect URLs for the website and
-`learnedmedia://auth/callback` for macOS. The browser SDK persists and refreshes
-its own session. Signing out uses the local session scope, so it does not sign
+Enable the Google provider in Supabase and configure the [redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
+for both website addresses and the macOS app.
+
+- `https://stiwarilbj.github.io/Learned_Media/`
+- `https://stiwarilbj.github.io/Learned_Media/Shantanu_Tiwari/learning/`
+- `learnedmedia://auth/callback`
+
+The browser SDK persists and refreshes its own session. Signing out uses the local session scope, so it does not sign
 out other devices. Native refreshes are coalesced and their expiry is persisted.
 
 `supabase/account-credentials.sql` creates separate per-account/per-provider

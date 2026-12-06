@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { InputModalityManager } from "@/components/learned-media/InputModalityManager";
 import "./globals.css";
+import "./setup.css";
 
 export const metadata: Metadata = {
   title: "Learned Media — Learn something every time you scroll.",

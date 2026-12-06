@@ -6,6 +6,8 @@ Learn topics with AI-generated, Wikipedia-grounded fact cards and a curated vide
 
 [Open Learned Media on GitHub Pages](https://stiwarilbj.github.io/Learned_Media/)
 
+The Learning URL serves the same app with the shared Project Lab navbar above it. Both URLs update with each GitHub Pages deployment. [Open Learned Media from Project Lab](https://stiwarilbj.github.io/Learned_Media/Shantanu_Tiwari/learning/)
+
 ### Get started
 
 1. Open **Settings**, connect Gemini, then choose topics and press **Start learning**.
