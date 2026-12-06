@@ -2,10 +2,22 @@ import XCTest
 @testable import LearnedMediaCore
 
 final class ModelPolicyTests: XCTestCase {
-    func testBothPrimaryModelsAreRequiredForConnection() {
+    func testPrimaryModelOrderAndMinimumForConnection() {
         XCTAssertEqual(GeminiModelPolicy.primaryModels, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
         XCTAssertEqual(Array(GeminiModelPolicy.allowedModels.prefix(2)), GeminiModelPolicy.primaryModels)
-        XCTAssertEqual(GeminiModelPolicy.requiredWorkingModels, 2)
+        XCTAssertEqual(GeminiModelPolicy.requiredWorkingModels, 1)
+    }
+
+    func testGoogleAccessClassificationSeparatesKeyProjectAndModelFailures() {
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 403, reasons: ["ACCESS_DENIED"], message: "Permission denied on the service."), .denied)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 403, reasons: ["API_KEY_HTTP_REFERRER_BLOCKED"], message: ""), .restricted)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 403, reasons: ["SERVICE_DISABLED"], message: ""), .restricted)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 403, reasons: ["FREE_TIER_VERIFICATION_REQUIRED"], message: ""), .restricted)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 400, reasons: ["API_KEY_INVALID"], message: ""), .invalidKey)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 403, reasons: [], message: "Your API key was reported as leaked."), .invalidKey)
+        XCTAssertEqual(GeminiAccessIssue.classify(status: 401, reasons: [], message: ""), .invalidKey)
+        XCTAssertNil(GeminiAccessIssue.classify(status: 429, reasons: [], message: "Quota for this API key was exhausted."))
+        XCTAssertNil(GeminiAccessIssue.classify(status: 503, reasons: [], message: "The service is unavailable."))
     }
 
     func testRecoveryRetriesEachPrimaryThreeTimesBeforeOtherModelsAndRepeats() {

@@ -5,7 +5,6 @@
   const shared = window.LEARNED_MEDIA_SHARED;
   const DEFAULT_SETTINGS = shared.DEFAULT_SETTINGS;
   const TOPIC_CATALOG_VERSION = shared.TOPIC_CATALOG_VERSION;
-  const REQUIRED_WORKING_MODELS = 2;
   const PRIMARY_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   const ALLOWED_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
   const factDownloads = window.LEARNED_MEDIA_FACT_DOWNLOADS;
@@ -121,6 +120,7 @@
     youtubeSearchPhase: "idle",
     youtubeSearchError: "",
     connectionToken: 0,
+    geminiConnectionToken: 0,
     generationRequestToken: 0,
     activeGenerationSentenceLength: 3,
     lastCompletedBatchSetup: null,
@@ -162,7 +162,7 @@
         nativeCheckedRestoredKey = "";
         state.key = keys.gemini; state.geminiStatus = "not-configured";
         state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; });
-        clearSessionSearchCaches(); state.connectionToken += 1; state.generationRequestToken += 1;
+        clearSessionSearchCaches(); state.geminiConnectionToken += 1; state.generationRequestToken += 1;
       }
       if (state.youtubeKey !== keys.youtube) { invalidateNativeYouTubeSync(); state.youtubeKey = keys.youtube; state.youtubeStatus = "not-configured"; state.youtubeError = ""; state.connectionToken += 1; clearNativeYouTubeProgress(); }
       bridge("useKeys", keys).then(function () { if (restored) checkRestoredNativeKey(keys.gemini); }).catch(function () {});
@@ -483,7 +483,7 @@
   };
   window.__nativeEvent = function (message) {
     if (message && message.type === "exportProgress" && message.token === downloadJobToken) { downloadStatus = message.message; render(); return; }
-    if (!message || (message.token !== undefined && message.type === "modelCheck" && message.token !== state.connectionToken)) return;
+    if (!message) return;
     if (message.type === "generationStatus" && message.token === state.generationRequestToken) {
       mergeGeminiModelOutcomes(message.modelOutcomes || []);
       if (message.status) state.geminiStatus = message.status;
@@ -498,7 +498,7 @@
       render();
       return;
     }
-    if (message.type === "modelCheck" && state.modelChecking) {
+    if (message.type === "modelCheck" && state.modelChecking && message.token === state.geminiConnectionToken) {
       const check = message.check;
       if (check && check.model) {
         const next = state.modelChecks.filter(function (item) { return item.model !== check.model; });
@@ -506,7 +506,6 @@
         next.sort(function (left, right) { return ALLOWED_GEMINI_MODELS.indexOf(left.model) - ALLOWED_GEMINI_MODELS.indexOf(right.model); });
         state.modelChecks = next;
       }
-      if (Number(message.readyCount) >= REQUIRED_WORKING_MODELS) state.geminiStatus = "connected";
       render();
       return;
     }
@@ -3247,17 +3246,18 @@
     gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Use Gemini for fresh facts, Learn more, and questions." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
     gemini.appendChild(node("label", { className: "field-label", text: "Paste your API key here" }));
     const keyRow = node("div", { className: "key-input-row" });
-    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.connectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
+    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.geminiConnectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
     const keyActions = node("div", { className: "key-actions" });
     keyActions.appendChild(node("button", { className: "primary-button small", disabled: state.geminiStatus === "testing", onClick: testKey }, svg("sparkles", 15), state.geminiStatus === "testing" ? " Connecting" : " Connect Gemini"));
-    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.connectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
+    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.geminiConnectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
     keyRow.appendChild(keyActions);
     gemini.appendChild(keyRow);
     gemini.appendChild(node("div", { className: "security-note" }, svg("shield", 16), node("span", { text: "Your key is remembered in this Mac’s Keychain and privately synced when you sign in with Google. Remove also clears it from your account." })));
     if (state.toast) gemini.appendChild(node("p", { className: "settings-feedback", text: state.toast }));
-    const checkedPrimaryCount = state.modelChecks.filter(function (model) { return PRIMARY_GEMINI_MODELS.indexOf(model.model) >= 0 && model.status !== "unchecked"; }).length;
-    const workingPrimaryCount = new Set(state.modelChecks.filter(function (model) { return PRIMARY_GEMINI_MODELS.indexOf(model.model) >= 0 && model.status === "working"; }).map(function (model) { return model.resolvedModel || model.model; })).size;
-    const modelHeading = node("div", { className: "model-check-heading" }, node("div", {}, node("strong", { text: "Available Gemini models" }), node("span", { text: checkedPrimaryCount ? checkedPrimaryCount + " primary models checked · " + workingPrimaryCount + "/2 ready · unchecked models are automatic fallbacks" : state.modelChecks.length ? "Both primary models must pass · unchecked models are automatic fallbacks" : "Connect to check available models" })));
+    if (state.geminiStatus === "access-denied") gemini.appendChild(node("p", { className: "settings-feedback" }, externalLink("https://aistudio.google.com/docs/troubleshooting#project-unavailable", "Troubleshoot Gemini access", "api-key-link")));
+    const checkedCount = state.modelChecks.filter(function (model) { return model.checkedAt; }).length;
+    const workingCount = new Set(state.modelChecks.filter(function (model) { return model.status === "working"; }).map(function (model) { return model.resolvedModel || model.model; })).size;
+    const modelHeading = node("div", { className: "model-check-heading" }, node("div", {}, node("strong", { text: "Available Gemini models" }), node("span", { text: checkedCount ? checkedCount + " checked · " + workingCount + " ready" : "Connect to check available models" })));
     modelHeading.appendChild(node("button", { className: "ghost-button", disabled: state.modelChecking || !state.key.trim(), onClick: testKey }, state.modelChecking ? "Checking" : "Check connection"));
     gemini.appendChild(modelHeading);
     if (state.modelChecks.length) {
@@ -3675,7 +3675,7 @@
     });
   }
   function statusLabel() {
-    return { "not-configured": "Not configured", testing: "Testing", connected: "Connected", invalid: "Invalid key", "rate-limited": "Rate limited", unavailable: "Gemini unavailable" }[state.geminiStatus] || "Not configured";
+    return { "not-configured": "Not configured", testing: "Testing", connected: "Connected", invalid: "Invalid key", "access-denied": "Access denied", "rate-limited": "Rate limited", unavailable: "Gemini unavailable" }[state.geminiStatus] || "Not configured";
   }
   async function hydrate() {
     try {
@@ -4217,27 +4217,27 @@
     if (values.some(function (outcome) { return outcome && outcome.status === "success"; })) state.geminiStatus = "connected";
   }
   async function testKey() {
+    if (state.modelChecking) return;
     const keyAtStart = state.key.trim();
     if (!keyAtStart) return showToast("Paste your Gemini API key first.");
     state.geminiStatus = "testing";
     state.modelChecking = true;
     state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; });
-    state.connectionToken += 1;
-    const connectionToken = state.connectionToken;
+    const connectionToken = ++state.geminiConnectionToken;
     render();
     try {
       const result = await bridge("testGemini", { key: keyAtStart, token: connectionToken });
-      if (state.key.trim() !== keyAtStart || state.connectionToken !== connectionToken) return;
+      if (state.key.trim() !== keyAtStart || state.geminiConnectionToken !== connectionToken) return;
       state.geminiStatus = result.status || "unavailable";
       state.modelChecks = result.models || [];
       showToast(result.message || "Gemini could not verify this key.");
     } catch (error) {
-      if (state.key.trim() !== keyAtStart || state.connectionToken !== connectionToken) return;
+      if (state.key.trim() !== keyAtStart || state.geminiConnectionToken !== connectionToken) return;
       state.geminiStatus = "unavailable";
       state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; });
       showToast(error.message);
     }
-    if (state.key.trim() === keyAtStart && state.connectionToken === connectionToken) {
+    if (state.key.trim() === keyAtStart && state.geminiConnectionToken === connectionToken) {
       state.modelChecking = false;
       render();
     }

@@ -19,8 +19,9 @@ private struct NativeError: Error {
     let retryAfter: TimeInterval?
     let quotaScope: String?
     let validationDiagnostics: [[String: Any]]
+    let accessIssue: GeminiAccessIssue?
 
-    init(message: String, retryable: Bool = true, outcomes: [[String: Any]] = [], status: String? = nil, statusCode: Int? = nil, retryAfter: TimeInterval? = nil, quotaScope: String? = nil, validationDiagnostics: [[String: Any]] = []) {
+    init(message: String, retryable: Bool = true, outcomes: [[String: Any]] = [], status: String? = nil, statusCode: Int? = nil, retryAfter: TimeInterval? = nil, quotaScope: String? = nil, validationDiagnostics: [[String: Any]] = [], accessIssue: GeminiAccessIssue? = nil) {
         self.message = message
         self.retryable = retryable
         self.outcomes = outcomes
@@ -29,6 +30,7 @@ private struct NativeError: Error {
         self.retryAfter = retryAfter
         self.validationDiagnostics = validationDiagnostics
         self.quotaScope = quotaScope
+        self.accessIssue = accessIssue
     }
 }
 
@@ -1691,6 +1693,11 @@ private actor ModelScheduler {
         }
     }
 
+    func backgroundModels(_ requested: [String]?) -> [String]? {
+        guard requested == GeminiModelPolicy.primaryModels, GeminiModelPolicy.primaryModels.allSatisfy(failed.contains) else { return requested }
+        return models.filter(working.contains)
+    }
+
     func inFlightCount() -> Int { inFlight.count }
 
     func nextRetryDate(allowedModels: [String]? = nil) -> Date? {
@@ -1729,8 +1736,9 @@ private struct GeminiModelCheckResult {
     let retryAt: String?
     let statusCode: Int?
     let quotaScope: String?
+    let accessIssue: GeminiAccessIssue?
 
-    init(model: String, status: String, latencyMs: Int, checkedAt: String, error: String?, resolvedModel: String?, retryAt: String? = nil, statusCode: Int? = nil, quotaScope: String? = nil) {
+    init(model: String, status: String, latencyMs: Int, checkedAt: String, error: String?, resolvedModel: String?, retryAt: String? = nil, statusCode: Int? = nil, quotaScope: String? = nil, accessIssue: GeminiAccessIssue? = nil) {
         self.model = model
         self.status = status
         self.latencyMs = latencyMs
@@ -1740,6 +1748,7 @@ private struct GeminiModelCheckResult {
         self.retryAt = retryAt
         self.statusCode = statusCode
         self.quotaScope = quotaScope
+        self.accessIssue = accessIssue
     }
 
     var dictionary: [String: Any] {
@@ -1749,6 +1758,7 @@ private struct GeminiModelCheckResult {
         if let retryAt { result["retryAt"] = retryAt }
         if let statusCode { result["statusCode"] = statusCode }
         if let quotaScope { result["quotaScope"] = quotaScope }
+        if let accessIssue { result["accessIssue"] = accessIssue.rawValue }
         return result
     }
 }
@@ -1883,10 +1893,6 @@ private final class GeminiClient {
 
     private func isoNow(_ date: Date = Date()) -> String { NativeDateFormatting.iso8601UTC.format(date) }
 
-    private func isCredentialFailure(_ message: String) -> Bool {
-        message.range(of: "401|403|API key|permission|unauthorized|forbidden", options: [.caseInsensitive, .regularExpression]) != nil
-    }
-
     private func retryAfter(_ response: HTTPURLResponse, data: Data) async -> TimeInterval? {
         if let value = response.value(forHTTPHeaderField: "Retry-After"), let seconds = TimeInterval(value), seconds > 0 { return seconds }
         if let value = response.value(forHTTPHeaderField: "Retry-After") {
@@ -2008,10 +2014,13 @@ private final class GeminiClient {
         guard let http = response as? HTTPURLResponse else { throw NativeError(message: "Gemini returned no HTTP response.") }
         if !(200..<300).contains(http.statusCode) {
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let detail = ((object?["error"] as? [String: Any])?["message"] as? String) ?? "Gemini returned HTTP \(http.statusCode)."
+            let providerError = object?["error"] as? [String: Any]
+            let detail = providerError?["message"] as? String ?? "Gemini returned HTTP \(http.statusCode)."
+            let reasons = (providerError?["details"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["reason"] as? String }
+            let issue = GeminiAccessIssue.classify(status: http.statusCode, reasons: reasons, message: detail)
             let scope = quotaScope(http.statusCode, detail: String(data: data, encoding: .utf8) ?? detail)
-            let retryable = [408, 409, 429].contains(http.statusCode) || http.statusCode >= 500
-            throw NativeError(message: "Gemini HTTP \(http.statusCode): \(detail)", retryable: retryable, statusCode: http.statusCode, retryAfter: await retryAfter(http, data: data), quotaScope: scope)
+            let retryable = issue == nil && ([408, 409, 429].contains(http.statusCode) || http.statusCode >= 500)
+            throw NativeError(message: issue?.message ?? "Gemini HTTP \(http.statusCode): \(detail)", retryable: retryable, statusCode: http.statusCode, retryAfter: await retryAfter(http, data: data), quotaScope: scope, accessIssue: issue)
         }
         let payload: GeminiTextResponse
         do {
@@ -2029,6 +2038,7 @@ private final class GeminiClient {
 
     private func structured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval = 45, priority: Int = 0, allowedModels: [String]? = nil, maxOutputTokens: Int = 4096, cacheContext: String = "", identity: Data? = nil, streaming: Bool = false, onStreamAttemptStart: (() -> Void)? = nil, onStreamText: ((String) -> Void)? = nil) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
         try Task.checkCancellation()
+        let allowedModels = await scheduler.backgroundModels(allowedModels)
         if stage == "learning" {
             let schemaData = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
             let cacheSource = Data("\(key)\u{0}\(stage)\u{0}\(allowedModels?.joined(separator: ",") ?? "all")\u{0}\(maxOutputTokens)\u{0}\(cacheContext)\u{0}".utf8) + (identity ?? Data(prompt.utf8)) + schemaData
@@ -2045,7 +2055,7 @@ private final class GeminiClient {
         do {
             try Task.checkCancellation()
             try await ensureModels(key: key)
-            guard await scheduler.isReady() else { throw NativeError(message: "Connect Gemini and wait until both primary Flash Lite models pass their structured-output checks.", retryable: false) }
+            guard await scheduler.isReady() else { throw NativeError(message: GeminiAccessIssue.connectionRequired, retryable: false) }
             let result = try await performStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, allowedModels: allowedModels, maxOutputTokens: maxOutputTokens, recover: priority == 0, streaming: streaming, onStreamAttemptStart: onStreamAttemptStart, onStreamText: onStreamText)
             await scheduler.releaseRequest()
             return result
@@ -2058,6 +2068,7 @@ private final class GeminiClient {
     private func performStructured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval, allowedModels: [String]?, maxOutputTokens: Int, recover: Bool, streaming: Bool = false, onStreamAttemptStart: (() -> Void)? = nil, onStreamText: ((String) -> Void)? = nil) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
         var outcomes: [[String: Any]] = []
         var lastError: NativeError?
+        var deniedAccess = false
         var requestBodies = GeminiRequestBodyCache(prompt: prompt, schema: schema, temperature: 0.92)
         if let retryAt = await scheduler.projectQuotaRetryDate() {
             throw NativeError(message: "Gemini's project quota is cooling down. Retry after the displayed time.", retryable: true, status: "rate-limited", statusCode: 429, retryAfter: retryAt.timeIntervalSinceNow)
@@ -2115,21 +2126,27 @@ private final class GeminiClient {
                     if let retryAt { outcome["retryAt"] = isoNow(retryAt) }
                     if let scope = nativeError?.quotaScope { outcome["quotaScope"] = scope }
                     outcomes.append(outcome)
-                    if isCredentialFailure(message) {
-                        throw NativeError(message: message, retryable: false, outcomes: outcomes, status: "invalid", statusCode: nativeError?.statusCode)
+                    if let issue = nativeError?.accessIssue, issue != .denied {
+                        await scheduler.setReady(false)
+                        throw NativeError(message: message, retryable: false, outcomes: outcomes, status: issue.connectionStatus, statusCode: nativeError?.statusCode, accessIssue: issue)
                     }
                     if nativeError?.statusCode == 429, nativeError?.quotaScope != "model" {
                         let scopedMessage = nativeError?.quotaScope == "project" ? "Gemini's project quota is exhausted. Retry after its reset time." : message
                         throw NativeError(message: scopedMessage, retryable: true, outcomes: outcomes, status: "rate-limited", statusCode: nativeError?.statusCode, retryAfter: nativeError?.retryAfter, quotaScope: nativeError?.quotaScope ?? "unknown")
                     }
-                    if !retryable && nativeError?.statusCode != 404 {
+                    if !retryable && nativeError?.statusCode != 404 && nativeError?.statusCode != 403 {
                         throw NativeError(message: message, retryable: false, outcomes: outcomes, status: "unavailable", statusCode: nativeError?.statusCode)
                     }
                     lastError = nativeError ?? NativeError(message: message, retryable: retryable)
+                    if nativeError?.statusCode == 403 { deniedAccess = true }
                 }
             }
         }
         if Task.isCancelled { throw NativeError(message: "Gemini request canceled.", retryable: false) }
+        if deniedAccess && outcomes.allSatisfy({ $0["status"] as? String == "failed" }) {
+            if allowedModels == nil { await scheduler.setReady(false) }
+            throw NativeError(message: GeminiAccessIssue.deniedGuidance, retryable: false, outcomes: outcomes, status: "access-denied", statusCode: 403, accessIssue: .denied)
+        }
         let retryDate = await scheduler.nextRetryDate(allowedModels: allowedModels)
         let cooldownOnly = !outcomes.isEmpty && outcomes.allSatisfy { $0["status"] as? String == "cooldown" }
         let status = cooldownOnly || (outcomes.isEmpty && retryDate != nil) ? "rate-limited" : "unavailable"
@@ -2153,7 +2170,7 @@ private final class GeminiClient {
             let retryable = (error as? NativeError)?.retryable ?? message.contains("429") || message.contains("503")
             let native = error as? NativeError
             let retryAt = await scheduler.markFailure(model, retryable: retryable, retryAfter: native?.retryAfter ?? 0, statusCode: native?.statusCode, quotaScope: native?.quotaScope)
-            let check = GeminiModelCheckResult(model: model, status: retryable ? "cooldown" : "failed", latencyMs: Int(Date().timeIntervalSince(started) * 1000), checkedAt: isoNow(), error: message, resolvedModel: nil, retryAt: retryAt.map { isoNow($0) }, statusCode: native?.statusCode, quotaScope: native?.quotaScope)
+            let check = GeminiModelCheckResult(model: model, status: retryable ? "cooldown" : "failed", latencyMs: Int(Date().timeIntervalSince(started) * 1000), checkedAt: isoNow(), error: message, resolvedModel: nil, retryAt: retryAt.map { isoNow($0) }, statusCode: native?.statusCode, quotaScope: native?.quotaScope, accessIssue: native?.accessIssue)
             onCheck(check.dictionary, await scheduler.healthyCount())
             return check
         }
@@ -2177,22 +2194,49 @@ private final class GeminiClient {
         await structuredCache.clear()
         await scheduler.update(GeminiModelPolicy.allowedModels)
         var checks = GeminiModelPolicy.allowedModels.map { GeminiModelCheckResult(model: $0, status: "unchecked", latencyMs: 0, checkedAt: "", error: nil, resolvedModel: nil) }
-        for model in GeminiModelPolicy.primaryModels {
+        var readyCount = 0
+        var tryFallbacks = false
+        var terminalCheck: GeminiModelCheckResult?
+        for (index, model) in GeminiModelPolicy.allowedModels.enumerated() {
+            if Task.isCancelled { break }
+            if index >= GeminiModelPolicy.primaryModels.count, readyCount >= GeminiModelPolicy.requiredWorkingModels || !tryFallbacks { break }
             let result = await checkModel(key: key, model: model, onCheck: onCheck)
-            if let index = checks.firstIndex(where: { $0.model == model }) { checks[index] = result }
-            if result.statusCode == 401 || result.statusCode == 403 || result.error.map(isCredentialFailure) == true { break }
-            if result.statusCode == 429 && result.quotaScope != "model" { break }
-            if result.status == "failed" && result.statusCode != 404 { break }
+            checks[index] = result
+            readyCount = await scheduler.healthyCount()
+            if result.accessIssue == .invalidKey || result.accessIssue == .restricted || (result.statusCode == 429 && result.quotaScope != "model") {
+                terminalCheck = result
+                break
+            }
+            if result.statusCode == 403 || result.statusCode == 404 { tryFallbacks = true }
+            else if result.status == "failed" { break }
         }
-        let dictionaries = checks.map(\.dictionary)
-        let workingResolved = Set(checks.filter { $0.status == "working" }.map { $0.resolvedModel ?? $0.model })
-        let ready = workingResolved.count >= GeminiModelPolicy.requiredWorkingModels
-        await scheduler.setReady(ready)
-        let primaryChecks = checks.filter { GeminiModelPolicy.primaryModels.contains($0.model) && $0.status != "unchecked" }
-        let invalid = primaryChecks.contains { $0.statusCode == 401 || $0.statusCode == 403 || ($0.error.map(isCredentialFailure) ?? false) }
-        let status = ready ? "connected" : invalid ? "invalid" : primaryChecks.contains(where: { $0.status == "cooldown" }) ? "rate-limited" : "unavailable"
+        let status: String
+        let message: String
+        if Task.isCancelled {
+            status = "unavailable"
+            message = "Gemini request canceled."
+        } else if let issue = terminalCheck?.accessIssue {
+            status = issue.connectionStatus
+            message = issue.message
+        } else if terminalCheck?.statusCode == 429 {
+            status = "rate-limited"
+            message = "Gemini is temporarily limited. Retry after the displayed time."
+        } else if readyCount >= GeminiModelPolicy.requiredWorkingModels {
+            status = "connected"
+            message = readyCount == 1 ? "Gemini connected. One model is ready for generation." : "Gemini connected. Both primary models are ready for generation."
+        } else if checks.contains(where: { $0.status == "cooldown" }) {
+            status = "rate-limited"
+            message = "Gemini is temporarily limited. Retry after the displayed time."
+        } else if checks.contains(where: { $0.statusCode == 403 }) {
+            status = "access-denied"
+            message = GeminiAccessIssue.deniedGuidance
+        } else {
+            status = "unavailable"
+            message = "None of the checked models could generate. Review the model status and check the connection again."
+        }
+        await scheduler.setReady(status == "connected")
         await scheduler.releaseRequest()
-        return ["status": status, "message": ready ? "Gemini connected. Both primary Flash Lite models passed; other models are automatic fallbacks." : "Both primary Flash Lite models must pass. Check their status and retry the connection.", "models": dictionaries, "eligibleModelCount": GeminiModelPolicy.allowedModels.count, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels]
+        return ["status": status, "message": message, "models": checks.map(\.dictionary), "eligibleModelCount": GeminiModelPolicy.allowedModels.count, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels]
     }
 
     private func candidateSchema(slotCount: Int) -> [String: Any] {
@@ -2589,7 +2633,9 @@ private final class GeminiClient {
                 outcomes.append(contentsOf: result.outcomes)
                 if result.outcomes.contains(where: { $0["status"] as? String == "success" }) { generationStatus = "connected" }
                 if let status = result.status { generationStatus = status; providerExhausted = true }
-                if let error = result.error, isCredentialFailure(error) { throw NativeError(message: error, retryable: false, outcomes: outcomes, status: "invalid") }
+                if let error = result.error, let status = result.status, status == "invalid" || status == "access-denied" {
+                    throw NativeError(message: error, retryable: false, outcomes: outcomes, status: status)
+                }
                 for index in result.slots {
                     if let slotIndex = slots.firstIndex(where: { $0.index == index }) {
                         slots[slotIndex].candidateOutputFloor = max(slots[slotIndex].candidateOutputFloor, OutputCapacity.truncatedFloor(result.outcomes))
@@ -2643,7 +2689,7 @@ private final class GeminiClient {
             let groundingBatches = groundingGroups(readyToGround, sentenceCount: sentenceCount, priorClaims: priorGroundingClaims, context: context).flatMap { batch in
                 batch.contains(where: { $0.groundingOutputFloor == OutputCapacity.maximum }) ? batch.map { [$0] } : [batch]
             }
-            var groundedCredentialError: String?
+            var groundedAccessError: (message: String, status: String)?
             await withTaskGroup(of: GeminiGroundedGroupResult.self) { group in
                 for batch in groundingBatches {
                     let priorClaims = priorFactClaims(currentHistory, slots: batch)
@@ -2654,7 +2700,11 @@ private final class GeminiClient {
                     outcomes.append(contentsOf: result.outcomes)
                     if result.outcomes.contains(where: { $0["status"] as? String == "success" }) { generationStatus = "connected" }
                     if let status = result.status { generationStatus = status; providerExhausted = true }
-                    if let error = result.error, isCredentialFailure(error) { groundedCredentialError = error; group.cancelAll(); break }
+                    if let error = result.error, let status = result.status, status == "invalid" || status == "access-denied" {
+                        groundedAccessError = (error, status)
+                        group.cancelAll()
+                        break
+                    }
                     for index in result.slots {
                         if let slotIndex = slots.firstIndex(where: { $0.index == index }) {
                             slots[slotIndex].groundingOutputFloor = max(slots[slotIndex].groundingOutputFloor, OutputCapacity.truncatedFloor(result.outcomes))
@@ -2712,7 +2762,7 @@ private final class GeminiClient {
                     }
                 }
             }
-            if let groundedCredentialError { throw NativeError(message: groundedCredentialError, retryable: false, outcomes: outcomes, status: "invalid") }
+            if let groundedAccessError { throw NativeError(message: groundedAccessError.message, retryable: false, outcomes: outcomes, status: groundedAccessError.status) }
             try Task.checkCancellation()
         }
 

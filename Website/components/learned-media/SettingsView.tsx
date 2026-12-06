@@ -45,6 +45,7 @@ type SettingsViewProps = {
 };
 
 const AI_STUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
+const GEMINI_ACCESS_HELP = "https://aistudio.google.com/docs/troubleshooting#project-unavailable";
 const YOUTUBE_PROJECT_URL = "https://console.cloud.google.com/projectcreate";
 const YOUTUBE_LIBRARY_URL = "https://console.cloud.google.com/apis/library/youtube.googleapis.com";
 const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials";
@@ -54,14 +55,14 @@ const statusCopy: Record<GeminiStatus, string> = {
   testing: "Testing",
   connected: "Connected",
   invalid: "Invalid key",
+  "access-denied": "Access denied",
   "rate-limited": "Rate limited",
   unavailable: "Gemini unavailable"
 };
 
 export function SettingsView({ apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
-  const primaryModels = modelChecks.slice(0, 2);
-  const checkedPrimaryCount = primaryModels.filter((model) => model.status !== "unchecked").length;
-  const workingPrimaryCount = new Set(primaryModels.filter((model) => model.status === "working").map((model) => model.resolvedModel ?? model.model)).size;
+  const checkedCount = modelChecks.filter((model) => model.checkedAt).length;
+  const workingCount = new Set(modelChecks.filter((model) => model.status === "working").map((model) => model.resolvedModel ?? model.model)).size;
   const prioritizedChannelCount = APPROVED_YOUTUBE_CHANNELS.filter(({ name }) => prioritizeRecentByChannel[name]).length;
   return (
     <section className="content-view settings-view">
@@ -99,9 +100,10 @@ export function SettingsView({ apiKey, onApiKeyChange, status, feedback, modelCh
               <span>Your key is remembered in encrypted browser storage and privately synced when you sign in with Google. Remove also clears it from your account. Sign out on a shared device</span>
             </div>
             {feedback && <p className="settings-feedback" role="status">{feedback}</p>}
+            {status === "access-denied" && <p className="settings-feedback"><a className="api-key-link" href={GEMINI_ACCESS_HELP} target="_blank" rel="noreferrer">Troubleshoot Gemini access <Icon name="external" size={14} /></a></p>}
 
             <div className="model-check-heading">
-              <div><strong>Available Gemini models</strong><span>{checkedPrimaryCount ? `${checkedPrimaryCount} primary models checked · ${workingPrimaryCount}/2 ready` : modelChecks.length ? "Both primary models must pass · other models test automatically if needed" : "Connect to check available models"}</span></div>
+              <div><strong>Available Gemini models</strong><span>{checkedCount ? `${checkedCount} checked · ${workingCount} ready` : "Connect to check available models"}</span></div>
               <button type="button" className="ghost-button" onClick={onTestConnection} disabled={modelChecking || !apiKey.trim()}>{modelChecking ? "Checking" : "Check connection"}</button>
             </div>
             {modelChecks.length > 0 && <div className="model-check-list" aria-live="polite">{modelChecks.map((model, index) => <div className="model-check-row" key={model.model}><span className={`model-status-dot ${model.status}`} aria-label={model.status} /><div><strong>{model.model}</strong><small>{model.status === "unchecked" ? index < 2 ? "Primary · not checked" : "Automatic fallback · tested if needed" : model.status === "working" ? (model.resolvedModel && model.resolvedModel !== model.model ? `Ready · resolves to ${model.resolvedModel}` : "Ready on real requests") : model.status === "cooldown" && model.retryAt ? `${model.error ?? "Temporarily limited"} · retry after ${new Date(model.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : model.error ?? "Unavailable"}</small></div><span className="model-check-meta">{model.latencyMs ? `${model.latencyMs} ms` : "—"}<br />{model.checkedAt ? new Date(model.checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Not checked"}</span></div>)}</div>}

@@ -176,7 +176,14 @@ function installNetworkMock(options = {}) {
       const connectionCheck = prompt.includes('"ok":true');
       const sequence = options.requestFailureSequences?.[model];
       const failure = connectionCheck ? state.connectionFailures[model] : sequence ? sequence.shift() ?? 0 : state.requestFailures[model];
-      if (failure) return jsonResponse({ error: { message: connectionCheck ? state.connectionFailureMessages[model] ?? `Mock Gemini failure for ${model}` : state.requestFailureMessages[model] ?? `Mock Gemini failure for ${model}`, ...(options.retryDelay ? { details: [{ retryDelay: options.retryDelay }] } : {}) } }, Number(failure));
+      if (failure) {
+        const details = [];
+        const reason = (connectionCheck ? options.connectionFailureReasons : options.requestFailureReasons)?.[model];
+        if (reason) details.push({ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason });
+        if (options.retryDelay) details.push({ retryDelay: options.retryDelay });
+        const messages = connectionCheck ? state.connectionFailureMessages : state.requestFailureMessages;
+        return jsonResponse({ error: { message: messages[model] ?? `Mock Gemini failure for ${model}`, ...(details.length ? { details } : {}) } }, Number(failure));
+      }
       if (!connectionCheck && options.malformedModels?.includes(model)) return jsonResponse({ candidates: [{ content: { parts: [{ text: "{not valid JSON" }] } }], modelVersion: model });
       if (options.delayMs && !prompt.includes('"ok":true')) await new Promise(resolve => setTimeout(resolve, options.delayMs));
       let output;
@@ -315,7 +322,7 @@ async function connectMock(state) {
   const sessionId = `request-efficiency-${++testNumber}`;
   const result = await testGeminiKey("test-key", undefined, sessionId);
   assert.equal(result.status, "connected");
-  assert.equal(result.requiredWorkingModels, 2, "connection requires both primary models");
+  assert.equal(result.requiredWorkingModels, 1, "connection requires one working model");
   const checks = state.requests.filter(request => request.url.hostname === "generativelanguage.googleapis.com");
   assert.equal(checks.length, 2, "connection should check only the two primary models");
   assert.deepEqual(checks.map(request => decodeURIComponent(request.url.pathname.split("/models/")[1].split(":")[0])), ALLOWED_GEMINI_MODELS.slice(0, 2));
@@ -955,30 +962,88 @@ await t.test("successful search interpretations coalesce and invalidate by catal
   assert.equal(topicCalls().length, 3, "cached results must not cross credential scopes");
 });
 
-await t.test("connection checks only two primary models and requires both to pass", async () => {
+await t.test("connection checks both primaries and generates with either available primary", async () => {
   for (const failedPrimary of ALLOWED_GEMINI_MODELS.slice(0, 2)) {
     const state = installNetworkMock({ connectionFailures: { [failedPrimary]: 404 } });
-    const result = await testGeminiKey("test-key", undefined, `model-fallback-${++testNumber}`);
-    assert.equal(result.status, "unavailable");
-    assert.equal(result.ok, false);
-    assert.equal(result.requiredWorkingModels, 2);
-    const checks = state.requests.filter(request => request.url.hostname === "generativelanguage.googleapis.com");
-    assert.equal(checks.length, 2);
-    assert.deepEqual(checks.map(request => decodeURIComponent(request.url.pathname.split("/models/")[1].split(":")[0])), ALLOWED_GEMINI_MODELS.slice(0, 2));
+    const sessionId = `model-fallback-${++testNumber}`;
+    const result = await testGeminiKey("test-key", undefined, sessionId);
+    assert.equal(result.status, "connected");
+    assert.equal(result.requiredWorkingModels, 1);
+    assert.equal(geminiCallCount(state), 2);
     assert.equal(result.models.filter(model => model.status === "working").length, 1);
     assert.equal(result.models.filter(model => model.status === "unchecked").length, ALLOWED_GEMINI_MODELS.length - 2);
-    await assert.rejects(generateGeminiFacts(generationArgs(`model-fallback-${testNumber}`)), /both primary Flash Lite models/);
-    assert.equal(geminiCallCount(state), 2, "generation should wait for the connection requirement without sending more calls");
+    const generation = await generateGeminiFacts(generationArgs(sessionId));
+    assert.ok(generation.completedCount > 0);
+    assert.ok(generation.modelOutcomes.every(outcome => outcome.model !== failedPrimary));
+  }
+});
+
+await t.test("an ambiguous permission denial still allows a later primary or verified fallback", async () => {
+  for (const deniedCount of [1, 2]) {
+    const denied = ALLOWED_GEMINI_MODELS.slice(0, deniedCount);
+    const state = installNetworkMock({
+      connectionFailures: Object.fromEntries(denied.map(model => [model, 403])),
+      connectionFailureReasons: Object.fromEntries(denied.map(model => [model, "ACCESS_DENIED"])),
+      connectionFailureMessages: Object.fromEntries(denied.map(model => [model, "Permission denied on the service."]))
+    });
+    const sessionId = `permission-fallback-${++testNumber}`;
+    const result = await testGeminiKey("test-key", undefined, sessionId);
+    assert.equal(result.status, "connected");
+    assert.equal(result.models[0].accessIssue, "denied");
+    assert.equal(result.models[deniedCount].status, "working");
+    assert.equal(geminiCallCount(state), deniedCount + 1);
+    const generation = await generateGeminiFacts(generationArgs(sessionId));
+    assert.ok(generation.completedCount > 0);
+    assert.ok(generation.modelOutcomes.every(outcome => outcome.model === ALLOWED_GEMINI_MODELS[deniedCount]));
+    const plan = await interpretNaturalSearch({ apiKey: "test-key", sessionId, query: "exploding stars", catalogVersion: 1 });
+    assert.ok(plan.modelOutcomes.some(outcome => outcome.model === ALLOWED_GEMINI_MODELS[deniedCount] && outcome.status === "success"));
+  }
+});
+
+await t.test("widespread permission denials are reported once and a fresh check can recover", async () => {
+  const state = installNetworkMock({
+    connectionFailures: Object.fromEntries(ALLOWED_GEMINI_MODELS.map(model => [model, 403])),
+    connectionFailureReasons: Object.fromEntries(ALLOWED_GEMINI_MODELS.map(model => [model, "ACCESS_DENIED"]))
+  });
+  const sessionId = `access-denied-${++testNumber}`;
+  const denied = await testGeminiKey("test-key", undefined, sessionId);
+  assert.equal(denied.status, "access-denied");
+  assert.match(denied.message, /API restrictions.*verification.*billing/i);
+  assert.equal(geminiCallCount(state), ALLOWED_GEMINI_MODELS.length);
+  delete state.connectionFailures[ALLOWED_GEMINI_MODELS[1]];
+  assert.equal((await testGeminiKey("test-key", undefined, sessionId)).status, "connected");
+  assert.equal(geminiCallCount(state), ALLOWED_GEMINI_MODELS.length + 2);
+});
+
+await t.test("an explicit Google restriction stops probing and gives project guidance", async () => {
+  for (const reason of ["API_KEY_HTTP_REFERRER_BLOCKED", "SERVICE_DISABLED", "FREE_TIER_VERIFICATION_REQUIRED"]) {
+    const model = ALLOWED_GEMINI_MODELS[0];
+    const state = installNetworkMock({ connectionFailures: { [model]: 403 }, connectionFailureReasons: { [model]: reason } });
+    const result = await testGeminiKey("test-key", undefined, `restricted-connect-${++testNumber}`);
+    assert.equal(result.status, "access-denied");
+    assert.equal(result.models[0].accessIssue, "restricted");
+    assert.equal(geminiCallCount(state), 1);
   }
 });
 
 await t.test("connection stops after one invalid-credential response", async () => {
-  const state = installNetworkMock({ connectionFailures: { [ALLOWED_GEMINI_MODELS[0]]: 403 } });
+  const model = ALLOWED_GEMINI_MODELS[0];
+  const state = installNetworkMock({ connectionFailures: { [model]: 400 }, connectionFailureReasons: { [model]: "API_KEY_INVALID" } });
   const result = await testGeminiKey("test-key", undefined, `invalid-connect-${++testNumber}`);
   assert.equal(result.status, "invalid");
   assert.equal(geminiCallCount(state), 1);
   assert.equal(result.models[0].status, "failed");
   assert.equal(result.models[1].status, "unchecked");
+});
+
+await t.test("generation skips an ambiguous 403 once and uses the next model", async () => {
+  const model = ALLOWED_GEMINI_MODELS[0];
+  const state = installNetworkMock({ requestFailures: { [model]: 403 }, requestFailureReasons: { [model]: "ACCESS_DENIED" } });
+  const sessionId = await connectMock(state);
+  const generation = await generateGeminiFacts(generationArgs(sessionId));
+  assert.ok(generation.completedCount > 0);
+  assert.equal(generation.modelOutcomes.filter(outcome => outcome.model === model).length, 1);
+  assert.ok(generation.modelOutcomes.some(outcome => outcome.model === ALLOWED_GEMINI_MODELS[1] && outcome.status === "success"));
 });
 
 await t.test("connection stops after a deterministic request error", async () => {
@@ -1197,7 +1262,7 @@ await t.test("checked models remain available as generation fallbacks", async ()
 await t.test("an invalid key stops model fallback", async () => {
   const state = installNetworkMock({ requestFailures: { [ALLOWED_GEMINI_MODELS[0]]: 401 } });
   const sessionId = await connectMock(state);
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1 }), /Mock Gemini failure/);
+  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1 }), /Google rejected this Gemini API key/);
   const generationModels = geminiCalls(state).map(call => call.model);
   assert.deepEqual(generationModels, [ALLOWED_GEMINI_MODELS[0]], "an invalid key must not probe lower-priority models");
 });

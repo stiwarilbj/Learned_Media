@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     if (!apiKey) return NextResponse.json({ status: "not-configured" }, { status: 400 });
     if (request.headers.get("accept")?.includes("application/x-ndjson")) return streamResponse(request, apiKey, sessionId);
     const result = await testGeminiKey(apiKey, request.signal, sessionId);
-    return NextResponse.json({ status: result.status, models: result.models, eligibleModelCount: result.eligibleModelCount, requiredWorkingModels: result.requiredWorkingModels }, { status: result.ok ? 200 : 400 });
+    return NextResponse.json({ status: result.status, message: result.message, models: result.models, eligibleModelCount: result.eligibleModelCount, requiredWorkingModels: result.requiredWorkingModels }, { status: result.ok ? 200 : 400 });
   } catch (error) {
     return NextResponse.json({ status: "unavailable", models: [], error: describeGeminiError(error) }, { status: 502 });
   }

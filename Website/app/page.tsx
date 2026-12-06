@@ -3045,21 +3045,18 @@ export default function HomePage() {
     setModelChecking(true);
     setGeminiStatus("testing");
     setModelChecks(ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" })));
+    const isCurrent = () => !controller.signal.aborted && connectionAbortController.current === controller && apiKeyRef.current.trim() === keyAtStart;
+    const updateModelCheck = (check: GeminiModelCheck) => {
+      if (!isCurrent()) return;
+      setModelChecks((current) => current.map((item) => item.model === check.model ? check : item));
+    };
     try {
       if (isGitHubPagesRuntime()) {
-        const result = await testGeminiKey(keyAtStart, controller.signal, sessionIdRef.current, (check) => {
-          setModelChecks((current) => {
-            const next = [...current];
-            const index = next.findIndex((item) => item?.model === check.model);
-            if (index >= 0) next[index] = check;
-            else next.push(check);
-            return next;
-          });
-        });
-        if (controller.signal.aborted || apiKeyRef.current.trim() !== keyAtStart) return;
+        const result = await testGeminiKey(keyAtStart, controller.signal, sessionIdRef.current, updateModelCheck);
+        if (!isCurrent()) return;
         setModelChecks(result.models);
         setGeminiStatus(result.status);
-        setToast(result.status === "connected" ? "Gemini connected. Both primary Flash Lite models passed; other models are automatic fallbacks." : "Both primary Flash Lite models must pass. Check their status and retry the connection.");
+        setToast(result.message);
         return;
       }
       const response = await fetch("/api/test-connection", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson", "x-gemini-api-key": keyAtStart, "x-learned-media-session": sessionIdRef.current }, signal: controller.signal });
@@ -3069,31 +3066,26 @@ export default function HomePage() {
       }
       let finalStatus: GeminiStatus | undefined;
       let finalModels: GeminiModelCheck[] | undefined;
+      let finalMessage = "";
       let streamError = "";
       await readNdjson(response, (message) => {
         if (message.type === "model") {
-          const check = message.check as GeminiModelCheck;
-          setModelChecks((current) => {
-            const next = [...current];
-            const index = next.findIndex((item) => item?.model === check.model);
-            if (index >= 0) next[index] = check;
-            else next.push(check);
-            return next;
-          });
+          updateModelCheck(message.check as GeminiModelCheck);
         } else if (message.type === "complete") {
           finalStatus = message.status as GeminiStatus;
           finalModels = message.models as GeminiModelCheck[];
+          finalMessage = typeof message.message === "string" ? message.message : "";
         } else if (message.type === "error") {
           streamError = String(message.error ?? "Gemini could not verify this key.");
         }
       });
-      if (controller.signal.aborted || apiKeyRef.current.trim() !== keyAtStart) return;
+      if (!isCurrent()) return;
       if (streamError) throw new Error(streamError);
       if (finalModels) setModelChecks(finalModels);
       setGeminiStatus(finalStatus ?? "unavailable");
-      setToast(finalStatus === "connected" ? "Gemini connected. Both primary Flash Lite models passed; other models are automatic fallbacks." : "Both primary Flash Lite models must pass. Check their status and retry the connection.");
+      setToast(finalMessage || "Gemini could not complete the connection check.");
     } catch (error) {
-      if (controller.signal.aborted || apiKeyRef.current.trim() !== keyAtStart) return;
+      if (!isCurrent()) return;
       setGeminiStatus("unavailable");
       setModelChecks(ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" })));
       setToast(error instanceof Error ? error.message : "Could not reach the Gemini connection check.");

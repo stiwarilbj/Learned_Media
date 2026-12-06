@@ -3,7 +3,7 @@ import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-d
 import { nextOutputCapacity, truncatedOutputFloor, MAX_OUTPUT_CAPACITY } from "./output-capacity";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
-import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
+import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
 import type { LearningProfile } from "./types";
 import { DIFFICULTY_LABELS, getTopicLearningProfile, normalizeDifficulty } from "./recommendations";
 import { resolveWikipediaArticle, resolveWikipediaSources, sharedWikipediaResolutionCache, wikipediaEvidenceLink, type ResolvedWikipediaSource, type WikipediaResolutionCache } from "./wikipedia";
@@ -40,7 +40,8 @@ const GEMINI_RESPONSE_FIXED_MARGIN_BYTES = 256 * 1024;
 const GEMINI_RESPONSE_BYTES_PER_TOKEN = 64;
 const GEMINI_RESPONSE_MAX_BYTES = 8 * 1024 * 1024;
 const responseSchemaCache = new ImmutableSchemaCache(16);
-export const REQUIRED_WORKING_MODELS = 2;
+export const REQUIRED_WORKING_MODELS = 1;
+const GEMINI_CONNECTION_REQUIRED = "Connect Gemini in Settings and verify that at least one model can generate.";
 
 export const PRIMARY_FLASH_LITE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"] as const;
 
@@ -166,7 +167,7 @@ class GeminiFailure extends Error {
   outcomes: GeminiModelOutcome[];
   quotaScope?: "model" | "project" | "unknown";
 
-  constructor(message: string, status?: number, outcomes: GeminiModelOutcome[] = [], retryAfterMs?: number, retryable = true, quotaScope?: "model" | "project" | "unknown") {
+  constructor(message: string, status?: number, outcomes: GeminiModelOutcome[] = [], retryAfterMs?: number, retryable = true, quotaScope?: "model" | "project" | "unknown", readonly accessIssue?: GeminiAccessIssue) {
     super(message);
     this.name = "GeminiFailure";
     this.status = status;
@@ -234,11 +235,31 @@ function stripJsonFence(value: string) {
   return stripResponseBom(value).replace(/^\u0060\u0060\u0060json\s*/i, "").replace(/^\u0060\u0060\u0060\s*/i, "").replace(/\s*\u0060\u0060\u0060$/i, "").trim();
 }
 
-function errorDetail(payload: unknown) {
-  if (!payload || typeof payload !== "object") return "";
-  const error = (payload as { error?: { message?: string; status?: string; details?: Array<{ reason?: string }> } }).error;
-  const reason = error?.details?.map((detail) => detail.reason).filter(Boolean).join(", ");
-  return [error?.message, error?.status, reason].filter(Boolean).join(" · ");
+const INVALID_KEY_REASONS = new Set(["API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_NOT_FOUND"]);
+const RESTRICTED_PROJECT_REASONS = new Set([
+  "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+  "API_KEY_ANDROID_APP_BLOCKED", "API_KEY_IOS_APP_BLOCKED", "API_KEY_UNRESTRICTED",
+  "SERVICE_DISABLED", "CONSUMER_INVALID", "BILLING_DISABLED", "FREE_TIER_VERIFICATION_REQUIRED"
+]);
+const INVALID_KEY_MESSAGES = /\b(?:api key not valid|invalid api key|api key (?:has expired|was reported as leaked|has been revoked))\b/i;
+const GEMINI_KEY_REJECTED = "Google rejected this Gemini API key. Check that the key is active in Google AI Studio.";
+const GEMINI_PROJECT_RESTRICTED = "Google blocked Gemini API access for this key or project. Check the key’s Generative Language API restrictions and the project’s verification and billing status in Google AI Studio.";
+const GEMINI_MODEL_DENIED = "Google denied access to this model.";
+const GEMINI_ACCESS_DENIED = "Google denied generation access. Check the key’s API restrictions and the same project’s verification and billing status in Google AI Studio.";
+
+function providerError(status: number, payload: unknown) {
+  const error = (payload as { error?: { message?: string; status?: string; details?: Array<{ reason?: string }> } } | null)?.error;
+  const reasons = Array.isArray(error?.details) ? error.details.flatMap(detail => typeof detail?.reason === "string" ? [detail.reason] : []) : [];
+  const message = typeof error?.message === "string" ? error.message : "";
+  let accessIssue: GeminiAccessIssue | undefined;
+  if (status === 401 || reasons.some(reason => INVALID_KEY_REASONS.has(reason)) || (status === 400 || status === 403) && INVALID_KEY_MESSAGES.test(message)) accessIssue = "invalid-key";
+  else if (reasons.some(reason => RESTRICTED_PROJECT_REASONS.has(reason))) accessIssue = "restricted";
+  else if (status === 403) accessIssue = "denied";
+  const detail = accessIssue === "invalid-key" ? GEMINI_KEY_REJECTED
+    : accessIssue === "restricted" ? GEMINI_PROJECT_RESTRICTED
+    : accessIssue === "denied" ? GEMINI_MODEL_DENIED
+    : [message, error?.status, reasons.join(", ")].filter(Boolean).join(" · ") || "Gemini returned HTTP " + status + ".";
+  return { detail, accessIssue };
 }
 
 function retryAfterMs(response: Response, serializedPayload: string) {
@@ -271,8 +292,9 @@ function classifyFailure(error: unknown) {
   return new GeminiFailure(message, undefined, [], undefined, isTransient(undefined, message));
 }
 
-function isCredentialFailure(error: GeminiFailure) {
-  return error.status === 401 || error.status === 403 || /API key|permission|unauthorized|forbidden/i.test(error.message);
+function terminalAccessStatus(error: GeminiFailure) {
+  if (error.accessIssue === "invalid-key" || error.status === 401) return "invalid";
+  if (error.accessIssue === "restricted") return "access-denied";
 }
 
 function abortError() {
@@ -496,9 +518,9 @@ async function requestModelText(apiKey: string, model: string, prompt: string, r
   if (!response.ok) {
     let payload: unknown = {};
     try { payload = JSON.parse(stripResponseBom(raw)); } catch { /* Keep the HTTP status as the primary signal. */ }
-    const detail = errorDetail(payload) || "Gemini returned HTTP " + response.status + ".";
+    const { detail, accessIssue } = providerError(response.status, payload);
     const serializedPayload = JSON.stringify(payload);
-    throw new GeminiFailure(detail, response.status, [], retryAfterMs(response, serializedPayload), isTransient(response.status, detail), quotaScope(response.status, serializedPayload));
+    throw new GeminiFailure(detail, response.status, [], retryAfterMs(response, serializedPayload), !accessIssue && isTransient(response.status, detail), quotaScope(response.status, serializedPayload), accessIssue);
   }
   if (streamed) {
     return { text: stripJsonFence(raw), resolvedModel: streamedModel, finishReason: streamedFinishReason };
@@ -601,8 +623,11 @@ type StructuredRequestOptions = { priority?: "interactive" | "background"; model
 
 async function requestStructured<T>(apiKey: string, sessionId: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs = GENERATION_TIMEOUT_MS, signal?: AbortSignal, onProgress?: (event: GeminiProgressEvent) => void, options: StructuredRequestOptions = {}): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const pool = await poolFor(apiKey, sessionId);
-  if (!pool.ready) throw new GeminiFailure("Connect Gemini and wait until both primary Flash Lite models pass their structured-output checks.", undefined, [], undefined, false);
+  if (!pool.ready) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   if (signal?.aborted) throw abortError();
+  if (options.models === PRIMARY_FLASH_LITE_MODELS && options.models.every(model => pool.checks.get(model)?.status === "failed")) {
+    options = { ...options, models: pool.models.filter(model => pool.checks.get(model)?.status === "working") };
+  }
   const priority = options.priority === "background" ? 1 : 0;
   if (stage !== "learning") {
     return withRequestQueue(pool, signal, () => runStructuredRequest(pool, apiKey, prompt, responseSchema, stage, timeoutMs, signal ?? new AbortController().signal, onProgress, options), priority) as Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }>;
@@ -676,6 +701,7 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
     return body;
   };
   let lastError: GeminiFailure | undefined;
+  let deniedError: GeminiFailure | undefined;
   const modelsAtStart = availableModels(pool, options.models);
   const retryAt = nextRetryAt(pool, options.models);
   const recover = options.priority !== "background";
@@ -731,24 +757,34 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
         const outcome: GeminiModelOutcome = { model, ...(finishReason ? { finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens } : {}), stage, status: error.retryable ? "cooldown" : "failed", latencyMs: Date.now() - started, error: error.message, ...(modelRetryAt ? { retryAt: new Date(modelRetryAt).toISOString() } : {}) };
         outcomes.push(outcome);
         onProgress?.({ type: "model", outcome });
-        if (isCredentialFailure(error)) {
-          onProgress?.({ type: "status", status: "invalid" });
-          throw new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, false);
+        const accessStatus = terminalAccessStatus(error);
+        if (accessStatus) {
+          pool.ready = false;
+          onProgress?.({ type: "status", status: accessStatus });
+          throw new GeminiFailure(error.message, error.status, outcomes, undefined, false, undefined, error.accessIssue);
         }
         if (error.status === 429 && error.quotaScope !== "model") {
           pool.projectQuotaCooldownUntil = Date.now() + Math.max(MODEL_COOLDOWN_MS, error.retryAfterMs ?? 0);
           onProgress?.({ type: "status", status: "rate-limited" });
           throw new GeminiFailure(error.quotaScope === "project" ? "Gemini reports a project-wide quota limit. Retry after the displayed cooldown." : error.message, error.status, outcomes, error.retryAfterMs, true, error.quotaScope);
         }
-        if (!error.retryable && error.status !== 404) {
+        if (!error.retryable && error.status !== 404 && error.status !== 403) {
           onProgress?.({ type: "status", status: "unavailable" });
           throw new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, false);
         }
         lastError = new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, error.retryable, error.quotaScope);
+        if (error.status === 403) deniedError = error;
       }
     }
   }
   if (signal.aborted) throw abortError();
+  if (deniedError && outcomes.every(outcome => outcome.status === "failed")) {
+    if (!options.models) {
+      pool.ready = false;
+      onProgress?.({ type: "status", status: "access-denied" });
+    }
+    throw new GeminiFailure(GEMINI_ACCESS_DENIED, 403, outcomes, undefined, false, undefined, "denied");
+  }
   const allOutcomesCooldown = outcomes.length > 0 && outcomes.every((outcome) => outcome.status === "cooldown");
   const finalStatus: GeminiStatus = allOutcomesCooldown ? "rate-limited" : "unavailable";
   onProgress?.({ type: "status", status: finalStatus });
@@ -758,10 +794,13 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
 
 export function describeGeminiError(error: unknown) {
   const failure = classifyFailure(error);
-  if (failure.status === 401 || failure.status === 403 || /API key|permission|unauthorized|forbidden/i.test(failure.message)) return "Gemini rejected this API key. Check that it is active in Google AI Studio, then paste it again.";
+  const accessStatus = terminalAccessStatus(failure);
+  if (accessStatus === "invalid") return GEMINI_KEY_REJECTED;
+  if (accessStatus === "access-denied") return GEMINI_PROJECT_RESTRICTED;
+  if (failure.status === 403) return GEMINI_ACCESS_DENIED;
   if (failure.status === 429 || /quota|rate.?limit|resource exhausted/i.test(failure.message)) return "Gemini is rate-limited or out of quota. The app will retry after its cooldown.";
   if (failure.status === 404 || /not found|unsupported model/i.test(failure.message)) return "This requested Gemini model is unavailable for the key. It was skipped without using an unrequested model.";
-  if (/no eligible|structured-output checks/i.test(failure.message)) return "Connect Gemini and wait until both primary Flash Lite models pass their structured-output checks.";
+  if (/no eligible|connect gemini in settings/i.test(failure.message)) return GEMINI_CONNECTION_REQUIRED;
   if (/timed out|timeout/i.test(failure.message)) return "Gemini timed out. The scheduler is trying another allowed model.";
   if (/Wikipedia/i.test(failure.message)) return failure.message;
   if (/malformed|structured/i.test(failure.message)) return "Gemini returned invalid structured output. The scheduler will try another allowed model.";
@@ -772,11 +811,11 @@ export function geminiFailureDetails(error: unknown): { status?: GeminiStatus; o
   if (!(error instanceof GeminiFailure)) return { outcomes: [] };
   if (error.outcomes.some((outcome) => outcome.status === "success")) return { status: "connected", outcomes: error.outcomes };
   if (!error.outcomes.length && error.status !== 401 && error.status !== 403 && error.status !== 429 && !error.retryAfterMs) return { outcomes: [] };
-  const status: GeminiStatus = isCredentialFailure(error)
-    ? "invalid"
+  const status: GeminiStatus = terminalAccessStatus(error) ?? (error.status === 403
+    ? "access-denied"
     : error.status === 429 || error.outcomes.length > 0 && error.outcomes.every((outcome) => outcome.status === "cooldown")
       ? "rate-limited"
-      : "unavailable";
+      : "unavailable");
   return { status, outcomes: error.outcomes };
 }
 
@@ -1233,7 +1272,7 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
       } catch (rawError) {
         if (signal?.aborted) throw abortError();
         const error = classifyFailure(rawError);
-        if (isCredentialFailure(error)) throw error;
+        if (terminalAccessStatus(error) || error.accessIssue === "denied") throw error;
         if (error.outcomes.length || /available Gemini models|every available Gemini model/i.test(error.message)) providerExhausted = true;
         for (const slot of group) slot.lastError = error.message;
       }
@@ -1334,7 +1373,7 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
       } catch (rawError) {
         if (signal?.aborted) throw abortError();
         const error = classifyFailure(rawError);
-        if (isCredentialFailure(error)) throw error;
+        if (terminalAccessStatus(error) || error.accessIssue === "denied") throw error;
         if (error.outcomes.length || /available Gemini models|every available Gemini model/i.test(error.message)) providerExhausted = true;
         for (const slot of group) markRetry(context, slot, error.message, round, round >= 0, false);
       }
@@ -1560,19 +1599,20 @@ async function checkOneModel(apiKey: string, model: string, signal?: AbortSignal
     if (parsed.ok !== true) throw new GeminiFailure("The model returned invalid structured test output.", undefined, [], undefined, true);
     return { model, status: "working", latencyMs: Date.now() - started, checkedAt: new Date().toISOString(), ...(result.resolvedModel ? { resolvedModel: result.resolvedModel } : {}) };
   } catch (rawError) {
+    if (signal?.aborted) throw abortError();
     const error = classifyFailure(rawError);
     const retryAt = error.retryable ? new Date(Date.now() + Math.max(MODEL_COOLDOWN_MS, error.retryAfterMs ?? 0)).toISOString() : undefined;
-    return { model, status: error.retryable ? "cooldown" : "failed", statusCode: error.status, quotaScope: error.quotaScope, latencyMs: Date.now() - started, checkedAt: new Date().toISOString(), error: error.message, ...(retryAt ? { retryAt } : {}) };
+    return { model, status: error.retryable ? "cooldown" : "failed", statusCode: error.status, accessIssue: error.accessIssue, quotaScope: error.quotaScope, latencyMs: Date.now() - started, checkedAt: new Date().toISOString(), error: error.message, ...(retryAt ? { retryAt } : {}) };
   }
 }
 
 export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessionId = "default-session", onCheck?: (check: GeminiModelCheck, readyCount: number) => void) {
-  if (!apiKey.trim()) return { ok: false as const, status: "not-configured" as const, models: ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" as const })), eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
+  if (!apiKey.trim()) return { ok: false as const, status: "not-configured" as const, message: "Paste your Gemini API key first.", models: ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" as const })), eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
   const pool = await poolFor(apiKey, sessionId);
   return withRequestQueue(pool, signal, async () => {
     if (pool.projectQuotaCooldownUntil > Date.now()) {
       const models = ALLOWED_GEMINI_MODELS.map((model) => pool.checks.get(model) ?? { model, status: "unchecked" as const });
-      return { ok: false as const, status: "rate-limited" as const, models, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
+      return { ok: false as const, status: "rate-limited" as const, message: "Gemini is rate-limited. Retry after the displayed time.", models, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
     }
     pool.projectQuotaCooldownUntil = 0;
     pool.models = [...ALLOWED_GEMINI_MODELS];
@@ -1585,27 +1625,38 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
     const checks: GeminiModelCheck[] = ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" }));
     checks.forEach((check) => pool.checks.set(check.model, check));
     let readyCount = 0;
-    for (const model of ALLOWED_GEMINI_MODELS.slice(0, 2)) {
+    let tryFallbacks = false;
+    let terminalCheck: GeminiModelCheck | undefined;
+    for (const [index, model] of ALLOWED_GEMINI_MODELS.entries()) {
       if (signal?.aborted) throw abortError();
+      if (index >= PRIMARY_FLASH_LITE_MODELS.length && (readyCount >= REQUIRED_WORKING_MODELS || !tryFallbacks)) break;
       const check = await checkOneModel(apiKey, model, signal);
-      const index = checks.findIndex((item) => item.model === model);
       checks[index] = check;
       pool.checks.set(check.model, check);
       if (check.status === "cooldown" && check.retryAt) pool.cooldowns.set(check.model, Date.parse(check.retryAt));
       if (check.statusCode === 429 && check.quotaScope !== "model") pool.projectQuotaCooldownUntil = Date.now() + Math.max(MODEL_COOLDOWN_MS, check.retryAt ? Date.parse(check.retryAt) - Date.now() : 0);
       readyCount = new Set(checks.filter((item) => item.status === "working").map((item) => item.resolvedModel ?? item.model)).size;
       onCheck?.(check, readyCount);
-      if (check.statusCode === 401 || check.statusCode === 403 || (check.error && /401|403|API key|permission|unauthorized|forbidden/i.test(check.error))) break;
-      if (check.statusCode === 429 && check.quotaScope !== "model") break;
-      if (check.status === "failed" && check.statusCode !== 404) break;
+      if (check.accessIssue === "invalid-key" || check.accessIssue === "restricted" || check.statusCode === 429 && check.quotaScope !== "model") {
+        terminalCheck = check;
+        break;
+      }
+      if (check.statusCode === 403 || check.statusCode === 404) tryFallbacks = true;
+      else if (check.status === "failed") break;
     }
     if (signal?.aborted) throw abortError();
-    const working = checks.filter((check) => check.status === "working");
-    const distinctWorking = new Set(working.map((check) => check.resolvedModel ?? check.model));
-    const primaryChecks = checks.slice(0, 2).filter((check) => check.status !== "unchecked");
-    const invalid = primaryChecks.some((check) => check.statusCode === 401 || check.statusCode === 403 || Boolean(check.error && /401|403|API key|permission|unauthorized|forbidden/i.test(check.error)));
-    const status: GeminiStatus = distinctWorking.size >= REQUIRED_WORKING_MODELS ? "connected" : invalid ? "invalid" : primaryChecks.some((check) => check.status === "cooldown") ? "rate-limited" : "unavailable";
-    pool.ready = distinctWorking.size >= REQUIRED_WORKING_MODELS;
-    return { ok: pool.ready, status, models: checks, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
+    const status: GeminiStatus = terminalCheck?.accessIssue === "invalid-key" ? "invalid"
+      : terminalCheck?.accessIssue === "restricted" ? "access-denied"
+      : terminalCheck?.statusCode === 429 ? "rate-limited"
+      : readyCount >= REQUIRED_WORKING_MODELS ? "connected"
+      : checks.some(check => check.status === "cooldown") ? "rate-limited"
+      : checks.some(check => check.statusCode === 403) ? "access-denied" : "unavailable";
+    const message = status === "connected" ? (readyCount === 1 ? "Gemini connected. One model is ready for generation." : "Gemini connected. Both primary models are ready for generation.")
+      : status === "invalid" ? GEMINI_KEY_REJECTED
+      : status === "access-denied" ? terminalCheck?.error ?? GEMINI_ACCESS_DENIED
+      : status === "rate-limited" ? "Gemini is temporarily limited. Retry after the displayed time."
+      : "None of the checked models could generate. Review the model status and check the connection again.";
+    pool.ready = status === "connected";
+    return { ok: pool.ready, status, message, models: checks, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
   });
 }

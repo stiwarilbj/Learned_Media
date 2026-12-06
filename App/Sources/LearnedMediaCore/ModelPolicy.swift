@@ -1,7 +1,7 @@
 import Foundation
 
 public enum GeminiModelPolicy {
-    public static let requiredWorkingModels = 2
+    public static let requiredWorkingModels = 1
     public static let primaryModels = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
     public static let allowedModels: [String] = [
         "gemini-3.5-flash-lite",
@@ -35,6 +35,41 @@ public enum GeminiModelPolicy {
         let others = initial.filter { !primaryModels.contains($0) }
         let recovery = Array(repeating: primaries, count: 3).flatMap { $0 } + others
         return [initial, recovery, recovery]
+    }
+}
+
+public enum GeminiAccessIssue: String {
+    case invalidKey = "invalid-key"
+    case restricted
+    case denied
+
+    private static let invalidKeyReasons: Set<String> = ["API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_NOT_FOUND"]
+    private static let restrictedProjectReasons: Set<String> = [
+        "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED",
+        "API_KEY_ANDROID_APP_BLOCKED", "API_KEY_IOS_APP_BLOCKED", "API_KEY_UNRESTRICTED",
+        "SERVICE_DISABLED", "CONSUMER_INVALID", "BILLING_DISABLED", "FREE_TIER_VERIFICATION_REQUIRED"
+    ]
+    public static let deniedGuidance = "Google denied generation access. Check the key’s API restrictions and the same project’s verification and billing status in Google AI Studio."
+    public static let connectionRequired = "Connect Gemini in Settings and verify that at least one model can generate."
+
+    public static func classify(status: Int, reasons: [String], message: String) -> Self? {
+        let invalidKeyMessage = #"\b(?:api key not valid|invalid api key|api key (?:has expired|was reported as leaked|has been revoked))\b"#
+        if status == 401 || reasons.contains(where: invalidKeyReasons.contains) ||
+            ([400, 403].contains(status) && message.range(of: invalidKeyMessage, options: [.regularExpression, .caseInsensitive]) != nil) { return .invalidKey }
+        if reasons.contains(where: restrictedProjectReasons.contains) { return .restricted }
+        return status == 403 ? .denied : nil
+    }
+
+    public var connectionStatus: String {
+        self == .invalidKey ? "invalid" : "access-denied"
+    }
+
+    public var message: String {
+        switch self {
+        case .invalidKey: "Google rejected this Gemini API key. Check that the key is active in Google AI Studio."
+        case .restricted: "Google blocked Gemini API access for this key or project. Check the key’s Generative Language API restrictions and the project’s verification and billing status in Google AI Studio."
+        case .denied: "Google denied access to this model."
+        }
     }
 }
 

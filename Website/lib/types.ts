@@ -123,11 +123,13 @@ export type AnswerPresentation = {
 };
 
 export type GeminiModelCheckStatus = "unchecked" | "checking" | "working" | "failed" | "cooldown";
+export type GeminiAccessIssue = "invalid-key" | "restricted" | "denied";
 
 export type GeminiModelCheck = {
   model: string;
   status: GeminiModelCheckStatus;
   statusCode?: number;
+  accessIssue?: GeminiAccessIssue;
   quotaScope?: "model" | "project" | "unknown";
   latencyMs?: number;
   checkedAt?: string;
@@ -199,4 +201,4 @@ export type FactCard = {
   };
 };
 
-export type GeminiStatus = "not-configured" | "testing" | "connected" | "invalid" | "rate-limited" | "unavailable";
+export type GeminiStatus = "not-configured" | "testing" | "connected" | "invalid" | "access-denied" | "rate-limited" | "unavailable";
