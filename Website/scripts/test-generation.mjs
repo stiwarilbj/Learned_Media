@@ -112,6 +112,7 @@ function installNetworkMock(options = {}) {
         const details = [];
         const reason = (connectionCheck ? options.connectionFailureReasons : options.requestFailureReasons)?.[model];
         if (reason) details.push({ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason });
+        if (options.quotaIds) details.push({ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: options.quotaIds.map(quotaId => ({quotaId})) });
         if (options.retryDelay) details.push({ retryDelay: options.retryDelay });
         const messages = connectionCheck ? state.connectionFailureMessages : state.requestFailureMessages;
         return jsonResponse({ error: { message: messages[model] ?? `Mock Gemini failure for ${model}`, ...(details.length ? { details } : {}) } }, Number(failure));
@@ -188,8 +189,8 @@ async function connectMock(state) {
   assert.equal(result.requiredWorkingModels, 1, "connection requires one working model");
   const checks = state.requests.filter(request => request.url.hostname === "generativelanguage.googleapis.com");
   assert.equal(checks.length, 1, "stop after the first working Flash model");
-  assert.equal(ALLOWED_GEMINI_MODELS[0], "gemini-3.8-flash");
-  assert.equal(checks[0].url.pathname, "/v1beta/models/gemini-3.8-flash:generateContent");
+  assert.equal(ALLOWED_GEMINI_MODELS[0], "gemini-3.6-flash");
+  assert.equal(checks[0].url.pathname, "/v1beta/models/gemini-3.6-flash:generateContent");
   assert.deepEqual(result.models.map(model => model.model), ALLOWED_GEMINI_MODELS);
   assert.equal(result.models[0].status, "working");
   assert.ok(result.models.slice(1).every(model => model.status === "unchecked"));
@@ -292,6 +293,73 @@ afterEach(() => {
   Date.now = originalDateNow;
 });
 
+test("each free-tier fallback uses its supported low-latency thinking setting", async () => {
+  const configurations = [
+    ["gemini-3.6-flash", {thinkingLevel:"MINIMAL"}],
+    ["gemini-3.5-flash-lite", {thinkingLevel:"MINIMAL"}],
+    ["gemini-3.8-flash", {thinkingLevel:"LOW"}],
+    ["gemini-3.1-flash-lite", {thinkingLevel:"MINIMAL"}],
+    ["gemini-2.5-flash-lite", {thinkingBudget:0}]
+  ];
+  assert.deepEqual(ALLOWED_GEMINI_MODELS, configurations.map(([id])=>id));
+  for (const [i,[model,config]] of configurations.entries()) {
+    const unavailable = Object.fromEntries(ALLOWED_GEMINI_MODELS.slice(0,i).map(id=>[id,404]));
+    const state = installNetworkMock({connectionFailures: unavailable});
+    const sessionId = "latency-" + ++testNumber;
+    const check = await testGeminiKey("test-key", undefined, sessionId);
+    assert.equal(check.status,"connected");
+    const result = await generateGeminiFacts(generationArgs(sessionId,{requestedCount:1}));
+    assert.equal(result.completedCount,1);
+    assert.equal(geminiCallCount(state),i+2);
+    for (const call of geminiCalls(state).slice(-2)) {
+      assert.equal(call.model,model);
+      assert.deepEqual(call.body.generationConfig.thinkingConfig,config);
+    }
+  }
+});
+
+test("a per-model daily limit immediately switches once and skips the exhausted model for subsequent cards",async()=>{
+  const state = installNetworkMock({
+    requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:429},
+    requestFailureMessages:{[ALLOWED_GEMINI_MODELS[0]]:"Daily quota exceeded for project."},
+    quotaIds:["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]
+  });
+  const sessionId = await connectMock(state);
+  const result = await generateGeminiFacts(generationArgs(sessionId,{requestedCount:2}));
+  assert.equal(result.completedCount,2);
+  assert.deepEqual(geminiCalls(state).map(c=>c.model),["gemini-3.6-flash","gemini-3.5-flash-lite","gemini-3.5-flash-lite"]);
+});
+
+test("mixed project and model quotas cannot trigger a cascade",async()=>{
+  const state=installNetworkMock({requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:429},
+    quotaIds:["GenerateRequestsPerMinutePerProjectPerModel-FreeTier","GenerateRequestsPerDayPerProject"]});
+  const sessionId=await connectMock(state);
+  await assert.rejects(generateGeminiFacts(generationArgs(sessionId)),/project-wide/);
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("one insufficient passage does not trigger a redundant second call",async()=>{
+  const state=installNetworkMock({articleText:"==Amber record==\n"+sentenceSet(words[0]).join(" "),needsEvidenceSlot:0});
+  const sessionId=await connectMock(state);
+  await assert.rejects(generateGeminiFacts(generationArgs(sessionId,{requestedCount:1})), /supporting evidence/);
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("generic history labels look up the assigned person or place before spending a call",async()=>{
+  for (const [path,title] of [
+    [["U.S. Political History","Vice Presidents","John Tyler (1841)","Vice-Presidential Duties"],"John Tyler"],
+    [["U.S. Political History","Governors","Delaware","Progressive and New Deal Politics"],"History of Delaware"],
+    [["World Political History","Canada","Political Institutions and Parties","International Relations"],"Politics of Canada"]
+  ]) {
+    const state=installNetworkMock();
+    const sessionId=await connectMock(state);
+    const result=await generateGeminiFacts({...generationArgs(sessionId,{requestedCount:1}),topicPaths:[{path,weight:1}]});
+    assert.deepEqual(state.wikipediaQueries,[title]);
+    assert.deepEqual(result.cards[0].topicPath,path);
+    assert.equal(geminiCallCount(state),1);
+  }
+});
+
 test("default topics can be saved alongside a newly generated card", async () => {
   const {createDefaultTopics} = require("../lib/demo-data.ts");
   const {validateSnapshot} = require("../lib/snapshot-validation.ts");
@@ -315,12 +383,12 @@ test("publish each card before looking up the next topic and send one flat reque
   ]).flat());
   assert.equal(result.completedCount, 7);
   for (const {url, method, headers, body} of state.requests.filter(r => r.url.hostname === "generativelanguage.googleapis.com")) {
-    assert.equal(url.href, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
+    assert.equal(url.href, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent");
     assert.equal(method, "POST");
     assert.equal(new Headers(headers).get("x-goog-api-key"), "test-key");
     const config = body.generationConfig;
     assert.equal(config.responseMimeType, "application/json");
-    assert.deepEqual(config.thinkingConfig, {thinkingLevel:"LOW"});
+    assert.deepEqual(config.thinkingConfig, {thinkingLevel:"MINIMAL"});
     assert.equal(config.temperature, undefined);
     assert.equal(config.responseSchema.properties.facts, undefined);
     assert.equal(config.responseSchema.properties.slot, undefined);

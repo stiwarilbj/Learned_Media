@@ -200,7 +200,7 @@ export function topicPassages(extract: string, topic: string, difficulty: number
         quote += " " + adjacent.text;
       }
       if (quote.length < Math.max(90, count * 35)) continue;
-      const score = overlap(focus, chunk.terms) * 3 + Math.min(1, quote.length / targetLength)
+      const score = overlap(focus, chunk.terms) * 3 + overlap(focus, tokens(section)) + Math.min(1, quote.length / targetLength)
         + (section === "Introduction" ? 0 : 0.25);
       choices.push({section, quote, score});
     }

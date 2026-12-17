@@ -2178,7 +2178,10 @@ export default function HomePage() {
       setToast("Choose at least one topic before generating more facts.");
       return;
     }
-    if (!apiKey.trim() || geminiStatus !== "connected") {
+    // Keep Retry usable after a temporary outage. The request pool still
+    // enforces credential checks, per-model limits and project cooldowns.
+    const retrying = existing && (geminiStatus === "rate-limited" || geminiStatus === "unavailable");
+    if (!apiKey.trim() || (geminiStatus !== "connected" && !retrying)) {
       setToast("Add your Gemini API key in Settings and connect it before starting.");
       setView("settings");
       return;

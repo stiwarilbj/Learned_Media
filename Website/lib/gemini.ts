@@ -23,13 +23,13 @@ import { ANSWER_STRUCTURE_POLICY_VERSION, QUESTION_INSTRUCTION_POLICY_VERSION, i
 import { validStableBatchAssignments } from "./batch-replay";
 
 const GEMINI_API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
-const MODEL_CHECK_TIMEOUT_MS = 12_000;
+const MODEL_CHECK_TIMEOUT_MS = 7_000;
 const GENERATION_TIMEOUT_MS = 45_000;
 const MODEL_COOLDOWN_MS = 45_000;
 const MAX_FACTS_PER_BATCH = 10;
 export const DEFAULT_CARD_GENERATION_COUNT = 7;
 const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
-const CARD_TIMEOUT_MS = 25_000;
+const CARD_SOURCE_TIMEOUT_MS = 6_000;
 const GEMINI_RESPONSE_MIN_BYTES = 512 * 1024;
 const GEMINI_RESPONSE_FIXED_MARGIN_BYTES = 256 * 1024;
 const GEMINI_RESPONSE_BYTES_PER_TOKEN = 64;
@@ -39,9 +39,9 @@ export const REQUIRED_WORKING_MODELS = 1;
 const GEMINI_CONNECTION_REQUIRED = "Connect Gemini in Settings and verify that at least one model can generate.";
 
 export const ALLOWED_GEMINI_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.5-flash-lite",
   "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
   "gemini-3.1-flash-lite",
   "gemini-2.5-flash-lite"
 ] as const;
@@ -248,8 +248,13 @@ function retryAfterMs(response: Response, serializedPayload: string) {
 
 function quotaScope(status: number, serializedPayload: string): GeminiFailure["quotaScope"] {
   if (status !== 429) return undefined;
+  // A Gemini quota ID can contain both PerProject and PerModel. Only
+  // switch models when every reported quota violation is model-specific.
+  const ids = [...serializedPayload.matchAll(/"quotaId"\s*:\s*"([^"]+)"/gi)].map(match => match[1]);
+  if (ids.length) return ids.every(id => /per[_ -]?model/i.test(id)) ? "model" : "project";
+  if (/per[_ -]?model/i.test(serializedPayload) && !/project.wide|across all models/i.test(serializedPayload)) return "model";
   if (/per.?day|daily quota|requests? per day|tokens? per day|project.{0,40}quota|quota.{0,40}project/i.test(serializedPayload)) return "project";
-  if (/quota.{0,40}model|model.{0,40}quota|per.?model|model[_ -]specific/i.test(serializedPayload)) return "model";
+  if (/model[_ -]specific|model quota/i.test(serializedPayload)) return "model";
   return "unknown";
 }
 
@@ -476,7 +481,7 @@ async function fetchResponseText(input: RequestInfo | URL, init: RequestInit, ti
 function serializeModelRequestBody(model: string, prompt: string, responseSchema: Record<string, unknown>, maxOutputTokens: number) {
   // Gemini 2.5 uses a token budget. 3.8 Flash does not accept MINIMAL.
   const thinkingConfig = model.startsWith("gemini-2.5-") ? { thinkingBudget: 0 }
-    : { thinkingLevel: model.endsWith("-lite") ? "MINIMAL" : "LOW" };
+    : { thinkingLevel: model === "gemini-3.8-flash" ? "LOW" : "MINIMAL" };
   return JSON.stringify({
     contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { maxOutputTokens, thinkingConfig, responseMimeType: "application/json", responseSchema }
@@ -741,12 +746,12 @@ export function describeGeminiError(error: unknown) {
   if (accessStatus === "invalid") return GEMINI_KEY_REJECTED;
   if (accessStatus === "access-denied") return GEMINI_PROJECT_RESTRICTED;
   if (failure.status === 403) return GEMINI_ACCESS_DENIED;
-  if (failure.status === 429 || /quota|rate.?limit|resource exhausted/i.test(failure.message)) return "Gemini is rate-limited or out of quota. The app will retry after its cooldown.";
+  if (failure.status === 429 || /quota|rate.?limit|resource exhausted/i.test(failure.message)) return "Gemini is rate-limited or out of quota. Retry after the cooldown.";
   if (failure.status === 404 || /not found|unsupported model/i.test(failure.message)) return "This requested Gemini model is unavailable for the key. It was skipped without using an unrequested model.";
   if (/no eligible|connect gemini in settings/i.test(failure.message)) return GEMINI_CONNECTION_REQUIRED;
-  if (/timed out|timeout/i.test(failure.message)) return "Gemini timed out. The scheduler is trying another allowed model.";
+  if (/timed out|timeout/i.test(failure.message)) return "Gemini timed out. Retry to continue from this card.";
   if (/Wikipedia/i.test(failure.message)) return failure.message;
-  if (/malformed|structured/i.test(failure.message)) return "Gemini returned invalid structured output. The scheduler will try another allowed model.";
+  if (/malformed|structured/i.test(failure.message)) return "Gemini returned incomplete data. Retry to continue from this card.";
   return "Gemini could not complete this request. Check the key in Settings and retry.";
 }
 
@@ -904,7 +909,15 @@ type CardPassage = GroundingEvidence & { source: WikipediaSource };
 async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal?: AbortSignal) {
   const leaf = slot.path.at(-1)!.trim();
   // Catalog labels for elections differ from English Wikipedia article titles.
-  const title = leaf.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
+  const parent = slot.path.at(-2);
+  const category = slot.path.at(-3);
+  const article = parent && (category === "Presidents" || category === "Vice Presidents") && /\(\d{4}/.test(parent)
+    ? parent.replace(/\s*\(\d{4}.*$/, "")
+    : parent && (category === "Governors" || category === "Local Histories") && slot.path.includes("U.S. Political History")
+    ? "History of " + parent
+    : category && parent === "Political Institutions and Parties" ? "Politics of " + category
+    : leaf;
+  const title = article.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
     year + suffix + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
   const passages: CardPassage[] = [];
   function collect(source: WikipediaSource) {
@@ -921,7 +934,7 @@ async function findCardPassages(slot: GenerationAssignment, count: number, used:
   const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false });
   for (const source of sources) collect(source);
   if (!passages.length && sources.length && slot.path.length > 1) {
-    const query = [title, slot.path.at(-2)].filter(Boolean).join(" ");
+    const query = [leaf, parent].filter(Boolean).join(" ");
     const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false });
     for (const match of matches) collect(match);
   }
@@ -991,7 +1004,22 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
   for (const slot of context.assignments) {
     if (signal?.aborted) throw abortError();
     emit({ type: "slot-start", slot: slot.index, requested: targetCount });
-    const passages = await findCardPassages(slot, sentenceCount, used, signal);
+    // Bound the entire lookup, including any redirects and search fallback.
+    const lookup = new AbortController();
+    const stopLookup = () => lookup.abort();
+    signal?.addEventListener("abort", stopLookup, { once: true });
+    const timer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
+    let passages: CardPassage[];
+    try {
+      passages = await findCardPassages(slot, sentenceCount, used, lookup.signal);
+    } catch (error) {
+      if (signal?.aborted) throw abortError();
+      if (!lookup.signal.aborted) throw error;
+      throw new GeminiFailure("Wikipedia took too long to supply evidence. Retry to continue from this card.");
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stopLookup);
+    }
     if (signal?.aborted) throw abortError();
     lastError = "Wikipedia had no suitable passage for " + slot.path.at(-1) + ".";
     let card: FactCard | undefined;
@@ -1010,7 +1038,7 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
         { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
       ] });
       const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
-        CARD_TIMEOUT_MS, signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
+        12_000 + Math.max(0, sentenceCount - 3) * 1_000, signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
       if (signal?.aborted) throw abortError();
       try {
         const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
@@ -1026,6 +1054,8 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
         break;
       } catch (error) {
         lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
+        // A second identical passage cannot fix insufficient evidence.
+        if (result.value.status !== "grounded" && passages.length === 1) break;
       }
     }
     if (!card) {
