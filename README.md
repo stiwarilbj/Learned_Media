@@ -16,7 +16,7 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 Gemini is needed for new facts, explanations, questions, and smart video search. The YouTube key is needed to import or refresh the catalog.
 
-Connecting checks only `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`; both must pass. Facts and questions try the available models once, then recover from temporary failures with two cycles of three alternating Flash Lite pairs followed by the remaining models. Requests run sequentially, honor cooldowns, and stop on success. Invalid credentials, invalid requests, and shared quota limits stop immediately.
+The website defaults to `gemini-3.8-flash`. Connection checks stop at the first working model. The feed requests one Wikipedia-backed fact at a time and displays it immediately after validation. A card can use one extra request for a correction or a model fallback. Invalid credentials, invalid requests and shared quota limits stop generation immediately.
 
 ### Run locally
 

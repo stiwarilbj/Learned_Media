@@ -208,15 +208,18 @@ export function FeedView({ workspaceId, cards, showReset, query = "", catalogRev
         <section className="feed-content-column">
           <div className="feed-toolbar">
             <div className="active-topics"><span className="toolbar-label">Your feed</span></div>
-            <div className="feed-toolbar-actions"><DownloadSession /><RepeatBatchControl setup={lastCompletedBatchSetup} preview={repeatBatchPreview} disabledReason={repeatDisabledReason} onPrepare={onPrepareRepeat} onCancel={onCancelRepeat} onConfirm={onConfirmRepeat} /></div>
+            <div className="feed-toolbar-actions">
+              {loading && <button type="button" className="secondary-button" onClick={onEndFactBatch}>Stop</button>}
+              <DownloadSession /><RepeatBatchControl setup={lastCompletedBatchSetup} preview={repeatBatchPreview} disabledReason={repeatDisabledReason} onPrepare={onPrepareRepeat} onCancel={onCancelRepeat} onConfirm={onConfirmRepeat} />
+            </div>
             {(topicDetour || topicDetourStatusNotice) && <div className="topic-detour-status" role="status" aria-live="polite"><span>{topicDetour ? topicDetour.slotCardIds.some(id => !id) ? "Preparing three cards" : `${topicDetour.topicPath.at(-1) ?? "Topic"} · ${Math.max(1, topicDetour.furthestReached + 1)} of 3` : topicDetourStatusNotice}</span>{topicDetour && <button type="button" onClick={onEndTopicDetour}>End early</button>}</div>}
           </div>
-          <div className="feed-intro"><div><h1>Keep going</h1><p>One small idea at a time. Every card has a place to look next</p></div><span className="feed-count">{cards.length} cards in this session</span></div>
+          <div className="feed-intro"><div><h1>Keep going</h1><p>One small idea at a time. Every card has a place to look next</p></div><span className="feed-count">{cards.length} {cards.length === 1 ? "card" : "cards"} in this session</span></div>
           <div className="fact-feed">
             <VirtualizedRows items={cards} columns={1} estimatedHeight={settings.displayMode === "text" ? 490 : 660} gap={18} className="fact-cards-window" getKey={cardRowKey} renderItem={renderCard} onViewportRangeChange={handleViewportRangeChange} onRetainedItemsChange={handleRetainedItemsChange} />
-            {loading && <div className="feed-progress" role="status" aria-live="polite"><span className="loading-dot" /> {topicDetour?.phase === "generating" ? "Gemini is building your topic detour" : "Gemini is building the next facts"}</div>}
+            {loading && <div className="feed-progress" role="status" aria-live="polite"><span className="loading-dot" /> {topicDetour?.phase === "generating" ? "Gemini is building your topic detour" : "Preparing the next card…"}</div>}
             {generationError && <div className="feed-error" role="alert"><Icon name="help" size={17} /><div><strong>Generation paused</strong><span>{generationError}</span></div><button type="button" className="secondary-button" onClick={onRetry} disabled={loading} aria-busy={loading}>Retry missing facts</button><button type="button" className="text-button" onClick={onEndFactBatch} disabled={loading}>End this batch</button></div>}
-            {canLoadMore && !topicDetour && <div className="feed-bottom-actions"><button type="button" className="small-load-button" onClick={onLoadMore} disabled={loading} aria-busy={loading}>Generate 7 more</button></div>}
+            {canLoadMore && !loading && !topicDetour && <div className="feed-bottom-actions"><button type="button" className="small-load-button" onClick={onLoadMore} disabled={loading} aria-busy={loading}>Continue learning</button></div>}
           </div>
         </section>
       </div>

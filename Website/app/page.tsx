@@ -759,7 +759,9 @@ export default function HomePage() {
     if (workspaceStoreRef.current) workspaceStoreRef.current.factMemory = factMemoryRef.current;
   }, []);
   const acceptFact = useCallback((card: FactCard, detour?: { id: string; slot: number }, sentenceLength = settings.sentenceLength) => {
-    if (!hasExactSentenceCount(card.body, sentenceLength)) return false;
+    // Validated sentence boundaries survive abbreviations such as U.S. and Dr.
+    if (card.sentences?.length ? card.sentences.length !== sentenceLength || card.sentences.join(" ") !== card.body
+      : !hasExactSentenceCount(card.body, sentenceLength)) return false;
     const next = rememberFact(card);
     if (factNoveltyIndexRef.current.findDuplicate(next)) return false;
     const activeDetour = detour && topicDetourRef.current?.id === detour.id ? topicDetourRef.current : null;
@@ -2490,7 +2492,12 @@ export default function HomePage() {
   }, [updateActiveFactBatch, updateTopicDetour]);
 
   const endFactBatch = useCallback(() => {
-    if (generationAbortController.current) return;
+    if (generationAbortController.current) {
+      generationAbortController.current.abort();
+      generationAbortController.current = null;
+      activeGenerationDetourId.current = null;
+      setLoading(false);
+    }
     const active = activeFactBatchRef.current;
     if (!active) return;
     updateActiveFactBatch(null);

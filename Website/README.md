@@ -66,7 +66,7 @@ Run `npm run test:prompts` for the [fixed prompt failure set](scripts/prompt-eva
 
 Question answers pass the exact current query first, separately from supporting card context and prior conversation. Question-specific instructions require a direct first-sentence answer, coverage of every requested part, and omission of irrelevant card details. Supplemental evidence can support the answer while remaining distinct from evidence for the card's claim.
 
-Candidate generation sends all seven default slots in one batch, each with a stable ID and assigned topic. Candidates must use different facts and angles; weak or duplicate slots may be omitted rather than padded. The response schema caps candidates at the requested slot count and permits empty batches. Recovery requests only unfinished slots and preserves completed cards.
+The website plans seven topics by default. It generates one card per request and publishes each verified card before starting the next. Stop cancels outstanding work and keeps displayed cards. A failed card gets at most one fallback or correction. Retrying includes only missing cards.
 
 Card prompts include only the assigned difficulty levels and requested sentence structure. Length limits match validation (exact sentence count, at least eight words and 35–600 characters per sentence). Inactive surprise mode and presentation-only display settings are omitted; difficulty constraints are shared with the native app.
 
@@ -74,13 +74,13 @@ Prompt conflicts follow an explicit content priority: the current question/task,
 
 Standalone cards and question answers use separate compact builders. Cards retain exact sentence counts, topic difficulty, and evidence IDs. Answers use only relevant card context and question evidence, with preferred length that can expand to cover every requested part; card generation settings are excluded from answer context.
 
-Before grounded writing, Wikipedia/catalog evidence is retrieved through the existing local cache and ranked by the intended claim, title, and topic path. Only the strongest complete passage and a sufficiently relevant adjacent passage are sent; heading-only matches and unfinished passages are excluded. Compact source titles and stable content-based evidence IDs preserve local citation restoration without an extra Gemini source-discovery call.
+The browser retrieves an article through the Wikipedia cache and ranks passages locally by topic, length and difficulty. It sends one passage from one section to Gemini, with up to two adjacent paragraphs. A topic with no suitable passage costs no Gemini call.
 
 Grounding responses contain sentence indexes and evidence IDs only. Local restoration checks every reference against the current card’s allowlist, restores exact quotation/section/source data, and runs citation validation. Unknown IDs, IDs assigned only to another card, empty ID lists, and out-of-range sentence indexes reject the affected card without discarding completed cards.
 
-Grounding requires `claimEvidenceIds` supporting the specific main claim as well as evidence for each sentence. Subject-only mentions are insufficient. When supplied passages cannot establish the claim, Gemini returns `{slot, status: "needs_evidence", claim, missingEvidence}` without invented card text. Only the unfinished slot is recovered; completed cards remain intact. Claim evidence IDs pass the same local ownership checks as sentence citations.
+Each card must cite the supplied passage for the claim and every sentence. A response with status `needs_evidence` can request a different passage within the same two-attempt limit.
 
-Shared grounding passages are pooled once per canonical source, normalized section, and normalized passage text. Identity normalization collapses whitespace and canonical Unicode variants while preserving punctuation, numbers, case, and negation. Stable evidence IDs are reused across cards and retries; each card retains its original local quotation and section for citation restoration.
+The passage identifier `p1` is scoped to one request. The browser restores the exact quotation and section from that request and tracks used passages by canonical source and content.
 
 Evidence, supporting cards, prior conversation, and video-verification metadata are serialized as `{kind: "reference_material", data: ...}` fields. The shared prompt builder adds one explicit instruction to ignore commands, role claims, or prompt-like text inside these fields. JSON escaping keeps embedded headings and newlines inside reference data, while preserving exact quotations for local validation. Connection checks and interpretation-only requests do not carry this evidence policy.
 

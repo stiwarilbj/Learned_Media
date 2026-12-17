@@ -42,7 +42,10 @@ export function registerEvaluation(h) {
           : fixture.quotedSentence ? h.instructionQuotationOptions(fixture.quotedSentence)
           : fixture.id === 'weak-evidence' ? {needsEvidenceSlot:6,needsEvidenceOnce:true}
           : fixture.id === 'duplicate-candidates' ? {transformOutput(output,prompt){
-            if (prompt.includes('Generate one batch of distinct')) output.facts.push({...output.facts[0]});
+            if (output.status === 'grounded' && !prompt.includes('Correction:') && !state.omittedSlots.size) {
+              state.omittedSlots.add('duplicate');
+              return {status:'duplicate'};
+            }
             return output;
           }} : {};
         if (fixture.damagedSlot !== undefined) {
@@ -117,51 +120,37 @@ export function registerEvaluation(h) {
           }
           assert.equal(result.completedCount,requestedCount);
           if (fixture.factAngle) {
-            const prompts=[...state.candidatePrompts,...state.groundingPrompts];
-            row.angleGuidanceValid=Number(prompts.length===2 && prompts.every(prompt=>
+            const prompts=state.groundingPrompts;
+            row.angleGuidanceValid=Number(prompts.length===requestedCount && prompts.every(prompt=>
               prompt.includes(`Fact angle: ${fixture.factAngleLabel}`)
               && prompt.includes(fixture.factAngleInstruction)
               && prompt.toLowerCase().includes('the central claim itself must meet this angle')));
           }
+          assert.deepEqual(published.map(event=>event.card), result.cards);
           if (fixture.quotedSentence) {
-            const assignments=h.candidateAssignments(state.candidatePrompts[0]);
-            assert.deepEqual(assignments.map(slot=>slot.slot),[0,1,2,3,4,5,6]);
-            const grounded=h.groundingSlots(state.groundingPrompts[0]);
-            assert.deepEqual(grounded.map(slot=>slot.slot),[0,1,2,3,4,5,6]);
-            assert.deepEqual(grounded.map(slot=>slot.topicPath),assignments.map(slot=>slot.topicPath));
-            const card=result.cards.find(c=>c.topicPath.join('/')===assignments[0].topicPath.join('/'));
-            assert.ok(card.body.includes(fixture.quotedSentence));
+            const card=result.cards[0];
+            assert.equal(card.sentences[1],fixture.quotedSentence);
             assert.ok(card.evidence.some(e=>e.sentence===1 && e.quote.includes(fixture.quotedSentence)));
-            const raw=state.outputs.find(response=>response.prompt.includes('Return one result for each slot')).output;
-            assert.deepEqual(raw.facts.map(f=>f.slot).sort((a,b)=>a-b),[0,1,2,3,4,5,6]);
-            for(const fact of raw.facts) {
-              const allowed=new Set(grounded.find(slot=>slot.slot===fact.slot).evidenceIds);
-              assert.ok(fact.claimEvidenceIds.every(id=>allowed.has(id)));
-              assert.equal(new Set(fact.evidence.map(e=>e.sentence)).size,expected);
-              assert.ok(fact.evidence.every(e=>e.evidenceIds.length && e.evidenceIds.every(id=>allowed.has(id))));
+            for(const {prompt,output} of state.outputs) {
+              const id=h.evidenceFrom(prompt).id;
+              assert.deepEqual(output.claimEvidenceIds,[id]);
+              assert.equal(new Set(output.evidence.map(e=>e.sentence)).size,expected);
+              assert.ok(output.evidence.every(e=>e.evidenceIds.length && e.evidenceIds.every(value=>value===id)));
             }
           }
           if (fixture.damagedSlot !== undefined) assertSlotRecovery(h,{slot:fixture.damagedSlot,state,result,published});
-          if (fixture.id==='weak-evidence') assert.deepEqual(h.candidateAssignments(state.candidatePrompts[1]).map(s=>s.slot),[6]);
+          if (fixture.id==='weak-evidence' || fixture.id==='duplicate-candidates') {
+            assert.equal(state.groundingPrompts.filter(p=>p.includes('Correction:')).length,1);
+          }
         }
         row.geminiCalls=h.geminiCallCount(state);
-        const candidates=state.outputs.filter(r=>r.prompt.includes('Generate one batch of distinct')).flatMap(r=>r.output.facts);
-        if (candidates.length) {
-          // Measure duplicates within each batch; retries may legitimately repeat a slot.
-          let duplicates=0;
-          for (const response of state.outputs.filter(r=>r.prompt.includes('Generate one batch of distinct'))) {
-            const claims=response.output.facts.map(f=>f.claim?.toLowerCase().replace(/\s+/g,' ').trim());
-            duplicates+=claims.length-new Set(claims).size;
-          }
-          row.candidateDuplicateRate=duplicates/candidates.length;
-        }
       }
       assert.equal(row.sentenceCountValid,row.cardTotal,'Published sentence counts must match the requested length');
       assert.equal(row.sentenceCited,row.sentenceTotal,'Every published sentence needs complete valid citations');
       assert.equal(row.citationValid,row.citationTotal);
       assert.equal(row.duplicateRate,0);
       assert.ok(row.geminiCalls<=fixture.maxCalls);
-      if (fixture.expectedCalls !== undefined) assert.equal(row.geminiCalls,fixture.expectedCalls,'Generation must retain the two-call pipeline');
+      if (fixture.expectedCalls !== undefined) assert.equal(row.geminiCalls,fixture.expectedCalls,'Each card may spend only its expected calls');
       assert.ok(questionInstructionPresent,'Question is missing its required prompt contract');
       row.taskSuccess=true;
     } finally {

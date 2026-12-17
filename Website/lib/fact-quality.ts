@@ -182,6 +182,32 @@ function preparedPassages(extract: string): readonly PreparedParagraph[] {
   return paragraphs;
 }
 
+/** Rank usable passages from the selected article before spending a Gemini call. */
+export function topicPassages(extract: string, topic: string, difficulty: number, count: number) {
+  const focus = tokens(topic);
+  const choices: Array<{section: string; quote: string; score: number}> = [];
+  const paragraphs = preparedPassages(extract);
+  const targetLength = Math.min(1100, 140 * count);
+  for (const [index, paragraph] of paragraphs.entries()) {
+    const {section, skipped, chunks} = paragraph;
+    if (skipped || (difficultyRequiresInnerSection(difficulty) && section === "Introduction")) continue;
+    for (const [position, chunk] of chunks.entries()) {
+      if (!chunk.eligible || chunk.text.length > 1800) continue;
+      let quote = chunk.text;
+      const next = paragraphs[index + 1];
+      const adjacent = chunks[position + 1] ?? (next?.section === section ? next.chunks[0] : undefined);
+      if (quote.length < targetLength && adjacent?.eligible && quote.length + adjacent.text.length < 1800) {
+        quote += " " + adjacent.text;
+      }
+      if (quote.length < Math.max(90, count * 35)) continue;
+      const score = overlap(focus, chunk.terms) * 3 + Math.min(1, quote.length / targetLength)
+        + (section === "Introduction" ? 0 : 0.25);
+      choices.push({section, quote, score});
+    }
+  }
+  return choices.sort((a,b) => b.score - a.score);
+}
+
 /** Rank complete passages locally; never cache question-specific scores or choices. */
 export function selectEvidence(extract: string, focus: string, difficulty: number) {
   const words = tokens(focus);

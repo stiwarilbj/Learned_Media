@@ -29,7 +29,7 @@ test('new angle-specific prompt coverage counts as a measured reliability improv
  const old=copy(),next=copy();
  for (const id of ['angle-unexpected-mechanism','angle-unusual-decision','angle-failed-experiment','angle-overlooked-detail']) {
   const before=old.cases.find(row=>row.id===id),after=next.cases.find(row=>row.id===id);
-  assert.equal(before.angleGuidanceValid,0);after.angleGuidanceValid=1;
+  assert.equal(after.angleGuidanceValid,1);before.angleGuidanceValid=0;
  }
  next.promptHash='b'.repeat(64);
  const result=compareReports(old,next);assert.equal(result.accepted,true);assert.equal(result.improved,true);
@@ -52,13 +52,13 @@ test('sentence counts, citation coverage, bytes and calls have independent gates
   assert.equal(row.expectedSentences,id==='shortest-card-length' ? 1 : 10);
   assert.equal(row.sentenceTotal,7*row.expectedSentences);
   assert.equal(row.sentenceCited,row.sentenceTotal);
-  assert.equal(row.geminiCalls,2);
+  assert.equal(row.geminiCalls,7);
   for (const [change,diagnostic] of [
    [{sentenceCountValid:6},'sentence counts failed'],
    [{sentenceTotal:row.sentenceTotal-1,sentenceCited:row.sentenceTotal-1},'sentence counts failed'],
    [{sentenceCited:row.sentenceCited-1},'sentence citation coverage incomplete'],
    [{outputBytes:Math.ceil(row.outputBytes*1.1)+1},'model output grew'],
-   [{geminiCalls:3},'Gemini calls increased']
+   [{geminiCalls:8},'Gemini calls increased']
   ]) {
    const candidate=copy();Object.assign(candidate.cases.find(c=>c.id===id),change);
    const result=compareReports(baseline,candidate);

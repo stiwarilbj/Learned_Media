@@ -4,7 +4,7 @@ import { factWritingRules, difficultyRubric } from "./fact-quality";
 import { ANSWER_STRUCTURE_POLICY_VERSION, resolveQuestionInstructions } from "./answer-structure";
 import type { AnswerStructure, QuestionInstructionPreference } from "./types";
 
-export type PromptOperation = "connection" | "candidate" | "combined" | "grounding" | "learn" | "adapt" | "glossary" | "question" | "videoInterpret" | "topicInterpret" | "videoVerify";
+export type PromptOperation = "singleCard" | "connection" | "candidate" | "combined" | "grounding" | "learn" | "adapt" | "glossary" | "question" | "videoInterpret" | "topicInterpret" | "videoVerify";
 export type PromptField = { label: string; value: unknown; multiline?: boolean; reference?: boolean };
 export type QuestionType = "when" | "why" | "difference";
 
@@ -101,10 +101,16 @@ export function questionScope(question?: string): string[] {
 export function buildPrompt(operation: PromptOperation, rules: string[] = [], fields: PromptField[] = []) {
   const priority = operation === "connection" ? [] : instructions[operation === "question" ? "questionPriority" : "taskPriority"];
   const sourceData = fields.some(field => field.reference) ? instructions.sourceData : [];
-  const datedEvidence = ["grounding", "combined", "learn", "adapt", "question"].includes(operation);
+  const datedEvidence = ["singleCard", "grounding", "combined", "learn", "adapt", "question"].includes(operation);
   const dateRules = datedEvidence ? instructions.evidenceDates : [];
   const acronymRules = datedEvidence ? instructions.acronymWriting : [];
-  const uniqueRules = Array.from(new Set([...instructions[operation], ...priority, ...sourceData, ...dateRules, ...acronymRules, ...rules]
+  const task = operation === "singleCard" ? [
+    'Write one card about the assigned topic using only passage p1. Choose a specific detail different from the prior facts. Return status "grounded", title, hook, claim, sentences, claimEvidenceIds and evidence.',
+    'The passage must directly establish the claim and every sentence. Set claimEvidenceIds to ["p1"]. For each sentence include {"sentence":0,"evidenceIds":["p1"]} using its zero-based index. Preserve numbers and avoid unsupported causes.',
+    'If the passage is unrelated or insufficient, return only status "needs_evidence". For a repeat use "duplicate". For an unsupported angle use "angle_unavailable".',
+    'Optional extras include two short followUpQuestions, chronology.events with exact dates, and up to two named locations. Omit uncertain extras.'
+  ] : instructions[operation];
+  const uniqueRules = Array.from(new Set([...task, ...priority, ...sourceData, ...dateRules, ...acronymRules, ...rules]
     .flatMap(rule => rule.split("\n"))
     .map(rule => rule.replace(/\s+/g, " ").trim()).filter(Boolean)));
   const seenFields = new Set<string>();
@@ -120,14 +126,15 @@ export function buildPrompt(operation: PromptOperation, rules: string[] = [], fi
 }
 
 /** Standalone cards keep exact length, difficulty, and per-sentence evidence rules. */
-export function buildFactCardPrompt({ sentenceCount, difficulties, fields, combined = false, rules = [] }: {
+export function buildFactCardPrompt({ sentenceCount, difficulties, fields, combined = false, single = false, rules = [] }: {
   sentenceCount: number;
   difficulties: number[];
   fields: PromptField[];
+  single?: boolean;
   combined?: boolean;
   rules?: string[];
 }) {
-  return buildPrompt(combined ? "combined" : "grounding", [factWritingRules(sentenceCount, "evidenceIds"), ...rules,
+  return buildPrompt(single ? "singleCard" : combined ? "combined" : "grounding", [factWritingRules(sentenceCount, "evidenceIds"), ...rules,
     ...Array.from(new Set(difficulties)).sort((a, b) => a - b).map(difficultyRubric)], fields);
 }
 

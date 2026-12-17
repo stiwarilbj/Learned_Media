@@ -11,7 +11,7 @@ import { buildTelevisionMusicSportsTopics } from "./television-music-sports-cata
 import { buildGeologyTopic, buildHumanOriginsTopic, buildOrganismsTopic } from "./history-science-taxonomy-catalog";
 import { createCustomTopicId, normalizeCustomTopicLabel } from "./topic-suggestions";
 
-export const TOPIC_CATALOG_VERSION = 28;
+export const TOPIC_CATALOG_VERSION = 29;
 
 export type TopicSeed = string | { label: string; children: TopicSeed[]; aliases?: string[] };
 
@@ -371,6 +371,7 @@ function slug(value: string) {
   const normalized = value.toLowerCase().trim()
     .replace(/c\+\+/g, "c-plus-plus")
     .replace(/c#/g, "c-sharp")
+    .replace(/^b\+ trees$/, "b-plus-trees")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
   return normalized || "topic";

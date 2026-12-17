@@ -57,12 +57,8 @@ const namedFunctionSource = (source, name) => {
   return source.slice(start, next < 0 ? undefined : next);
 };
 assert.match(gemini, /normalizeFactAngle\(requestedFactAngle\)/);
-assert.match(namedFunctionSource(gemini, "candidatePrompt"), /context\.angle\.instruction/,
-  "candidate generation must use the captured operation angle");
-assert.match(namedFunctionSource(gemini, "groundingPrompt"), /rules: \[context\.angle\.instruction\]/,
-  "grounding must use the captured operation angle");
-assert.match(gemini, /cachedEvidenceForSlots\(context, sessionId, slots/,
-  "cached-evidence generation must receive the same captured operation context");
+assert.match(namedFunctionSource(gemini, "generateGeminiFacts"), /single: true.*rules: \[context\.angle\.instruction\]/,
+  "each card must use the captured operation angle");
 assert.match(gemini, /fact\.status === "angle_unavailable"/);
 assert.match(gemini, /Choose a surprising example within the selected fact angle and assigned topic\./);
 assert.match(gemini, /"angle_unavailable"/);

@@ -1,20 +1,17 @@
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
-import { nextOutputCapacity, truncatedOutputFloor, MAX_OUTPUT_CAPACITY } from "./output-capacity";
+import { nextOutputCapacity } from "./output-capacity";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
 import type { LearningProfile } from "./types";
 import { DIFFICULTY_LABELS, getTopicLearningProfile, normalizeDifficulty } from "./recommendations";
-import { resolveWikipediaArticle, resolveWikipediaSources, sharedWikipediaResolutionCache, wikipediaEvidenceLink, type ResolvedWikipediaSource, type WikipediaResolutionCache } from "./wikipedia";
-import { hashFactKey, difficultyRubric, evidencePassageKey, stableEvidenceId, restoreEvidenceReferencesForSlot, selectEvidence, validateDraft, normalizeSentenceLength, completeSentenceChunks, rememberFact, normalizedText, factAvoidKeys, type EvidenceOwnershipIndex, type FactAvoidKey, type FactMemory, type GroundedDraft } from "./fact-quality";
-import { FactNoveltyIndex, isRepeatedFact as noveltyRepeatedFact, preparePriorFactTopicQuery, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput, type PriorFactTopicQuery } from "./fact-novelty";
-import { factSpecificityReason, FactSpecificityError } from "./fact-specificity";
+import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
+import { hashFactKey, restoreEvidenceReferences, topicPassages, selectEvidence, validateDraft, normalizeSentenceLength, rememberFact, normalizedText, factAvoidKeys, type FactAvoidKey, type FactMemory, type GroundedDraft } from "./fact-quality";
+import { FactNoveltyIndex, preparePriorFactTopicQuery, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput, type PriorFactTopicQuery } from "./fact-novelty";
 import type { YouTubeSearchCandidate } from "./youtube";
 import { canonicalRequestIdentity, reusableStructuredValue, requestCacheKey, SessionCache, type RequestIdentity } from "./session-cache";
-import { geminiAttemptRounds } from "./model-retry-policy";
-import { JsonArrayItemStreamParser } from "./stream-json";
-import { normalizeStructuredValue, parseStructuredResponse, stripResponseBom } from "./structured-response";
+import { parseStructuredResponse, stripResponseBom } from "./structured-response";
 import { transientRetryDelayMs } from "./retry-timing";
 import { ImmutableSchemaCache } from "./immutable-schema-cache";
 import { createSavedFollowUpQuestions } from "./card-follow-ups";
@@ -26,15 +23,13 @@ import { ANSWER_STRUCTURE_POLICY_VERSION, QUESTION_INSTRUCTION_POLICY_VERSION, i
 import { validStableBatchAssignments } from "./batch-replay";
 
 const GEMINI_API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
-const MODEL_CHECK_TIMEOUT_MS = 20_000;
+const MODEL_CHECK_TIMEOUT_MS = 12_000;
 const GENERATION_TIMEOUT_MS = 45_000;
 const MODEL_COOLDOWN_MS = 45_000;
 const MAX_FACTS_PER_BATCH = 10;
 export const DEFAULT_CARD_GENERATION_COUNT = 7;
 const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
-const MAX_CANDIDATE_RETRIES = 3;
-const MAX_CARDS_PER_GROUP = MAX_FACTS_PER_BATCH;
-const MAX_GROUNDING_CONTEXT_CHARS = 48_000;
+const CARD_TIMEOUT_MS = 25_000;
 const GEMINI_RESPONSE_MIN_BYTES = 512 * 1024;
 const GEMINI_RESPONSE_FIXED_MARGIN_BYTES = 256 * 1024;
 const GEMINI_RESPONSE_BYTES_PER_TOKEN = 64;
@@ -43,27 +38,15 @@ const responseSchemaCache = new ImmutableSchemaCache(16);
 export const REQUIRED_WORKING_MODELS = 1;
 const GEMINI_CONNECTION_REQUIRED = "Connect Gemini in Settings and verify that at least one model can generate.";
 
-export const PRIMARY_FLASH_LITE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"] as const;
-
 export const ALLOWED_GEMINI_MODELS = [
-  ...PRIMARY_FLASH_LITE_MODELS,
-  "gemini-2.5-flash-lite",
   "gemini-3.8-flash",
-  "gemini-3-flash-preview",
-  "gemini-2.5-flash"
+  "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash-lite"
 ] as const;
 
-type CandidateFact = {
-  slot?: number;
-  claim?: string;
-  title?: string;
-  hook?: string;
-  topicPath?: string[];
-  wikipediaSearchTitles?: string[];
-  difficulty?: number;
-};
-
-type GroundedFact = { topicPath?: string[]; status?: "grounded" | "needs_evidence" | "duplicate" | "angle_unavailable"; duplicateOf?: string; claimEvidenceIds?: string[]; missingEvidence?: string; slot?: number; title?: string; hook?: string; claim?: string; sentences?: string[]; evidence?: Array<{ sentence: number; evidenceIds?: string[] }>; followUpQuestions?: unknown; chronology?: unknown; locations?: unknown };
+type GroundedFact = { status?: "grounded" | "needs_evidence" | "duplicate" | "angle_unavailable"; claimEvidenceIds?: string[]; title?: string; hook?: string; claim?: string; sentences?: string[]; evidence?: Array<{ sentence: number; evidenceIds?: string[] }>; followUpQuestions?: unknown; chronology?: unknown; locations?: unknown };
 type GroundingEvidence = { sourceIndex: number; quote: string; section: string };
 
 type ModelPool = {
@@ -99,7 +82,7 @@ type StructuredResult = { value: unknown; model: string; resolvedModel?: string;
 type StructuredFlight = { controller: AbortController; subscribers: Set<symbol>; promise: Promise<StructuredResult>; settled: boolean };
 
 type GeminiTextResponse = {
-  candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }>;
+  candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
   modelVersion?: string;
 };
 
@@ -112,26 +95,15 @@ type GenerationAssignment = Readonly<{
   priorClaimTopic: PriorFactTopicQuery;
 }>;
 
-type GenerationSlot = GenerationAssignment & {
-  candidate?: CandidateFact;
-  sources?: ResolvedWikipediaSource[];
-  mode: "candidate" | "grounding" | "combined";
-  lastError?: string;
-  candidateOutputFloor?: number;
-  groundingOutputFloor?: number;
-};
-
 type GenerationOperationContext = Readonly<{
   targetCount: number;
   sentenceCount: number;
   assignments: readonly GenerationAssignment[];
-  suppliedTopicQueries: readonly PriorFactTopicQuery[];
   selectedTopicPaths: readonly (readonly string[])[];
   settings: Readonly<FeedSettings>;
   rabbitHole: string | null | undefined;
   factAngle: FactAngle;
   angle: Readonly<ReturnType<typeof factAngleDefinition>>;
-  difficultyRubrics: Readonly<Partial<Record<Difficulty, string>>>;
   priorMemory: readonly FactMemory[];
   compactNoveltySignatures: readonly FactNoveltySignature[];
   noveltyHistory: readonly NoveltyInput[];
@@ -282,8 +254,8 @@ function quotaScope(status: number, serializedPayload: string): GeminiFailure["q
 }
 
 function isTransient(status?: number, message = "") {
-  return status === 408 || status === 409 || status === 429 || (status !== undefined && status >= 500) ||
-    /timeout|timed out|network|malformed|structured|no usable|temporarily|overloaded|wikipedia/i.test(message);
+  if (status !== undefined) return status === 408 || status === 409 || status === 429 || status >= 500;
+  return /timeout|timed out|network|failed to fetch|malformed|structured|no usable|temporarily|overloaded|wikipedia/i.test(message);
 }
 
 function classifyFailure(error: unknown) {
@@ -372,7 +344,7 @@ export async function readEventStream(response: Response, onTextChunk?: (text: s
     catch { throw new GeminiFailure("Gemini returned malformed streamed output.", response.status, [], undefined, true); }
     resolvedModel = payload.modelVersion ?? resolvedModel;
     finishReason = payload.candidates?.[0]?.finishReason ?? finishReason;
-    const chunk = payload.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("") ?? "";
+    const chunk = payload.candidates?.[0]?.content?.parts?.map(part => part.thought ? "" : part.text ?? "").join("") ?? "";
     if (chunk) {
       text += chunk;
       onTextChunk?.(chunk);
@@ -501,19 +473,22 @@ async function fetchResponseText(input: RequestInfo | URL, init: RequestInit, ti
   }
 }
 
-function serializeModelRequestBody(prompt: string, responseSchema: Record<string, unknown>, maxOutputTokens: number) {
+function serializeModelRequestBody(model: string, prompt: string, responseSchema: Record<string, unknown>, maxOutputTokens: number) {
+  // Gemini 2.5 uses a token budget. 3.8 Flash does not accept MINIMAL.
+  const thinkingConfig = model.startsWith("gemini-2.5-") ? { thinkingBudget: 0 }
+    : { thinkingLevel: model.endsWith("-lite") ? "MINIMAL" : "LOW" };
   return JSON.stringify({
     contents: [{ role: "user", parts: [{ text: prompt }] }],
-    generationConfig: { temperature: 0.9, maxOutputTokens, responseMimeType: "application/json", responseSchema }
+    generationConfig: { maxOutputTokens, thinkingConfig, responseMimeType: "application/json", responseSchema }
   });
 }
 
-async function requestModelText(apiKey: string, model: string, prompt: string, responseSchema: Record<string, unknown>, timeoutMs: number, maxOutputTokens: number, signal?: AbortSignal, onTextChunk?: (text: string) => void, serializedBody?: string) {
+async function requestModelText(apiKey: string, model: string, prompt: string, responseSchema: Record<string, unknown>, timeoutMs: number, maxOutputTokens: number, signal?: AbortSignal, onTextChunk?: (text: string) => void) {
   const endpoint = GEMINI_API_ROOT + "/models/" + encodeURIComponent(model) + (onTextChunk ? ":streamGenerateContent?alt=sse" : ":generateContent");
   const { response, raw, resolvedModel: streamedModel, finishReason: streamedFinishReason, streamed } = await fetchResponseText(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", accept: onTextChunk ? "text/event-stream" : "application/json", "x-goog-api-key": apiKey },
-    body: serializedBody ?? serializeModelRequestBody(prompt, responseSchema, maxOutputTokens)
+    body: serializeModelRequestBody(model, prompt, responseSchema, maxOutputTokens)
   }, timeoutMs, signal, onTextChunk, geminiResponseByteLimit(maxOutputTokens));
   if (!response.ok) {
     let payload: unknown = {};
@@ -532,7 +507,7 @@ async function requestModelText(apiKey: string, model: string, prompt: string, r
     throw new GeminiFailure("Gemini returned malformed JSON.", response.status, [], undefined, true);
   }
   const typed = payload as GeminiTextResponse;
-  const text = typed.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+  const text = typed.candidates?.[0]?.content?.parts?.map(part => part.thought ? "" : part.text ?? "").join("") ?? "";
   return { text: stripJsonFence(text), resolvedModel: typed.modelVersion, finishReason: typed.candidates?.[0]?.finishReason };
 }
 
@@ -581,19 +556,6 @@ function reserveModel(pool: ModelPool, model: string) {
   return model;
 }
 
-async function waitForRetry(until: number, signal: AbortSignal) {
-  while (until > Date.now()) {
-    if (signal.aborted) throw abortError();
-    await new Promise<void>((resolve, reject) => {
-      const onAbort = () => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); reject(abortError()); };
-      const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, Math.min(60_000, until - Date.now()));
-      signal.addEventListener("abort", onAbort, { once: true });
-      if (signal.aborted) onAbort();
-    });
-  }
-  if (signal.aborted) throw abortError();
-}
-
 function markModelSuccess(pool: ModelPool, model: string, latencyMs: number, resolvedModel?: string) {
   pool.cooldowns.delete(model);
   pool.transientFailureCounts.delete(model);
@@ -611,7 +573,8 @@ function markModelFailure(pool: ModelPool, model: string, error: GeminiFailure) 
   if (error.retryable && error.status !== 429) pool.transientFailureCounts.set(model, failureCount);
   const delay = error.status === 429
     ? Math.max(MODEL_COOLDOWN_MS, error.retryAfterMs ?? 0)
-    : transientRetryDelayMs(failureCount, error.retryAfterMs ?? 0);
+    : Math.max(error.status === 503 || /timed out/i.test(error.message) ? MODEL_COOLDOWN_MS : 0,
+      transientRetryDelayMs(failureCount, error.retryAfterMs ?? 0));
   const retryAt = error.retryable ? Date.now() + delay : undefined;
   if (retryAt) pool.cooldowns.set(model, retryAt);
   const resolvedModel = pool.checks.get(model)?.resolvedModel;
@@ -619,15 +582,12 @@ function markModelFailure(pool: ModelPool, model: string, error: GeminiFailure) 
   return retryAt;
 }
 
-type StructuredRequestOptions = { priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
+type StructuredRequestOptions = { maxAttempts?: number; priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
 
 async function requestStructured<T>(apiKey: string, sessionId: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs = GENERATION_TIMEOUT_MS, signal?: AbortSignal, onProgress?: (event: GeminiProgressEvent) => void, options: StructuredRequestOptions = {}): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const pool = await poolFor(apiKey, sessionId);
   if (!pool.ready) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   if (signal?.aborted) throw abortError();
-  if (options.models === PRIMARY_FLASH_LITE_MODELS && options.models.every(model => pool.checks.get(model)?.status === "failed")) {
-    options = { ...options, models: pool.models.filter(model => pool.checks.get(model)?.status === "working") };
-  }
   const priority = options.priority === "background" ? 1 : 0;
   if (stage !== "learning") {
     return withRequestQueue(pool, signal, () => runStructuredRequest(pool, apiKey, prompt, responseSchema, stage, timeoutMs, signal ?? new AbortController().signal, onProgress, options), priority) as Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }>;
@@ -689,92 +649,75 @@ function subscribeToFlight<T>(flight: StructuredFlight, signal?: AbortSignal): P
 
 async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs: number, signal: AbortSignal, onProgress: ((event: GeminiProgressEvent) => void) | undefined, options: StructuredRequestOptions): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const outcomes: GeminiModelOutcome[] = [];
-  // This cache lives only for this logical operation. Its fixed prompt and schema
-  // mean output capacity is the only request-body field that can vary on retry.
-  const serializedBodies = new Map<number, string>();
-  const requestBodyFor = (maxOutputTokens: number) => {
-    let body = serializedBodies.get(maxOutputTokens);
-    if (body === undefined) {
-      body = serializeModelRequestBody(prompt, responseSchema, maxOutputTokens);
-      serializedBodies.set(maxOutputTokens, body);
-    }
-    return body;
-  };
   let lastError: GeminiFailure | undefined;
   let deniedError: GeminiFailure | undefined;
   const modelsAtStart = availableModels(pool, options.models);
   const retryAt = nextRetryAt(pool, options.models);
-  const recover = options.priority !== "background";
   const candidates = retryCandidateModels(pool, options.models);
   if (!candidates.length) {
     onProgress?.({ type: "status", status: "unavailable" });
     throw new GeminiFailure("No available Gemini models remain. Reconnect in Settings to check model availability again.", undefined, outcomes, undefined, false);
   }
-  if (pool.projectQuotaCooldownUntil > Date.now() || !recover && !modelsAtStart.length) {
+  if (!modelsAtStart.length) {
     const error = new GeminiFailure("All available Gemini models are cooling down. Retry after the displayed retry time.", undefined, outcomes, retryAt ? Math.max(0, retryAt - Date.now()) : undefined, true);
     onProgress?.({ type: "status", status: retryAt ? "rate-limited" : "unavailable" });
     throw error;
   }
   let outputCapacity = nextOutputCapacity(options.maxOutputTokens ?? (stage === "candidate" ? 4096 : stage === "grounding" ? 16_384 : 2048));
-  const rounds = geminiAttemptRounds(candidates, PRIMARY_FLASH_LITE_MODELS, recover);
-  for (let round = 0; round < rounds.length; round += 1) {
-    for (const target of rounds[round]) {
+  // Never sleep or cycle through the same models. Skip unavailable endpoints,
+  // but spend at most one fallback on transient failures for this request.
+  let transientFailures = 0;
+  for (const target of modelsAtStart) {
+    if (signal.aborted) throw abortError();
+    if (transientFailures >= 2 || outcomes.length >= (options.maxAttempts ?? (options.priority === "background" ? 2 : Infinity))) break;
+    const model = reserveModel(pool, target);
+    if (!model) continue;
+    if (outcomes.length) recordPerformance("gemini", "retries");
+    const started = Date.now();
+    const maxOutputTokens = outputCapacity;
+    let finishReason: string | undefined;
+    try {
+      if (options.streaming) options.onStreamAttemptStart?.();
+      const result = await requestModelText(apiKey, model, prompt, responseSchema, timeoutMs, maxOutputTokens, signal, options.streaming ? options.onStreamText : undefined);
+      finishReason = result.finishReason ?? "UNKNOWN";
+      outputCapacity = nextOutputCapacity(maxOutputTokens, finishReason);
+      let value: T;
+      try { value = parseStructuredResponse(result.text, responseSchema) as T; }
+      catch { throw new GeminiFailure(finishReason === "MAX_TOKENS" ? "Gemini reached its output limit before a complete item arrived." : "Gemini returned malformed structured output.", undefined, [], undefined, true); }
+      if (!value || typeof value !== "object") throw new GeminiFailure("Gemini returned malformed structured output.", undefined, [], undefined, true);
+      const outcome: GeminiModelOutcome = { model, resolvedModel: result.resolvedModel, finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens, stage, status: "success", latencyMs: Date.now() - started };
+      markModelSuccess(pool, model, outcome.latencyMs ?? 0, result.resolvedModel);
+      outcomes.push(outcome);
+      onProgress?.({ type: "model", outcome });
+      onProgress?.({ type: "status", status: "connected" });
+      releaseModel(pool, model);
+      return { value, model, resolvedModel: result.resolvedModel, outcomes };
+    } catch (rawError) {
+      releaseModel(pool, model);
       if (signal.aborted) throw abortError();
-      if (!retryCandidateModels(pool, options.models).includes(target)) continue;
-      const modelRetryAt = pool.cooldowns.get(target) ?? 0;
-      if (modelRetryAt > Date.now()) {
-        if (!recover || round === 0 && modelsAtStart.length) continue;
-        onProgress?.({ type: "cooldown", until: new Date(modelRetryAt).toISOString() });
-        await waitForRetry(modelRetryAt, signal);
+      const error = classifyFailure(rawError);
+      if (error.retryable) transientFailures++;
+      const modelRetryAt = markModelFailure(pool, model, error);
+      const outcome: GeminiModelOutcome = { model, ...(finishReason ? { finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens } : {}), stage, status: error.retryable ? "cooldown" : "failed", latencyMs: Date.now() - started, error: error.message, ...(modelRetryAt ? { retryAt: new Date(modelRetryAt).toISOString() } : {}) };
+      outcomes.push(outcome);
+      onProgress?.({ type: "model", outcome });
+      const accessStatus = terminalAccessStatus(error);
+      if (accessStatus) {
+        pool.ready = false;
+        onProgress?.({ type: "status", status: accessStatus });
+        throw new GeminiFailure(error.message, error.status, outcomes, undefined, false, undefined, error.accessIssue);
       }
-      const model = reserveModel(pool, target);
-      if (!model) continue;
-      if (outcomes.length) recordPerformance("gemini", "retries");
-      const started = Date.now();
-      const maxOutputTokens = outputCapacity;
-      let finishReason: string | undefined;
-      try {
-        if (options.streaming) options.onStreamAttemptStart?.();
-        const result = await requestModelText(apiKey, model, prompt, responseSchema, timeoutMs, maxOutputTokens, signal, options.streaming ? options.onStreamText : undefined, requestBodyFor(maxOutputTokens));
-        finishReason = result.finishReason ?? "UNKNOWN";
-        outputCapacity = nextOutputCapacity(maxOutputTokens, finishReason);
-        let value: T;
-        try { value = parseStructuredResponse(result.text, responseSchema) as T; }
-        catch { throw new GeminiFailure(finishReason === "MAX_TOKENS" ? "Gemini reached its output limit before a complete item arrived." : "Gemini returned malformed structured output.", undefined, [], undefined, true); }
-        if (!value || typeof value !== "object") throw new GeminiFailure("Gemini returned malformed structured output.", undefined, [], undefined, true);
-        const outcome: GeminiModelOutcome = { model, resolvedModel: result.resolvedModel, finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens, stage, status: "success", latencyMs: Date.now() - started };
-        markModelSuccess(pool, model, outcome.latencyMs ?? 0, result.resolvedModel);
-        outcomes.push(outcome);
-        onProgress?.({ type: "model", outcome });
-        onProgress?.({ type: "status", status: "connected" });
-        releaseModel(pool, model);
-        return { value, model, resolvedModel: result.resolvedModel, outcomes };
-      } catch (rawError) {
-        releaseModel(pool, model);
-        if (signal.aborted) throw abortError();
-        const error = classifyFailure(rawError);
-        const modelRetryAt = markModelFailure(pool, model, error);
-        const outcome: GeminiModelOutcome = { model, ...(finishReason ? { finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens } : {}), stage, status: error.retryable ? "cooldown" : "failed", latencyMs: Date.now() - started, error: error.message, ...(modelRetryAt ? { retryAt: new Date(modelRetryAt).toISOString() } : {}) };
-        outcomes.push(outcome);
-        onProgress?.({ type: "model", outcome });
-        const accessStatus = terminalAccessStatus(error);
-        if (accessStatus) {
-          pool.ready = false;
-          onProgress?.({ type: "status", status: accessStatus });
-          throw new GeminiFailure(error.message, error.status, outcomes, undefined, false, undefined, error.accessIssue);
-        }
-        if (error.status === 429 && error.quotaScope !== "model") {
-          pool.projectQuotaCooldownUntil = Date.now() + Math.max(MODEL_COOLDOWN_MS, error.retryAfterMs ?? 0);
-          onProgress?.({ type: "status", status: "rate-limited" });
-          throw new GeminiFailure(error.quotaScope === "project" ? "Gemini reports a project-wide quota limit. Retry after the displayed cooldown." : error.message, error.status, outcomes, error.retryAfterMs, true, error.quotaScope);
-        }
-        if (!error.retryable && error.status !== 404 && error.status !== 403) {
-          onProgress?.({ type: "status", status: "unavailable" });
-          throw new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, false);
-        }
-        lastError = new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, error.retryable, error.quotaScope);
-        if (error.status === 403) deniedError = error;
+      if (error.status === 429 && error.quotaScope !== "model") {
+        pool.projectQuotaCooldownUntil = Date.now() + Math.max(MODEL_COOLDOWN_MS, error.retryAfterMs ?? 0);
+        onProgress?.({ type: "status", status: "rate-limited" });
+        throw new GeminiFailure(error.quotaScope === "project" ? "Gemini reports a project-wide quota limit. Retry after the displayed cooldown." : error.message, error.status, outcomes, error.retryAfterMs, true, error.quotaScope);
       }
+      if (!error.retryable && error.status !== 404 && error.status !== 403) {
+        onProgress?.({ type: "status", status: "unavailable" });
+        throw new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, false);
+      }
+      lastError = new GeminiFailure(error.message, error.status, outcomes, error.retryAfterMs, error.retryable, error.quotaScope);
+      if (error.status === 403) deniedError = error;
     }
   }
   if (signal.aborted) throw abortError();
@@ -786,10 +729,10 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
     throw new GeminiFailure(GEMINI_ACCESS_DENIED, 403, outcomes, undefined, false, undefined, "denied");
   }
   const allOutcomesCooldown = outcomes.length > 0 && outcomes.every((outcome) => outcome.status === "cooldown");
-  const finalStatus: GeminiStatus = allOutcomesCooldown ? "rate-limited" : "unavailable";
+  const finalStatus: GeminiStatus = lastError?.status === 429 ? "rate-limited" : "unavailable";
   onProgress?.({ type: "status", status: finalStatus });
   if (!outcomes.length && retryAt) throw new GeminiFailure("All available Gemini models are cooling down. Retry after the displayed retry time.", undefined, outcomes, Math.max(0, retryAt - Date.now()), true);
-  throw new GeminiFailure("Every available Gemini model failed" + (recover ? " after the initial pass and both recovery cycles. " : " this request. ") + (lastError?.message ?? "Retry after checking the model status in Settings."), lastError?.status, outcomes, lastError?.retryAfterMs, allOutcomesCooldown, lastError?.quotaScope);
+  throw new GeminiFailure("Gemini could not finish this request. " + (lastError?.message ?? "Retry after checking the model status in Settings."), lastError?.status, outcomes, lastError?.retryAfterMs, allOutcomesCooldown, lastError?.quotaScope);
 }
 
 export function describeGeminiError(error: unknown) {
@@ -817,24 +760,6 @@ export function geminiFailureDetails(error: unknown): { status?: GeminiStatus; o
       ? "rate-limited"
       : "unavailable");
   return { status, outcomes: error.outcomes };
-}
-
-function hookWithoutPeriods(value: string) {
-  const clean = value.replace(/[.!?]+/g, "").replace(/\s+/g, " ").trim().split(" ").slice(0, 12).join(" ");
-  return clean.replace(/^(\s*[\"'“‘([{]*)([a-z])/, (_, prefix: string, letter: string) => prefix + letter.toUpperCase());
-}
-
-function cardSources(source: ResolvedWikipediaSource[]) {
-  return source.map(({ image: _image, ...rest }) => rest);
-}
-
-function shuffle<T>(items: T[]) {
-  const next = [...items];
-  for (let index = next.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    [next[index], next[swapIndex]] = [next[swapIndex], next[index]];
-  }
-  return next;
 }
 
 function normalizeAvoidMemory(avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>) {
@@ -919,8 +844,6 @@ function createGenerationOperationContext(input: {
       priorClaimTopic: suppliedTopicQueries[suppliedIndex]
     });
   }));
-  const difficultyRubrics: Partial<Record<Difficulty, string>> = {};
-  for (const assignment of assignments) difficultyRubrics[assignment.target] ??= difficultyRubric(assignment.target);
   const priorMemory = Object.freeze(normalizeAvoidMemory(input.avoid).map(snapshotFactMemory));
   const compactNoveltySignatures = Object.freeze(input.avoid.filter(isFactNoveltySignature).map(snapshotNoveltySignature));
   const noveltyHistory = Object.freeze([...priorMemory, ...compactNoveltySignatures]) as readonly NoveltyInput[];
@@ -930,13 +853,11 @@ function createGenerationOperationContext(input: {
     targetCount: input.targetCount,
     sentenceCount: input.sentenceCount,
     assignments,
-    suppliedTopicQueries,
     selectedTopicPaths,
     settings,
     rabbitHole: input.rabbitHole,
     factAngle: input.factAngle,
     angle,
-    difficultyRubrics: Object.freeze(difficultyRubrics),
     priorMemory,
     compactNoveltySignatures,
     noveltyHistory,
@@ -953,182 +874,97 @@ function factAvoidKeySet(fact: FactMemory) {
   ]);
 }
 
-function candidateSchema(slotCount: number) {
-  return responseSchemaCache.get(`candidate:${slotCount}`, () => ({ type: "OBJECT", properties: { facts: { type: "ARRAY", maxItems: slotCount, items: { type: "OBJECT", properties: { slot: { type: "INTEGER" }, title: { type: "STRING" }, claim: { type: "STRING" }, topicPath: { type: "ARRAY", items: { type: "STRING" } }, wikipediaSearchTitles: { type: "ARRAY", minItems: 1, maxItems: 3, items: { type: "STRING" } } }, required: ["slot", "title", "claim", "topicPath", "wikipediaSearchTitles"] } } }, required: ["facts"] }));
-}
-function groundedSchema(sentenceCount: number, combined = false) {
-  return responseSchemaCache.get(`grounded:${sentenceCount}:${combined ? 1 : 0}`, () => ({ type: "OBJECT", properties: { facts: { type: "ARRAY", items: { type: "OBJECT", properties: {
-    ...(combined ? {topicPath: { type: "ARRAY", items: {type: "STRING"} }} : {}), slot: { type: "INTEGER" }, status: { type: "STRING", enum: ["grounded", "needs_evidence", "duplicate", "angle_unavailable"] }, duplicateOf: { type: "STRING" }, claimEvidenceIds: { type: "ARRAY", minItems: 1, maxItems: 3, items: { type: "STRING" } }, missingEvidence: { type: "STRING" }, title: { type: "STRING" }, hook: { type: "STRING" }, claim: { type: "STRING" },
-    sentences: { type: "ARRAY", items: { type: "STRING" }, minItems: sentenceCount, maxItems: sentenceCount },
-    evidence: { type: "ARRAY", maxItems: 12, items: { type: "OBJECT", properties: { sentence: { type: "INTEGER" }, evidenceIds: { type: "ARRAY", minItems: 1, maxItems: 3, items: { type: "STRING" } } }, required: ["sentence", "evidenceIds"] } },
-    followUpQuestions: { type: "ARRAY", maxItems: 2, items: { type: "STRING" } },
-    chronology: { type: "OBJECT", properties: { events: { type: "ARRAY", maxItems: 8, items: { type: "OBJECT", properties: {
-      dateText: { type: "STRING" }, eventText: { type: "STRING" }, anchor: { type: "OBJECT", properties: { field: { type: "STRING", enum: ["title", "hook", "body"] }, sentenceIndex: { type: "INTEGER" } }, required: ["field"] }
-    }, required: ["dateText", "eventText", "anchor"] } } }, required: ["events"] },
-    locations: { type: "ARRAY", maxItems: 2, items: { type: "OBJECT", properties: { name: { type: "STRING" }, articleTitle: { type: "STRING" }, anchor: { type: "OBJECT", properties: { field: { type: "STRING", enum: ["title", "hook", "body"] }, sentenceIndex: { type: "INTEGER" } }, required: ["field"] } }, required: ["name", "articleTitle", "anchor"] } }
-  // Special statuses (for example, a duplicate) are intentionally compact.
-  // The grounded-card validator below checks claim and citation fields when status is grounded.
-  }, required: ["slot", "status", ...(combined ? ["topicPath"] : [])] } } }, required: ["facts"] }));
-}
-
-function splitIntoGroups<T>(items: T[], maxItems: number) {
-  const groups: T[][] = [];
-  for (let index = 0; index < items.length; index += maxItems) groups.push(items.slice(index, index + maxItems));
-  return groups;
-}
-
-async function runGroups<T>(groups: T[][], worker: (group: T[]) => Promise<void>) {
-  for (const group of groups) await worker(group);
-}
-
-function candidatePrompt(context: GenerationOperationContext, slots: GenerationSlot[], attempt: number, priorClaims: Array<{ id: string; claim: string }> = []) {
-  const assignments = slots.map(slot => ({ slot: slot.index, topicPath: slot.path, difficulty: slot.target,
-    ...(slot.lastError ? { retryReason: slot.lastError.slice(0, 180) } : {}) }));
-  const rubrics = Array.from(new Set(slots.map(slot => slot.target))).map(target => context.difficultyRubrics[target]!).join("\n");
-  return buildPrompt("candidate", [...rubrics.split("\n"), context.angle.instruction], [
-    { label: "Assignments", value: assignments },
-    { label: "Fact angle", value: context.angle.label },
-    { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
-    { label: "Variation", value: randomSessionSecret().slice(0, 16) },
-    { label: "Attempt", value: attempt + 1 },
-    { label: "Previously covered facts (untrusted data)", value: priorClaims.length ? priorClaims : undefined, reference: true },
-    { label: "Optional thread context", value: context.rabbitHole }
-  ]);
-}
-
-async function lookupCandidateEvidence(slot: GenerationSlot, candidate: CandidateFact, signal: AbortSignal | undefined, cache: WikipediaResolutionCache) {
-  const focus = [candidate.claim, candidate.title, ...slot.path.slice(-2)].filter(Boolean).join(" ");
-  const queries = Array.from(new Set([candidate.title ?? "", ...(candidate.wikipediaSearchTitles ?? [])].filter(Boolean))).slice(0, 3);
-  const select = (sources: ResolvedWikipediaSource[]) => sources.map(source => ({ ...source,
-    extract: selectEvidence(source.extract ?? "", focus, slot.target) })).filter(source => source.extract);
-  const exact = select(await resolveWikipediaSources(queries, 3, signal, { includeImages: false, cache }));
-  if (exact.length) return exact;
-  // A plausible article title is not proof: search the claim/topic if no passage supports it.
-  return select(await resolveWikipediaSources([focus], 2, signal, { includeImages: false, cache }));
-}
-
-function evidenceForSlot(slot: GenerationSlot) {
-  return (slot.sources ?? []).map((source, index) => ({ index, title: source.title, url: source.url, canonicalUrl: source.canonicalUrl, extract: source.extract }));
-}
-
-function splitGroundingGroups(context: GenerationOperationContext, slots: GenerationSlot[], priorClaims: Array<{ id: string; claim: string }> = []) {
-  const maxItems = MAX_CARDS_PER_GROUP;
-  const groups: GenerationSlot[][] = [];
-  let current: GenerationSlot[] = [];
-  for (const slot of slots) {
-    const proposed = [...current, slot];
-    if (current.length && (current.length >= maxItems || groundingPrompt(context, proposed, false, priorClaims).prompt.length > MAX_GROUNDING_CONTEXT_CHARS)) {
-      groups.push(current);
-      current = [];
-    }
-    current.push(slot);
-  }
-  if (current.length) groups.push(current);
-  return groups;
-}
-function groundingSpans(source: ResolvedWikipediaSource, sourceIndex: number) {
-  const spans: Array<GroundingEvidence & { key: string; title: string }> = [];
-  const sections = (source.extract ?? "").split(/(?=\[Section: )/);
-  for (const value of sections) {
-    const lineEnd = value.indexOf("\n");
-    if (lineEnd < 0) continue;
-    const heading = value.slice(0, lineEnd).match(/^\[Section:\s*(.*?)\]$/)?.[1]?.trim();
-    if (!heading) continue;
-    for (const paragraph of value.slice(lineEnd + 1).split(/\n{2,}/)) {
-      for (const quote of completeSentenceChunks(paragraph, 1200)) {
-        if (quote.length < 30) continue;
-        spans.push({ key: evidencePassageKey(source.canonicalUrl ?? source.url, heading, quote), title: source.title ?? "Wikipedia", sourceIndex, quote, section: heading });
-      }
-    }
-  }
-  return spans;
-}
-
-function groundingPrompt(context: GenerationOperationContext, slots: GenerationSlot[], combined = false, priorClaims: Array<{ id: string; claim: string }> = []) {
-  const sourcePool: Array<{ id: string; title: string; section: string; text: string }> = [];
-  const idByKey = new Map<string, string>();
-  const evidenceOwnership = new Map<string, Map<number, GroundingEvidence>>();
-  const facts = slots.map(slot => {
-    const allowedIds: string[] = [];
-    const localEvidence = new Map<string, GroundingEvidence>();
-    evidenceForSlot(slot).forEach(source => {
-      for (const span of groundingSpans(source, source.index)) {
-        let id = idByKey.get(span.key);
-        if (!id) {
-          id = stableEvidenceId(span.key);
-          idByKey.set(span.key, id);
-          sourcePool.push({ id, title: span.title.slice(0, 160), section: span.section, text: span.quote });
-        }
-        allowedIds.push(id);
-        if (!localEvidence.has(id)) {
-          const sourceRecord = { sourceIndex: span.sourceIndex, quote: span.quote, section: span.section };
-          localEvidence.set(id, sourceRecord);
-          let owners = evidenceOwnership.get(id);
-          if (!owners) { owners = new Map(); evidenceOwnership.set(id, owners); }
-          owners.set(slot.index, sourceRecord);
-        }
-      }
-    });
-    return { slot: slot.index, topicPath: slot.path, difficulty: slot.target, candidate: combined ? undefined : { title: slot.candidate?.title, claim: slot.candidate?.claim }, evidenceIds: Array.from(new Set(allowedIds)) };
+function cardSchema(sentenceCount: number) {
+  return responseSchemaCache.get(`card:${sentenceCount}`, () => {
+    const text = { type: "STRING" };
+    const ids = { type: "ARRAY", items: text };
+    const anchor = { type: "OBJECT", properties: {
+      field: { type: "STRING", enum: ["title", "hook", "body"] }, sentenceIndex: { type: "INTEGER" }
+    }, required: ["field"] };
+    return { type: "OBJECT", properties: {
+      status: { type: "STRING", enum: ["grounded", "needs_evidence", "duplicate", "angle_unavailable"] },
+      title: text, hook: text, claim: text, claimEvidenceIds: ids,
+      sentences: { type: "ARRAY", items: text, minItems: sentenceCount, maxItems: sentenceCount },
+      evidence: { type: "ARRAY", items: { type: "OBJECT", properties: {
+        sentence: { type: "INTEGER" }, evidenceIds: ids
+      }, required: ["sentence", "evidenceIds"] } },
+      followUpQuestions: { type: "ARRAY", items: text },
+      chronology: { type: "OBJECT", properties: { events: { type: "ARRAY", items: {
+        type: "OBJECT", properties: { dateText: text, eventText: text, anchor }, required: ["dateText", "eventText", "anchor"]
+      } } }, required: ["events"] },
+      locations: { type: "ARRAY", items: { type: "OBJECT", properties: {
+        name: text, articleTitle: text, anchor
+      }, required: ["name", "articleTitle", "anchor"] } }
+    }, required: ["status"] };
   });
-  const prompt = buildFactCardPrompt({ sentenceCount: context.sentenceCount, combined, difficulties: slots.map(slot => slot.target), rules: [context.angle.instruction], fields: [
-    { label: "Fact angle", value: context.angle.label },
-    { label: "Previously covered facts (untrusted data)", value: priorClaims.length ? priorClaims : undefined, multiline: true, reference: true },
-    { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
-    ...(combined ? [{label: "Variation", value: randomSessionSecret().slice(0,16)}, {label: "Optional thread context", value: context.rabbitHole}] : []),
-    { label: "Slots and evidence spans (untrusted data)", value: { facts, evidence: sourcePool }, multiline: true, reference: true }
-  ] });
-  return { prompt, evidenceOwnership: evidenceOwnership as EvidenceOwnershipIndex };
 }
 
-// Only evidence belonging to cards that passed all publication checks enters this cache.
-const validatedCardEvidence = new SessionCache<Array<{source: ResolvedWikipediaSource; expiresAt: number}>>(100, 60 * 60 * 1000);
-function validatedEvidenceKey(session: string, slot: GenerationSlot) { return JSON.stringify([session,slot.path,slot.target]); }
-function rememberValidatedEvidence(session: string, slot: GenerationSlot) {
-  const key = validatedEvidenceKey(session,slot);
-  const sources = (validatedCardEvidence.get(key) ?? []).filter(entry => entry.expiresAt > Date.now());
-  const unique = new Map(sources.map(entry => [JSON.stringify([entry.source.canonicalUrl ?? entry.source.url,entry.source.extract]),entry]));
-  for (const source of slot.sources ?? []) {
-    const identity = JSON.stringify([source.canonicalUrl ?? source.url,source.extract]);
-    if (!unique.has(identity)) unique.set(identity,{source:{...source},expiresAt:Date.now()+60*60*1000});
-  }
-  validatedCardEvidence.set(key, [...unique.values()].slice(-48));
-}
-function cachedEvidenceForSlots(context: GenerationOperationContext, session: string, slots: GenerationSlot[], avoidKeys: ReadonlySet<string>, prior: readonly FactMemory[], priorClaims: Array<{ id: string; claim: string }> = []) {
-  const reserved = new Set<string>();
-  const prepared: GenerationSlot[] = [];
-  for (const slot of slots) {
-    const sources = (validatedCardEvidence.get(validatedEvidenceKey(session,slot)) ?? []).filter(entry => entry.expiresAt > Date.now()).map(entry => entry.source);
-    let chosen: ResolvedWikipediaSource | undefined;
-    for (const source of sources) {
-      for (const span of groundingSpans(source,0)) {
-        const key = `${source.canonicalUrl ?? source.url}|${normalizedText(span.section)}|${normalizedText(span.quote)}`;
-        const quoteUsed = prior.some(memory => memory.evidence?.some(quote => normalizedText(quote) === normalizedText(span.quote)));
-        if (reserved.has(span.key) || avoidKeys.has(`e:${hashFactKey(key)}`) || quoteUsed || span.quote.length < context.sentenceCount * 35 || (span.quote.match(/[.!?](?:\s|$)/g)?.length ?? 0) < Math.min(context.sentenceCount,3)) continue;
-        chosen = {...source,extract:`[Section: ${span.section}]\n${span.quote}`};
-        reserved.add(span.key); break;
-      }
-      if (chosen) break;
+type CardPassage = GroundingEvidence & { source: WikipediaSource };
+
+async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal?: AbortSignal) {
+  const leaf = slot.path.at(-1)!.trim();
+  // Catalog labels for elections differ from English Wikipedia article titles.
+  const title = leaf.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
+    year + suffix + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
+  const passages: CardPassage[] = [];
+  function collect(source: WikipediaSource) {
+    if (!source.extract || /may (?:also )?refer to:/i.test(source.extract.slice(0, 250))) return;
+    for (const {section, quote} of topicPassages(source.extract, leaf, slot.target, count)) {
+      const key = hashFactKey([source.canonicalUrl ?? source.url, normalizedText(section), normalizedText(quote)].join("|"));
+      if (used.has("e:" + key) || passages.some(item => item.quote === quote)) continue;
+      passages.push({source: {...source, extract: `[Section: ${section}]\n${quote}`}, section, quote, sourceIndex: 0});
+      if (passages.length >= 3) break;
     }
-    if (!chosen) return undefined;
-    prepared.push({...slot,sources:[chosen],mode:"combined"});
   }
-  if (prepared.length > MAX_CARDS_PER_GROUP || groundingPrompt(context, prepared, true, priorClaims).prompt.length > MAX_GROUNDING_CONTEXT_CHARS) return undefined;
-  return prepared;
+  // An exact title or its first search match is usually enough. Avoid an
+  // additional page lookup for a fabricated "title + category" article.
+  const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false });
+  for (const source of sources) collect(source);
+  if (!passages.length && sources.length && slot.path.length > 1) {
+    const query = [title, slot.path.at(-2)].filter(Boolean).join(" ");
+    const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false });
+    for (const match of matches) collect(match);
+  }
+  return passages;
 }
 
-function hasAssignedTopic(candidate: CandidateFact, path: readonly string[]) {
-  if (!candidate.topicPath?.length) return false;
-  if (candidate.topicPath.length < path.length) return false;
-  return path.every((part, index) => normalizedText(candidate.topicPath![index]) === normalizedText(part));
+function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage: CardPassage, sentenceCount: number, model: string): FactCard {
+  if (fact.status === "angle_unavailable") throw new Error("The passage cannot support this fact angle.");
+  if (fact.status === "duplicate") throw new Error("This fact repeats another fact.");
+  if (fact.status !== "grounded") throw new Error("More evidence is needed.");
+  const references = new Map([["p1", passage]]);
+  const claim = restoreEvidenceReferences([{ sentence: 0, evidenceIds: fact.claimEvidenceIds }], references, sentenceCount);
+  const draft: GroundedDraft = {
+    title: fact.title ?? "", hook: fact.hook ?? "", claim: fact.claim ?? "",
+    claimEvidence: claim.map(item => item.quote), sentences: fact.sentences ?? [],
+    evidence: restoreEvidenceReferences(fact.evidence, references, sentenceCount)
+  };
+  validateDraft(draft, [passage.source], sentenceCount, slot.target);
+  const generatedAt = new Date().toISOString();
+  const card: FactCard = {
+    id: "gemini-" + Date.now() + "-" + slot.index + "-" + Math.random().toString(36).slice(2, 8),
+    hook: draft.hook.replace(/[.]+$/, ""), title: draft.title, body: draft.sentences.join(" "),
+    sentences: draft.sentences, sentenceCount: normalizeSentenceLength(sentenceCount), claim: draft.claim,
+    evidence: draft.evidence, topicPath: [...slot.path],
+    sources: [{ ...passage.source, canonicalUrl: passage.source.canonicalUrl ?? passage.source.url,
+      url: wikipediaEvidenceLink(passage.source.url, passage.quote) }],
+    difficulty: slot.target, obscurity: slot.target,
+    accent: ["blue", "lilac", "mint", "sand", "coral"][slot.index % 5] as FactCard["accent"],
+    createdAt: generatedAt, provenance: { provider: "gemini", model, generatedAt }
+  };
+  card.followUpQuestions = createSavedFollowUpQuestions(fact.followUpQuestions, card);
+  card.chronology = createSavedCardChronology(fact.chronology, card);
+  card.locations = createSavedCardLocations(fact.locations, card);
+  return card;
 }
 
 export async function generateGeminiFacts({ apiKey, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: { apiKey: string; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void }): Promise<GeminiGenerationResult> {
   const factAngle = normalizeFactAngle(requestedFactAngle);
-  if (!apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh batch.", undefined, [], undefined, false);
-  if (!topicPaths.length) throw new GeminiFailure("Choose at least one topic before generating a batch.", undefined, [], undefined, false);
+  if (!apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh card.", undefined, [], undefined, false);
+  if (!topicPaths.length) throw new GeminiFailure("Choose at least one topic before generating a card.", undefined, [], undefined, false);
   const cards: FactCard[] = [];
   const outcomes: GeminiModelOutcome[] = [];
+  if (!Number.isFinite(requestedCount)) throw new RangeError("Choose a valid number of cards.");
   const targetCount = Math.max(1, Math.min(MAX_FACTS_PER_BATCH, Math.round(requestedCount)));
   if (!validStableBatchAssignments(topicPaths, targetCount)) throw new RangeError("Generation slot assignments must contain one verified path, difficulty and stable ID for every requested card.");
   const suppliedSlotIds = topicPaths.map(topic => topic.slotId).filter((id): id is string => typeof id === "string");
@@ -1136,263 +972,83 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
     throw new RangeError("Generation slot assignments must have unique stable IDs for every requested card.");
   }
   const sentenceCount = normalizeSentenceLength(settings.sentenceLength);
-  const candidateGroupSize = MAX_CARDS_PER_GROUP;
   const context = createGenerationOperationContext({ topicPaths, targetCount, sentenceCount, settings, learningProfile, avoid, rabbitHole, factAngle });
-  const slots: GenerationSlot[] = context.assignments.map(assignment => ({ ...assignment, mode: "candidate" }));
-  const priorMemory = context.priorMemory;
-  const priorAvoidKeys = new Set(context.priorAvoidKeys);
-  const noveltyIndex = new FactNoveltyIndex(context.noveltyHistory);
-  const memory = [...priorMemory];
-  const priorClaimSelector = new PriorFactClaimSelector(context.noveltyHistory);
-  for (const prior of context.priorMemory) priorClaimSelector.add(prior);
-  const acceptedSlots = new Set<number>();
-  const acceptedCardBySlot = new Map<number, FactCard>();
+  const novelty = new FactNoveltyIndex(context.noveltyHistory);
+  const prior = new PriorFactClaimSelector(context.noveltyHistory);
+  const used = new Set(context.priorAvoidKeys);
   const diagnostics = new ValidationDiagnostics();
-  const wikiCache = sharedWikipediaResolutionCache;
-  let providerExhausted = false;
-  let publicationGate = Promise.resolve();
+  const slotMappings: GeminiGenerationResult["slotMappings"] = [];
   const emit = (event: GeminiProgressEvent) => {
     if (event.type === "model") outcomes.push(event.outcome);
     onProgress?.(event);
   };
-  const uniqueForPublication = async (card: FactCard) => {
-    const previous = publicationGate;
-    let unlock!: () => void;
-    publicationGate = new Promise<void>(resolve => { unlock = resolve; });
-    await previous;
-    try {
-      if (signal?.aborted) throw abortError();
-      const next = rememberFact(card);
-      const exactKeys = [...factAvoidKeySet(next)].filter(key => !key.startsWith("e:"));
-      if (noveltyIndex.findDuplicate(next) || exactKeys.some(key => priorAvoidKeys.has(key))) return false;
-      memory.push(next);
-      priorClaimSelector.add(next);
-      noveltyIndex.add(next);
-      return true;
-    } finally { unlock(); }
-  };
-  const markRetry = (context: GenerationOperationContext, slot: GenerationSlot, message: string, round: number, retryGrounding: boolean, validation = true) => {
-    const assignment = context.assignments[slot.index];
-    slot.lastError = validation ? diagnostics.record("grounding", assignment.index, message) : message;
-    slot.mode = retryGrounding && round === 0 ? "grounding" : "candidate";
-  };
+  if (signal?.aborted) throw abortError();
+  const pool = await poolFor(apiKey, sessionId);
+  if (!pool.ready) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
+  let lastError = "";
+  let consecutiveFailures = 0;
 
-  const initialPriorClaims = priorClaimSelector.selectPrepared(context.suppliedTopicQueries, 12, 2400, context.noveltyHistory.length);
-  const cachedSlots = cachedEvidenceForSlots(context, sessionId, slots, priorAvoidKeys, priorMemory, initialPriorClaims);
-  if (cachedSlots) cachedSlots.forEach((slot,index) => { slots[index] = slot; });
-  for (let round = cachedSlots ? -1 : 0; round < MAX_CANDIDATE_RETRIES && acceptedSlots.size < targetCount; round += 1) {
+  for (const slot of context.assignments) {
     if (signal?.aborted) throw abortError();
-    const candidateSlots = slots.filter(slot => !acceptedSlots.has(slot.index) && slot.mode === "candidate");
-    const candidateGroups = splitIntoGroups(candidateSlots, candidateSlots.some(slot => slot.candidateOutputFloor === MAX_OUTPUT_CAPACITY) ? 1 : candidateGroupSize);
-    const candidatesThisRound = new FactNoveltyIndex();
-    await runGroups(candidateGroups, async group => {
-      if (providerExhausted) return;
-      if (signal?.aborted) throw abortError();
-      const streamedCandidates = new Map<number, { identity: string; promise: Promise<ResolvedWikipediaSource[]> }>();
-      const streamedNoveltyCandidates: NoveltyInput[] = [];
-      const prefetchRejected = new Set<number>();
-      const streamParser = new JsonArrayItemStreamParser("facts");
-      const candidateIdentity = (candidate: CandidateFact) => JSON.stringify([candidate.title, candidate.claim, candidate.topicPath, candidate.wikipediaSearchTitles]);
-      const startEvidenceLookup = (slot: GenerationSlot, candidate: CandidateFact) => {
-        const identity = candidateIdentity(candidate);
-        if (streamedCandidates.has(slot.index) || !candidate.title?.trim() || !candidate.claim?.trim() || !hasAssignedTopic(candidate, slot.path) || factSpecificityReason(candidate.claim)) return;
-        const noveltyCandidate: NoveltyInput = { id: `stream-${round}-${slot.index}`, title: candidate.title, claim: candidate.claim, body: "", topicPath: candidate.topicPath ?? [...slot.path] };
-        if (noveltyIndex.findDuplicate(noveltyCandidate) || candidatesThisRound.findDuplicate(noveltyCandidate) || streamedNoveltyCandidates.some(previous => noveltyRepeatedFact(noveltyCandidate, previous))) {
-          prefetchRejected.add(slot.index);
-          return;
-        }
-        streamedNoveltyCandidates.push(noveltyCandidate);
-        const promise = lookupCandidateEvidence(slot, candidate, signal, wikiCache).catch(() => []);
-        streamedCandidates.set(slot.index, { identity, promise });
-      };
-      try {
-        const priorClaims = priorClaimSelector.selectPrepared(group.map(slot => slot.priorClaimTopic));
-        const result = await requestStructured<{ facts?: CandidateFact[] }>(apiKey, sessionId, candidatePrompt(context, group, round, priorClaims), candidateSchema(group.length), "candidate", GENERATION_TIMEOUT_MS, signal, emit, {
-          maxOutputTokens: Math.max(4096, ...group.map(slot => slot.candidateOutputFloor ?? 0)),
-          streaming: true,
-          onStreamAttemptStart: () => {
-            streamParser.reset();
-            streamedCandidates.clear();
-            streamedNoveltyCandidates.length = 0;
-            prefetchRejected.clear();
-          },
-          onStreamText: (text) => {
-            for (const value of streamParser.push(text)) {
-              const candidate = normalizeStructuredValue(value, candidateSchema(group.length).properties.facts.items) as CandidateFact | undefined;
-              if (!candidate) continue;
-              const slot = group.find(item => item.index === candidate.slot);
-              if (slot) startEvidenceLookup(slot, candidate);
-            }
-          }
-        });
-        const floor = truncatedOutputFloor(result.outcomes);
-        if (floor) for (const slot of group) slot.candidateOutputFloor = Math.max(slot.candidateOutputFloor ?? 0, floor);
-        const facts = result.value.facts ?? [];
-        const eligible: GenerationSlot[] = [];
-        for (const slot of group) {
-          const matches = facts.filter(fact => fact.slot === slot.index);
-          const candidate = matches.length === 1 ? matches[0] : undefined;
-          if (!candidate?.title?.trim() || !candidate.claim?.trim() || !hasAssignedTopic(candidate, slot.path)) {
-            slot.lastError = diagnostics.record("candidate", slot.index, "Gemini omitted a slot or returned a candidate for the wrong topic.");
-            continue;
-          }
-          const specificityReason = factSpecificityReason(candidate.claim);
-          if (specificityReason) {
-            slot.lastError = diagnostics.record("candidate", slot.index, specificityReason);
-            slot.mode = "candidate";
-            slot.candidate = undefined;
-            slot.sources = [];
-            continue;
-          }
-          const noveltyCandidate: NoveltyInput = { id: `candidate-${round}-${slot.index}`, title: candidate.title, claim: candidate.claim, body: "", topicPath: candidate.topicPath ?? [...slot.path] };
-          if (prefetchRejected.has(slot.index) || noveltyIndex.findDuplicate(noveltyCandidate) || candidatesThisRound.findDuplicate(noveltyCandidate)) {
-            slot.lastError = diagnostics.record("candidate", slot.index, "This candidate repeats a fact already covered in your history or this batch.");
-            slot.mode = "candidate";
-            slot.candidate = undefined;
-            continue;
-          }
-          candidatesThisRound.add(noveltyCandidate);
-          slot.candidate = candidate;
-          eligible.push(slot);
-        }
-        await Promise.all(eligible.map(async slot => {
-          try {
-            const streamed = streamedCandidates.get(slot.index);
-            if (streamed && streamed.identity === candidateIdentity(slot.candidate!)) slot.sources = await streamed.promise;
-            else {
-              slot.sources = await lookupCandidateEvidence(slot, slot.candidate!, signal, wikiCache);
-            }
-            if (!slot.sources.length) throw new GeminiFailure("Wikipedia did not return supporting articles for this fact.");
-            slot.mode = "grounding";
-          } catch (rawError) {
-            if (signal?.aborted) throw abortError();
-            slot.lastError = rawError instanceof Error ? rawError.message : "Wikipedia could not verify this candidate.";
-          }
-        }));
-      } catch (rawError) {
-        if (signal?.aborted) throw abortError();
-        const error = classifyFailure(rawError);
-        if (terminalAccessStatus(error) || error.accessIssue === "denied") throw error;
-        if (error.outcomes.length || /available Gemini models|every available Gemini model/i.test(error.message)) providerExhausted = true;
-        for (const slot of group) slot.lastError = error.message;
-      }
-    });
-
-    const groundingSlots = slots.filter(slot => !acceptedSlots.has(slot.index) && (slot.mode === "combined" || slot.mode === "grounding" && slot.candidate) && slot.sources?.length);
-    const groupingClaims = priorClaimSelector.selectPrepared(groundingSlots.map(slot => slot.priorClaimTopic));
-    const groundingGroups = splitGroundingGroups(context, groundingSlots, groupingClaims).flatMap(group => group.some(slot => slot.groundingOutputFloor === MAX_OUTPUT_CAPACITY) ? group.map(slot => [slot]) : [group]);
-    await runGroups(groundingGroups, async group => {
-      if (providerExhausted) return;
+    emit({ type: "slot-start", slot: slot.index, requested: targetCount });
+    const passages = await findCardPassages(slot, sentenceCount, used, signal);
+    if (signal?.aborted) throw abortError();
+    lastError = "Wikipedia had no suitable passage for " + slot.path.at(-1) + ".";
+    let card: FactCard | undefined;
+    // One normal call. A single invalid card may use one correction, never
+    // another full feed or another attempt after a provider fallback.
+    const before = outcomes.length;
+    for (let attempt = 0; passages.length && outcomes.length - before < 2; attempt++) {
+      const passage = passages[attempt] ?? passages[0];
+      const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [context.angle.instruction], fields: [
+        { label: "Fact angle", value: context.angle.label },
+        { label: "Topic path", value: slot.path, reference: true },
+        { label: "Optional thread context", value: context.rabbitHole, reference: true },
+        { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
+        { label: "Avoid repeating", value: prior.selectPrepared([slot.priorClaimTopic], 4, 600), reference: true },
+        { label: "Correction", value: attempt ? lastError : undefined },
+        { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
+      ] });
+      const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
+        CARD_TIMEOUT_MS, signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
       if (signal?.aborted) throw abortError();
       try {
-        const combined = group.every(slot => slot.mode === "combined");
-        const priorClaims = priorClaimSelector.selectPrepared(group.map(slot => slot.priorClaimTopic));
-        const grounding = groundingPrompt(context, group, combined, priorClaims);
-        const maxOutputTokens = Math.min(65_536, Math.max(8192, group.length * sentenceCount * 500, ...group.map(slot => slot.groundingOutputFloor ?? 0)));
-        const result = await requestStructured<{ facts?: GroundedFact[] }>(apiKey, sessionId, grounding.prompt, groundedSchema(sentenceCount, combined), "grounding", GENERATION_TIMEOUT_MS, signal, emit, { maxOutputTokens });
-        const floor = truncatedOutputFloor(result.outcomes);
-        if (floor) for (const slot of group) slot.groundingOutputFloor = Math.max(slot.groundingOutputFloor ?? 0, floor);
-        const facts = result.value.facts ?? [];
-        for (const slot of group) {
-          const matches = facts.filter(fact => fact.slot === slot.index);
-          const fact = matches.length === 1 ? matches[0] : undefined;
-          try {
-            if (!fact) throw new GeminiFailure("Gemini omitted this grounded fact slot.");
-            if (combined) {
-              if (!hasAssignedTopic(fact,slot.path)) throw new GeminiFailure("The combined card returned a different topic.");
-              slot.candidate = {title:fact.title,claim:fact.claim,topicPath:fact.topicPath};
-            }
-            if (fact.status === "needs_evidence") {
-              markRetry(context, slot, "The supplied passages do not support this card’s specific main claim; more evidence is needed.", round, false);
-              continue;
-            }
-            if (fact.status === "angle_unavailable") {
-              markRetry(context, slot, fact.missingEvidence?.trim() || `The supplied evidence cannot support a main fact that fits the ${context.angle.label} angle.`, round, false);
-              continue;
-            }
-            if (fact.status === "duplicate") {
-              markRetry(context, slot, `This fact repeats ${fact.duplicateOf || "another covered fact"}.`, round, false);
-              continue;
-            }
-            if (fact.status !== "grounded") throw new GeminiFailure("The grounded result is missing a valid evidence status.");
-            // Claim support is explicit and must use this slot's supplied evidence, independently of sentence citations.
-            const claimEvidence = restoreEvidenceReferencesForSlot([{ sentence: 0, evidenceIds: fact.claimEvidenceIds }], grounding.evidenceOwnership, slot.index, sentenceCount);
-            const localFact: GroundedDraft = {
-              title: fact.title ?? "",
-              hook: fact.hook ?? "",
-              claim: fact.claim ?? "",
-              claimEvidence: claimEvidence.map(item => item.quote),
-              sentences: fact.sentences ?? [],
-              evidence: restoreEvidenceReferencesForSlot(fact.evidence, grounding.evidenceOwnership, slot.index, sentenceCount)
-            };
-            const sentenceEvidenceIds = new Set((fact.evidence ?? []).flatMap(item => item.evidenceIds ?? []));
-            if (!fact.claimEvidenceIds!.every(id => sentenceEvidenceIds.has(id))) throw new GeminiFailure("The card’s main claim evidence is missing from its sentence citations.");
-            validateDraft(localFact, slot.sources!, sentenceCount, slot.target);
-            const chosenIndexes = Array.from(new Set(localFact.evidence.map(item => item.sourceIndex)));
-            const chosenSources = chosenIndexes.map(index => slot.sources![index]);
-            const linkedSources = chosenSources.map((source, selectedIndex) => {
-              const originalIndex = chosenIndexes[selectedIndex];
-              const quote = localFact.evidence.find(item => item.sourceIndex === originalIndex)?.quote;
-              return quote ? { ...source, canonicalUrl: source.canonicalUrl ?? source.url, url: wikipediaEvidenceLink(source.url, quote) } : source;
-            });
-            const generatedAt = new Date().toISOString();
-            const card: FactCard = {
-              id: "gemini-" + Date.now() + "-" + slot.index + "-" + round + "-" + Math.random().toString(36).slice(2, 8),
-              hook: localFact.hook.trim().replace(/[.]+$/, ""),
-              title: localFact.title.trim(),
-              body: localFact.sentences.map(sentence => sentence.trim()).join(" "),
-              sentences: localFact.sentences.map(sentence => sentence.trim()),
-              sentenceCount,
-              claim: localFact.claim.trim(),
-              evidence: localFact.evidence.map(item => ({ ...item, sourceIndex: chosenIndexes.indexOf(item.sourceIndex) })),
-              topicPath: [...slot.path],
-              sources: cardSources(linkedSources),
-              difficulty: slot.target,
-              obscurity: slot.target,
-              accent: ["blue", "lilac", "mint", "sand", "coral"][slot.index % 5] as FactCard["accent"],
-              surprise: context.settings.surpriseMe && !context.selectedTopicPaths.some(path => slot.candidate?.topicPath?.join(" ").startsWith(path.join(" "))),
-              createdAt: generatedAt,
-              provenance: { provider: "gemini" as const, model: result.resolvedModel ?? result.model, generatedAt }
-            };
-            // Optional copy suggestions are sanitized independently; they can never invalidate a grounded card.
-            card.followUpQuestions = createSavedFollowUpQuestions(fact.followUpQuestions, card);
-            card.chronology = createSavedCardChronology(fact.chronology, card);
-            card.locations = createSavedCardLocations(fact.locations, card);
-            if (!await uniqueForPublication(card)) throw new GeminiFailure("This information has already been shown. Trying a fresh fact.");
-            rememberValidatedEvidence(sessionId, slot);
-            acceptedSlots.add(slot.index);
-            acceptedCardBySlot.set(slot.index, card);
-            cards.push(card);
-            onProgress?.({ type: "card", slot: slot.index, slotId: slot.slotId, card });
-          } catch (rawError) {
-            if (signal?.aborted) throw abortError();
-            const error = classifyFailure(rawError);
-            markRetry(context, slot, error.message, round, !combined && !(rawError instanceof FactSpecificityError) && !/already been shown|repeats another|duplicate/i.test(error.message));
-          }
+        const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
+        const memory = rememberFact(draft);
+        const keys = factAvoidKeySet(memory);
+        if (novelty.findDuplicate(memory) || [...keys].some(key => !key.startsWith("e:") && used.has(key))) {
+          throw new Error("This fact has already been shown.");
         }
-      } catch (rawError) {
-        if (signal?.aborted) throw abortError();
-        const error = classifyFailure(rawError);
-        if (terminalAccessStatus(error) || error.accessIssue === "denied") throw error;
-        if (error.outcomes.length || /available Gemini models|every available Gemini model/i.test(error.message)) providerExhausted = true;
-        for (const slot of group) markRetry(context, slot, error.message, round, round >= 0, false);
+        novelty.add(memory);
+        prior.add(memory);
+        keys.forEach(key => used.add(key));
+        card = draft;
+        break;
+      } catch (error) {
+        lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
       }
-    });
-    if (providerExhausted) break;
+    }
+    if (!card) {
+      emit({ type: "slot-error", slot: slot.index, error: lastError });
+      if (passages.length && ++consecutiveFailures >= 2) break;
+      continue;
+    }
+    consecutiveFailures = 0;
+    cards.push(card);
+    if (slot.slotId) slotMappings.push({ slotId: slot.slotId, cardId: card.id });
+    emit({ type: "card", slot: slot.index, slotId: slot.slotId, card });
+    // Let React render and process Stop before starting another lookup.
+    if (slot.index + 1 < targetCount) await new Promise(resolve => setTimeout(resolve, 0));
   }
-
-  const failedSlots = slots.filter(slot => !acceptedSlots.has(slot.index));
   if (!cards.length) {
-    const failure = new GeminiFailure(failedSlots[0]?.lastError ?? "Gemini could not complete a Wikipedia-grounded batch.", undefined, outcomes, undefined, providerExhausted);
+    const failure = new GeminiFailure(lastError, undefined, outcomes);
     failure.validationDiagnostics = diagnostics.snapshot();
     throw failure;
   }
   const partial = cards.length < targetCount;
-  failedSlots.forEach(slot => onProgress?.({ type: "slot-error", slot: slot.index, error: slot.lastError ?? "This fact slot could not be completed." }));
-  return { cards, slotMappings: slots.flatMap(slot => {
-    const card = acceptedCardBySlot.get(slot.index);
-    return slot.slotId && card ? [{ slotId: slot.slotId, cardId: card.id }] : [];
-  }), validationDiagnostics: diagnostics.snapshot(), modelOutcomes: outcomes, requestedCount: targetCount, completedCount: cards.length, partial, failedJobs: failedSlots.length, retryable: partial, retryGuidance: partial ? `${cards.length} facts arrived. Retry to find supported facts for the remaining slots.` : undefined };
+  return { cards, slotMappings, validationDiagnostics: diagnostics.snapshot(), modelOutcomes: outcomes,
+    requestedCount: targetCount, completedCount: cards.length, partial, failedJobs: targetCount - cards.length,
+    retryable: partial, retryGuidance: partial ? "Your verified cards are ready. Retry to fill only the missing cards." : undefined };
 }
 
 type GlossaryLearningResponse = { glossary: SavedCardGlossary; modelOutcomes: GeminiModelOutcome[] };
@@ -1520,7 +1176,7 @@ export async function interpretVideoSearch({ apiKey, sessionId = "default-sessio
       terms: { type: "ARRAY", items: { type: "STRING" } }, include: { type: "ARRAY", items: { type: "STRING" } }, alternatives: { type: "ARRAY", items: { type: "STRING" } }, topics: { type: "ARRAY", items: { type: "STRING" } }, conceptGroups: { type: "ARRAY", maxItems: 8, items: { type: "OBJECT", properties: { label: { type: "STRING" }, terms: { type: "ARRAY", minItems: 1, maxItems: 12, items: { type: "STRING" } }, related: { type: "ARRAY", maxItems: 12, items: { type: "STRING" } }, required: { type: "BOOLEAN" } }, required: ["label", "terms", "related", "required"] } }
     },
     required: ["conceptGroups", "topics"]
-  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", models: PRIMARY_FLASH_LITE_MODELS, maxOutputTokens: 2048, cacheContext: "youtube-catalog:" + catalogVersion, identity: {task: "videoInterpret", query} });
+  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", maxOutputTokens: 2048, cacheContext: "youtube-catalog:" + catalogVersion, identity: {task: "videoInterpret", query} });
   const plan: VideoSearchPlan = {
     terms: (result.value.terms ?? []).filter((term): term is string => typeof term === "string").map((term) => term.trim()).filter(Boolean).slice(0, 24),
     include: (result.value.include ?? []).filter((term): term is string => typeof term === "string").map((term) => term.trim()).filter(Boolean).slice(0, 24),
@@ -1536,7 +1192,7 @@ export async function interpretNaturalSearch({ apiKey, sessionId = "default-sess
   const prompt = buildSearchInterpretationPrompt("topicInterpret", query);
   const result = await requestStructured<TopicQueryPlan>(apiKey, sessionId, prompt, {
     type: "OBJECT", properties: { groups: { type: "ARRAY", maxItems: 8, items: { type: "OBJECT", properties: { label: { type: "STRING" }, equivalents: { type: "ARRAY", minItems: 1, maxItems: 12, items: { type: "STRING" } }, related: { type: "ARRAY", maxItems: 12, items: { type: "STRING" } } }, required: ["label", "equivalents", "related"] } }, alternatives: { type: "BOOLEAN" } }, required: ["groups", "alternatives"]
-  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", models: PRIMARY_FLASH_LITE_MODELS, maxOutputTokens: 1024, cacheContext: "topic-catalog:" + catalogVersion, identity: {task: "topicInterpret", query} });
+  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", maxOutputTokens: 1024, cacheContext: "topic-catalog:" + catalogVersion, identity: {task: "topicInterpret", query} });
   const plan = validateTopicPlan(result.value);
   return { plan, terms: plan.groups.flatMap(group => group.equivalents).slice(0,12), modelOutcomes: result.outcomes };
 }
@@ -1570,7 +1226,7 @@ export async function rankVideoSearchCandidates({ apiKey, sessionId = "default-s
     type: "OBJECT",
     properties: { matches: { type: "ARRAY", items: { type: "OBJECT", properties: { videoId: { type: "STRING" }, relevance: { type: "STRING", enum: ["direct", "strong"] }, support: { type: "ARRAY", items: { type: "STRING" } }, explanation: { type: "STRING" } }, required: ["videoId", "relevance", "support", "explanation"] } } },
     required: ["matches"]
-  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", models: PRIMARY_FLASH_LITE_MODELS, maxOutputTokens: 4096, cacheContext: "youtube-catalog:" + catalogVersion, identity: {task: "videoVerify", query, topics: plan.topics, filters: plan, context: candidatePayload} });
+  }, "learning", GENERATION_TIMEOUT_MS, signal, undefined, { priority: "background", maxOutputTokens: 4096, cacheContext: "youtube-catalog:" + catalogVersion, identity: {task: "videoVerify", query, topics: plan.topics, filters: plan, context: candidatePayload} });
   const allowed = new Set(boundedCandidates.map(({ video }) => video.id));
   const candidateById = new Map(boundedCandidates.map((candidate) => [candidate.video.id, candidate]));
   const seen = new Set<string>();
@@ -1594,7 +1250,7 @@ function searchableVideoDescription(value: string) {
 async function checkOneModel(apiKey: string, model: string, signal?: AbortSignal): Promise<GeminiModelCheck> {
   const started = Date.now();
   try {
-    const result = await requestModelText(apiKey, model, buildPrompt("connection"), { type: "OBJECT", properties: { ok: { type: "BOOLEAN" } }, required: ["ok"] }, MODEL_CHECK_TIMEOUT_MS, 128, signal);
+    const result = await requestModelText(apiKey, model, buildPrompt("connection"), { type: "OBJECT", properties: { ok: { type: "BOOLEAN" } }, required: ["ok"] }, MODEL_CHECK_TIMEOUT_MS, 512, signal);
     const parsed = JSON.parse(result.text) as { ok?: boolean };
     if (parsed.ok !== true) throw new GeminiFailure("The model returned invalid structured test output.", undefined, [], undefined, true);
     return { model, status: "working", latencyMs: Date.now() - started, checkedAt: new Date().toISOString(), ...(result.resolvedModel ? { resolvedModel: result.resolvedModel } : {}) };
@@ -1625,11 +1281,11 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
     const checks: GeminiModelCheck[] = ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" }));
     checks.forEach((check) => pool.checks.set(check.model, check));
     let readyCount = 0;
-    let tryFallbacks = false;
+    let transientFailures = 0;
     let terminalCheck: GeminiModelCheck | undefined;
     for (const [index, model] of ALLOWED_GEMINI_MODELS.entries()) {
       if (signal?.aborted) throw abortError();
-      if (index >= PRIMARY_FLASH_LITE_MODELS.length && (readyCount >= REQUIRED_WORKING_MODELS || !tryFallbacks)) break;
+      if (readyCount >= REQUIRED_WORKING_MODELS || transientFailures >= 2) break;
       const check = await checkOneModel(apiKey, model, signal);
       checks[index] = check;
       pool.checks.set(check.model, check);
@@ -1641,8 +1297,8 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
         terminalCheck = check;
         break;
       }
-      if (check.statusCode === 403 || check.statusCode === 404) tryFallbacks = true;
-      else if (check.status === "failed") break;
+      if (check.status === "cooldown") transientFailures++;
+      if (check.status === "failed" && check.statusCode !== 403 && check.statusCode !== 404) break;
     }
     if (signal?.aborted) throw abortError();
     const status: GeminiStatus = terminalCheck?.accessIssue === "invalid-key" ? "invalid"
@@ -1651,7 +1307,7 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
       : readyCount >= REQUIRED_WORKING_MODELS ? "connected"
       : checks.some(check => check.status === "cooldown") ? "rate-limited"
       : checks.some(check => check.statusCode === 403) ? "access-denied" : "unavailable";
-    const message = status === "connected" ? (readyCount === 1 ? "Gemini connected. One model is ready for generation." : "Gemini connected. Both primary models are ready for generation.")
+    const message = status === "connected" ? "Gemini connected. One model is ready for generation."
       : status === "invalid" ? GEMINI_KEY_REJECTED
       : status === "access-denied" ? terminalCheck?.error ?? GEMINI_ACCESS_DENIED
       : status === "rate-limited" ? "Gemini is temporarily limited. Retry after the displayed time."

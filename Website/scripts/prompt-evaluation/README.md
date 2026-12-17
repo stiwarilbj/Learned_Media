@@ -1,15 +1,15 @@
 # Fixed prompt failure set
 
-Run `npm run test:prompts` from Website before retaining a prompt change. CI runs this gate before the Pages build. It spends no Gemini quota and changes no UI or runtime policy.
+Run `npm run test:prompts` from Website before retaining a prompt change. It spends no Gemini quota and changes no UI or runtime policy.
 
-Nineteen fixed scenarios reuse the existing mocked provider, actual response parser, card recovery pipeline, citation restoration, answer cache, and production topic ranker:
+Twenty-three fixed scenarios reuse the existing mocked provider, actual response parser, card recovery pipeline, citation restoration, answer cache, and production topic ranker:
 
 - Direct question: answer the original pressure question, include the locally selected cause-first instruction, cite its source, and reuse a capitalization variant without a second call.
 - Paraphrase: ground shaking finds Earthquakes without shared keywords.
 - Multiple concepts: Japanese earthquakes cover both ideas; Japan alone and earthquakes in other countries do not qualify.
 - Weak evidence: a structured needs-evidence result preserves six cards and retries only the unsupported slot.
-- Malformed output: a truncated grounding response preserves six complete cards and retries only the unfinished slot.
-- Duplicate candidates: an exact repeated candidate is repaired locally; seven distinct published cards still take two calls.
+- Malformed output: a truncated card response retries only the unfinished card.
+- Duplicate candidates: a duplicate status triggers one correction. Seven distinct cards take eight calls.
 - Unrelated search: no strong matches or visible tree paths; 100 unique Explore more suggestions remain available with zero calls.
 - Multi-part question: supply both explicit question clauses and the per-item unsupported-evidence instruction in one request; reuse capitalization variants without another call.
 
@@ -52,7 +52,7 @@ Reports include prompt-version and fixture hashes and per-case metrics. The comm
 
 - **Task success:** every scenario assertion passes, including expected card/suggestion count, meaning coverage, retry slots, and caching.
 - **Citation validity:** published evidence quotations occur in their locally restored source and have a section; answer citations point to supplied sources. The existing generation tests additionally enforce main-claim support, sentence coverage, slot ownership, and difficulty. This metric is structural/source validity, not an independent factual judgment.
-- **Duplicate rate:** repeated normalized published card bodies / published cards. Candidate duplicate rate separately records repeated normalized claims within each raw candidate batch, including the intentional injected duplicate.
+- **Duplicate rate:** repeated normalized published card bodies / published cards. Candidate duplicate rate remains zero for single-card generation because there is no candidate stage.
 - **Output size:** UTF-8 bytes of all Gemini response text, including failed/truncated attempts, excluding transport envelopes and connection probes. Prompt bytes use the same scope.
 - **Gemini calls:** operation provider attempts, excluding the two connection probes. Wikipedia requests do not consume Gemini quota and are excluded.
 
@@ -116,7 +116,7 @@ npm run evaluate:prompts -- --compare scripts/prompt-evaluation/precise-evidence
 
 Labels are derived locally from explicit date predicates in supplied `text` or `extract` fields, using shared web/native patterns. Plain years and titles do not establish a role. Each label includes a UTF-16 source offset so repeated years with different roles remain distinguishable. Labels describe the wording, not certainty: negated or tentative statements remain authoritative in the unchanged excerpt. Dates with unrecognized wording remain unlabeled. Processing is bounded to 16,000 source characters and 24 labels per passage; truncated date endings are omitted. No source discovery, model, or API request is added. Persisted sources, quotations, evidence IDs, and UI are unchanged.
 
-Web/native fixture tests cover mixed roles, same-year roles, full dates, ancient dates, Unicode offsets, unknown roles, input bounds, and prompt-only annotations. A grounding integration test checks that labels reach the provider request, seven cards still take two calls, and restored quotations remain exact. Replay measures prompt construction, not live Gemini compliance. Historical comparisons retain matching before/after reports.
+Web/native fixture tests cover mixed roles, same-year roles, full dates, ancient dates, Unicode offsets, unknown roles, input bounds, and prompt-only annotations. A grounding integration test checks that labels reach the provider request, seven cards take seven calls, and restored quotations remain exact. Replay measures prompt construction, not live Gemini compliance. Historical comparisons retain matching before/after reports.
 
 ```sh
 npm run evaluate:prompts -- --compare scripts/prompt-evaluation/date-roles-before.json scripts/prompt-evaluation/date-roles-after.json
@@ -138,7 +138,7 @@ prompt construction and held-fixed responses, not live model compliance.
 
 ## Sentence-length boundaries
 
-The fixed replay set includes seven-card batches at the shortest and longest
+The fixed replay set includes seven-card sequences at the shortest and longest
 supported settings, currently **1 and 10 sentences**. Each fixture checks its
 setting against `SENTENCE_LENGTH_OPTIONS` so a newly supported boundary requires
 an explicit fixture update. The provider mock reads the sentence instruction
@@ -157,13 +157,13 @@ The report records these dimensions separately:
   does not establish coverage for the rest of the card.
 - **Response size:** total UTF-8 response-text bytes, including retries, measured
   separately for each boundary. The existing 10% per-case growth limit applies.
-- **Call count:** exactly two generation calls for each successful boundary
-  batch, excluding connection probes and Wikipedia lookups.
+- **Call count:** exactly seven generation calls for each successful boundary
+  sequence, excluding connection probes and Wikipedia lookups.
 
 | Setting | Correct card lengths | Cited sentences | Response bytes | Gemini calls |
 | --- | --- | --- | ---: | ---: |
-| 1 sentence | 7/7 | 7/7 | 4,597 | 2 |
-| 10 sentences | 7/7 | 70/70 | 13,366 | 2 |
+| 1 sentence | 7/7 | 7/7 | 2,738 | 7 |
+| 10 sentences | 7/7 | 70/70 | 10,562 | 7 |
 
 Negative tests independently remove a citation, alter its source/quotation/section,
 change the sentence count, remove final punctuation, grow response bytes, and add
@@ -190,49 +190,17 @@ The actual task still assigns slots 0–6, preserves their topics, requests thre
 sentences per card, and requires claim and sentence citations using each slot's
 own evidence IDs. The quoted sentence appears in the card as cited content; its
 original wording is restored in the saved quotation. Seven cards retain 21/21
-cited sentences and take two generation calls.
-
-Separate negative tests simulate a provider obeying the quoted commands by
-returning slot 999, deleting citations, or borrowing another slot's evidence ID.
-Each invalid item is rejected; six valid cards survive, and only slot 0 is
-recovered through the existing retry policy. Web JSON/fragmented-stream tests and
-native JSON/stream tests also retain the quotation exactly without interpreting
-its text as slot metadata or citation rules.
-
-These tests use deterministic provider responses. They verify prompt isolation,
-parser behavior, citation enforcement, and recovery; they do not establish that
-a live model will always resist an instruction embedded in evidence. No prompt,
-UI, model policy, or ordinary request count changes. The expanded baseline keeps
-all fourteen existing cases' metrics and the prompt hash unchanged.
+cited sentences and take seven generation calls. Each response is bound to
+one topic locally. The model cannot reassign the topic or slot. Tests reject
+missing or foreign citations and enforce a single correction per card.
 
 ## Recovery when the failed slot moves
 
-The existing `malformed-output` replay now explicitly identifies damaged slot 0.
-The same truncation is replayed for slot 3 (`malformed-output-middle`) and slot 6
-(`malformed-output-last`) in seven-card batches. Each response contains the six
-complete siblings followed by the unfinished item. The unfinished item's logical
-slot changes; its position must remain last in the wire text because truncation
-cannot preserve JSON that has not arrived yet.
-
-Each replay asserts that the initial six cards publish in slot order, the
-recovered card appends afterward, and the final collection matches immutable
-snapshots of every published card. Previously published IDs, topics, contents,
-and relative order must remain unchanged. Only the failed slot may appear in
-subsequent candidate or grounding requests. Each case retains all seven cards,
-21/21 cited sentences, one candidate call, and two grounding calls.
-
-Additional behavioral tests damage a complete item's title in place with the
-wrong JSON type. They exercise first, middle, and last slots in both candidate
-and grounding batches, with normal and reversed provider array order. Candidate
-recovery takes four calls; grounding recovery takes three. This catches code
-that associates responses by array position instead of slot ID. Native parser
-tests verify identical sibling-order preservation for malformed and truncated
-items at all three logical positions.
-
-No recovery or publication code needed changing. This expands deterministic
-regression coverage while keeping the prompts, UI, and retry sequence unchanged.
-All seventeen previous fixed cases retain their exact metrics in the expanded
-nineteen-case baseline.
+The malformed-output fixtures truncate the first, middle or last card.
+The affected topic must be requested again immediately. All seven cards
+must publish once in the original order, with eight total generation calls.
+The single-card baseline replaces the bulk request counts. It measures
+deterministic replay, not live Gemini latency or reliability.
 
 ## Per-card explanation adaptation
 
