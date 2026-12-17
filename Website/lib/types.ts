@@ -194,7 +194,7 @@ export type FactCard = {
   answerPresentation?: AnswerPresentation;
   answerSources?: WikipediaSource[];
   questionHistory?: LearningMessage[];
-  provenance?: {
+  provenance?: { provider: "wikipedia"; generatedAt: string } | {
     provider: "gemini";
     model: string;
     generatedAt: string;

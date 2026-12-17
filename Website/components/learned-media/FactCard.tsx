@@ -749,7 +749,9 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
         </div>}
 
         <div className="fact-sources">
-          <span>Wikipedia sources</span>
+          {card.provenance?.provider === "wikipedia"
+            ? <span>Adapted from Wikipedia contributors · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a></span>
+            : <span>Wikipedia sources</span>}
           <div>
             {(card.sources ?? []).slice(0, 3).map((source, sourceIndex) => {
               const hasEvidence = bodyGroups.some((groups) => groups.some((group) => group.sourceIndex === sourceIndex));

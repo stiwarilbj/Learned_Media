@@ -1,3 +1,4 @@
+import { excerptCard, excerptChoices } from "./wikipedia-excerpts";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
@@ -906,19 +907,37 @@ function cardSchema(sentenceCount: number) {
 
 type CardPassage = GroundingEvidence & { source: WikipediaSource };
 
-async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal?: AbortSignal) {
-  const leaf = slot.path.at(-1)!.trim();
-  // Catalog labels for elections differ from English Wikipedia article titles.
-  const parent = slot.path.at(-2);
-  const category = slot.path.at(-3);
-  const article = parent && (category === "Presidents" || category === "Vice Presidents") && /\(\d{4}/.test(parent)
-    ? parent.replace(/\s*\(\d{4}.*$/, "")
-    : parent && (category === "Governors" || category === "Local Histories") && slot.path.includes("U.S. Political History")
-    ? "History of " + parent
-    : category && parent === "Political Institutions and Parties" ? "Politics of " + category
-    : leaf;
-  const title = article.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
+// Catalog labels can be generic subtopics or use a different naming convention
+// from the article. Keep the subject in the lookup for both generation paths.
+function articleForTopic(path: readonly string[]) {
+  const leaf = path.at(-1)!.trim();
+  const parent = path.at(-2);
+  const category = path.at(-3);
+  if (parent && (category === "Presidents" || category === "Vice Presidents") && /\(\d{4}/.test(parent)) {
+    return parent.replace(/\s*\(\d{4}.*$/, "");
+  }
+  if (category && parent === "Political Institutions and Parties") return "Politics of " + category;
+  if (category && parent === "Leaders and Governments" && /Leaders|Governments/.test(leaf)) return "Politics of " + category;
+  if (path.includes("U.S. Political History")) {
+    if (parent && (category === "Governors" || category === "Local Histories")) return "History of " + parent;
+    if (parent && category === "Cabinet" && /^(Institutional History|Secretaries and Leadership|Major Decisions and Controversies)$/.test(leaf)) {
+      return parent.startsWith("Secretary") ? "United States " + parent.split(" and Secretary")[0]
+        : parent.startsWith("Attorney General") ? "United States Attorney General" : "Cabinet of the United States";
+    }
+    const congress = leaf.match(/^(\d+(?:st|nd|rd|th)) Congress \(\d{4}/);
+    if (congress) return congress[1] + " United States Congress";
+    const presidential = leaf.match(/^Presidential Election (\d{4})$/);
+    if (presidential) return (presidential[1] === "1789" ? "1788–89" : presidential[1]) + " United States presidential election";
+    const general = leaf.match(/^General Election Cycle (\d{4})/);
+    if (general) return general[1] + " United States elections";
+  }
+  return leaf.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
     year + suffix + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
+}
+
+async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal: AbortSignal, useModel: boolean) {
+  const title = articleForTopic(slot.path);
+  const leaf = slot.path.at(-1)!.trim();
   const passages: CardPassage[] = [];
   function collect(source: WikipediaSource) {
     if (!source.extract || /may (?:also )?refer to:/i.test(source.extract.slice(0, 250))) return;
@@ -932,13 +951,15 @@ async function findCardPassages(slot: GenerationAssignment, count: number, used:
   // An exact title or its first search match is usually enough. Avoid an
   // additional page lookup for a fabricated "title + category" article.
   const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false });
+  if (!useModel) return { sources, passages };
   for (const source of sources) collect(source);
   if (!passages.length && sources.length && slot.path.length > 1) {
-    const query = [leaf, parent].filter(Boolean).join(" ");
+    const query = [leaf, slot.path.at(-2)].filter(Boolean).join(" ");
     const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false });
+    sources.push(...matches);
     for (const match of matches) collect(match);
   }
-  return passages;
+  return { sources, passages };
 }
 
 function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage: CardPassage, sentenceCount: number, model: string): FactCard {
@@ -971,9 +992,20 @@ function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage
   return card;
 }
 
-export async function generateGeminiFacts({ apiKey, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: { apiKey: string; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void }): Promise<GeminiGenerationResult> {
+type FactRequest = { apiKey: string; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void };
+
+/** Provider-only entry point for model diagnostics and prompt evaluation. */
+export function generateGeminiFacts(request: FactRequest) {
+  return generateFacts(request, false);
+}
+
+export function generateFeedFacts(request: FactRequest) {
+  return generateFacts(request, true);
+}
+
+async function generateFacts({ apiKey, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeminiGenerationResult> {
   const factAngle = normalizeFactAngle(requestedFactAngle);
-  if (!apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh card.", undefined, [], undefined, false);
+  if (!allowExcerpts && !apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh card.", undefined, [], undefined, false);
   if (!topicPaths.length) throw new GeminiFailure("Choose at least one topic before generating a card.", undefined, [], undefined, false);
   const cards: FactCard[] = [];
   const outcomes: GeminiModelOutcome[] = [];
@@ -996,8 +1028,8 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
     onProgress?.(event);
   };
   if (signal?.aborted) throw abortError();
-  const pool = await poolFor(apiKey, sessionId);
-  if (!pool.ready) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
+  let useModel = Boolean(apiKey.trim()) && (await poolFor(apiKey, sessionId)).ready;
+  if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   let lastError = "";
   let consecutiveFailures = 0;
 
@@ -1010,10 +1042,17 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
     signal?.addEventListener("abort", stopLookup, { once: true });
     const timer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
     let passages: CardPassage[];
+    let sources: WikipediaSource[];
     try {
-      passages = await findCardPassages(slot, sentenceCount, used, lookup.signal);
+      ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal, useModel));
     } catch (error) {
       if (signal?.aborted) throw abortError();
+      if (allowExcerpts) {
+        lastError = "Wikipedia couldn’t load " + slot.path.at(-1) + ". Retry to continue.";
+        emit({type: "slot-error", slot: slot.index, error: lastError});
+        if (++consecutiveFailures >= 2) break;
+        continue;
+      }
       if (!lookup.signal.aborted) throw error;
       throw new GeminiFailure("Wikipedia took too long to supply evidence. Retry to continue from this card.");
     } finally {
@@ -1023,44 +1062,76 @@ export async function generateGeminiFacts({ apiKey, sessionId = "default-session
     if (signal?.aborted) throw abortError();
     lastError = "Wikipedia had no suitable passage for " + slot.path.at(-1) + ".";
     let card: FactCard | undefined;
-    // One normal call. A single invalid card may use one correction, never
-    // another full feed or another attempt after a provider fallback.
-    const before = outcomes.length;
-    for (let attempt = 0; passages.length && outcomes.length - before < 2; attempt++) {
-      const passage = passages[attempt] ?? passages[0];
-      const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [context.angle.instruction], fields: [
-        { label: "Fact angle", value: context.angle.label },
-        { label: "Topic path", value: slot.path, reference: true },
-        { label: "Optional thread context", value: context.rabbitHole, reference: true },
-        { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
-        { label: "Avoid repeating", value: prior.selectPrepared([slot.priorClaimTopic], 4, 600), reference: true },
-        { label: "Correction", value: attempt ? lastError : undefined },
-        { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
-      ] });
-      const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
-        12_000 + Math.max(0, sentenceCount - 3) * 1_000, signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
-      if (signal?.aborted) throw abortError();
+    function accept(draft: FactCard) {
+      const memory = rememberFact(draft);
+      const keys = factAvoidKeySet(memory);
+      if (novelty.findDuplicate(memory) || [...keys].some(key => used.has(key) && (draft.provenance?.provider === "wikipedia" || !key.startsWith("e:")))) return false;
+      novelty.add(memory);
+      prior.add(memory);
+      keys.forEach(key => used.add(key));
+      return true;
+    }
+    if (useModel && passages.length) {
+      // One shared deadline includes queue time, model fallback and any correction.
+      // A user cancellation must never be converted into an excerpt.
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      signal?.addEventListener("abort", stop, { once: true });
+      const deadline = allowExcerpts ? setTimeout(stop, 4_000) : undefined;
       try {
-        const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
-        const memory = rememberFact(draft);
-        const keys = factAvoidKeySet(memory);
-        if (novelty.findDuplicate(memory) || [...keys].some(key => !key.startsWith("e:") && used.has(key))) {
-          throw new Error("This fact has already been shown.");
+        // One normal call. A single invalid card may use one correction, never
+        // another full feed or another attempt after a provider fallback.
+        const before = outcomes.length;
+        for (let attempt = 0; passages.length && outcomes.length - before < 2; attempt++) {
+          const passage = passages[attempt] ?? passages[0];
+          const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [context.angle.instruction], fields: [
+            { label: "Fact angle", value: context.angle.label },
+            { label: "Topic path", value: slot.path, reference: true },
+            { label: "Optional thread context", value: context.rabbitHole, reference: true },
+            { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
+            { label: "Avoid repeating", value: prior.selectPrepared([slot.priorClaimTopic], 4, 600), reference: true },
+            { label: "Correction", value: attempt ? lastError : undefined },
+            { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
+          ] });
+          const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
+            12_000 + Math.max(0, sentenceCount - 3) * 1_000, controller.signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
+          if (controller.signal.aborted) throw abortError();
+          try {
+            const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
+            if (!accept(draft)) throw new Error("This fact has already been shown.");
+            card = draft;
+            break;
+          } catch (error) {
+            lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
+            // A second identical passage cannot fix insufficient evidence.
+            if (result.value.status !== "grounded" && passages.length === 1) break;
+          }
         }
-        novelty.add(memory);
-        prior.add(memory);
-        keys.forEach(key => used.add(key));
-        card = draft;
-        break;
       } catch (error) {
-        lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
-        // A second identical passage cannot fix insufficient evidence.
-        if (result.value.status !== "grounded" && passages.length === 1) break;
+        if (signal?.aborted) throw abortError();
+        if (!allowExcerpts || (!controller.signal.aborted && !(error instanceof GeminiFailure))) throw error;
+        if (controller.signal.aborted) emit({type: "status", status: "unavailable"});
+      } finally {
+        clearTimeout(deadline);
+        signal?.removeEventListener("abort", stop);
       }
+      if (!card) useModel = false;
+    }
+    if (signal?.aborted) throw abortError();
+    if (!card && allowExcerpts) {
+      for (const source of sources) {
+        const choices = excerptChoices(source, slot.path.at(-1)!, sentenceCount, slot.target, context.factAngle);
+        for (const choice of choices) {
+          const draft = excerptCard(source, choice, slot);
+          if (accept(draft)) { card = draft; break; }
+        }
+        if (card) break;
+      }
+      if (!card) lastError = "No new readable Wikipedia passage for " + slot.path.at(-1) + ". Try another topic.";
     }
     if (!card) {
       emit({ type: "slot-error", slot: slot.index, error: lastError });
-      if (passages.length && ++consecutiveFailures >= 2) break;
+      if (!allowExcerpts && passages.length && ++consecutiveFailures >= 2) break;
       continue;
     }
     consecutiveFailures = 0;

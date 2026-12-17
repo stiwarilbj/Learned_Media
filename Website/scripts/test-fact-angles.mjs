@@ -57,7 +57,7 @@ const namedFunctionSource = (source, name) => {
   return source.slice(start, next < 0 ? undefined : next);
 };
 assert.match(gemini, /normalizeFactAngle\(requestedFactAngle\)/);
-assert.match(namedFunctionSource(gemini, "generateGeminiFacts"), /single: true.*rules: \[context\.angle\.instruction\]/,
+assert.match(namedFunctionSource(gemini, "generateFacts"), /single: true.*rules: \[context\.angle\.instruction\]/,
   "each card must use the captured operation angle");
 assert.match(gemini, /fact\.status === "angle_unavailable"/);
 assert.match(gemini, /Choose a surprising example within the selected fact angle and assigned topic\./);

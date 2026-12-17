@@ -1,4 +1,4 @@
-import { describeGeminiError, generateGeminiFacts } from "@/lib/gemini";
+import { describeGeminiError, generateFeedFacts } from "@/lib/gemini";
 import type { FactAvoidKey, FactMemory } from "@/lib/fact-quality";
 import type { FactNoveltySignature } from "@/lib/fact-novelty";
 import { isFactAngle, normalizeFactAngle } from "@/lib/fact-angle";
@@ -33,7 +33,7 @@ function streamResponse(request: Request, apiKey: string, sessionId: string, bod
         closed = true;
         controller.close();
       }, { once: true });
-      void generateGeminiFacts({
+      void generateFeedFacts({
         apiKey,
         sessionId,
         topicPaths: body.topics ?? [],
@@ -49,7 +49,7 @@ function streamResponse(request: Request, apiKey: string, sessionId: string, bod
         send({ type: "complete", ...result });
       }).catch((error) => {
         const failure = error as { outcomes?: unknown; status?: number; validationDiagnostics?: unknown };
-        send({ type: "error", error: describeGeminiError(error), modelOutcomes: failure.outcomes ?? [], validationDiagnostics: failure.validationDiagnostics ?? [], retryable: failure.status !== 401 && failure.status !== 403, retryGuidance: "No sample facts were inserted. Retry after fixing the connection." });
+        send({ type: "error", error: describeGeminiError(error), modelOutcomes: failure.outcomes ?? [], validationDiagnostics: failure.validationDiagnostics ?? [], retryable: failure.status !== 401 && failure.status !== 403, retryGuidance: "Retry to load missing Wikipedia passages." });
       }).finally(close);
     }
   });
@@ -62,9 +62,8 @@ export async function POST(request: Request) {
     if (body.factAngle !== undefined && !isFactAngle(body.factAngle)) return NextResponse.json({ error: "Choose a supported fact angle before generating a batch." }, { status: 400 });
     const apiKey = request.headers.get("x-gemini-api-key")?.trim() ?? "";
     const sessionId = request.headers.get("x-learned-media-session")?.trim() || "browser-session";
-    if (!apiKey) return NextResponse.json({ error: "Paste your Gemini API key in Settings and connect it before starting the feed.", reason: "missing-credential" }, { status: 400 });
     if (request.headers.get("accept")?.includes("application/x-ndjson")) return streamResponse(request, apiKey, sessionId, body);
-    const result = await generateGeminiFacts({
+    const result = await generateFeedFacts({
       apiKey,
       sessionId,
       topicPaths: body.topics ?? [],
@@ -79,6 +78,6 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     const failure = error as { outcomes?: unknown; status?: number; validationDiagnostics?: unknown };
-    return NextResponse.json({ error: describeGeminiError(error), reason: "provider-error", modelOutcomes: failure.outcomes ?? [], validationDiagnostics: failure.validationDiagnostics ?? [], partial: false, retryable: failure.status !== 401 && failure.status !== 403, retryGuidance: "No sample facts were inserted. Fix the connection or retry." }, { status: 502 });
+    return NextResponse.json({ error: describeGeminiError(error), reason: "provider-error", modelOutcomes: failure.outcomes ?? [], validationDiagnostics: failure.validationDiagnostics ?? [], partial: false, retryable: failure.status !== 401 && failure.status !== 403, retryGuidance: "Retry to load missing Wikipedia passages." }, { status: 502 });
   }
 }

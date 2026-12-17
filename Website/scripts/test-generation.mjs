@@ -16,7 +16,7 @@ Module._extensions[".ts"] = (module, filename) => {
   module._compile(compiled, filename);
 };
 
-const { ALLOWED_GEMINI_MODELS, expandTopicSearch, generateGeminiFacts, generateLearningResponse, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey } = require("../lib/gemini.ts");
+const { ALLOWED_GEMINI_MODELS, expandTopicSearch, generateFeedFacts, generateGeminiFacts, generateLearningResponse, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey } = require("../lib/gemini.ts");
 const { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildQuestionPrompt, buildSearchInterpretationPrompt, detectQuestionType, questionCoverageChecklist, questionScope } = require("../lib/prompts.ts");
 const { SessionCache } = require("../lib/session-cache.ts");
 const { shouldExpandNaturalSearch } = require("../lib/search.ts");
@@ -347,6 +347,8 @@ test("one insufficient passage does not trigger a redundant second call",async()
 
 test("generic history labels look up the assigned person or place before spending a call",async()=>{
   for (const [path,title] of [
+    [["U.S. Political History","Cabinet","Secretary of Agriculture","Institutional History"],"United States Secretary of Agriculture"],
+    [["U.S. Political History","Congress","Congresses and Sessions","70th Congress (1927–1929)"],"70th United States Congress"],
     [["U.S. Political History","Vice Presidents","John Tyler (1841)","Vice-Presidential Duties"],"John Tyler"],
     [["U.S. Political History","Governors","Delaware","Progressive and New Deal Politics"],"History of Delaware"],
     [["World Political History","Canada","Political Institutions and Parties","International Relations"],"Politics of Canada"]
@@ -1771,3 +1773,84 @@ function makeOverview(fact) {
   fact.claim = 'Astronomy is the study of celestial objects.';
   fact.sentences = ['Astronomy is the study of celestial objects in space.', 'This field is an important part of human knowledge.', 'It helps our understanding of the world around us.'];
 }
+
+test("keyless cards use edited neighboring sentences with original, clickable evidence", async () => {
+  const original = "The station (pronounced station) is located in the valley[12] in close proximity to a river.";
+  const articleText = "== Fieldwork ==\n" + original + " Scientists utilized a small raft in order to measure the current. Approximately 30 people helped with the survey.\n== References ==\nA total of 42 reference entries are provided below.";
+  const state = installNetworkMock({articleText});
+  const result = await generateFeedFacts({...generationArgs("keyless",{requestedCount:1}), apiKey:""});
+  assert.equal(geminiCallCount(state),0);
+  const [card] = result.cards;
+  assert.equal(card.provenance.provider,"wikipedia");
+  assert.deepEqual(card.sentences, ["The station is in the valley near a river.", "Scientists used a small raft to measure the current.", "About 30 people helped with the survey."]);
+  assert.equal(card.evidence[0].quote,original);
+  assert.ok(card.sources[0].url.includes("#:~:text="));
+  assert.ok(card.evidence.every((e,i)=>e.sentence === i && e.section === "Fieldwork" && articleText.includes(e.quote)));
+});
+
+test("keyless feed publishes each card before the next lookup, with no repeated quotes", async () => {
+  const state=installNetworkMock();
+  const first=[];
+  const {cards}=await generateFeedFacts({...generationArgs("one-at-a-time",{requestedCount:3}), apiKey:"", onProgress(event){
+    if(event.type==="card") first.push(state.wikipediaQueries.length);
+  }});
+  assert.deepEqual(first,[1,2,3]);
+  assert.equal(geminiCallCount(state),0);
+  const quotes=cards.flatMap(card=>card.evidence.map(e=>e.quote));
+  assert.equal(new Set(quotes).size,quotes.length);
+});
+
+test("unverified keys, provider outages, invalid keys and shared quota exhaustion still deliver cards",async()=>{
+  for(const status of [0,503,401,429]){
+    const state=installNetworkMock({requestFailures:Object.fromEntries(ALLOWED_GEMINI_MODELS.map(model=>[model,status]))});
+    const sessionId=status ? await connectMock(state) : "never-connected";
+    const {cards}=await generateFeedFacts(generationArgs(sessionId,{requestedCount:2}));
+    assert.equal(cards.length,2);
+    assert.ok(cards.every(card=>card.provenance.provider==="wikipedia"));
+    assert.equal(geminiCallCount(state),status===503 ? 2 : status ? 1 : 0);
+    assert.equal(state.wikipediaQueries.length,2);
+  }
+});
+
+test("stalled Gemini gives way to the already loaded article, Stop cancels both paths", async()=>{
+  for (const cancel of [false,true]) {
+    const state=installNetworkMock();
+    const sessionId=await connectMock(state);
+    const controller=new AbortController();
+    const mock=globalThis.fetch;
+    let calls=0;
+    globalThis.fetch=(url,init)=>{
+      if(!String(url).includes("generativelanguage.googleapis.com"))return mock(url,init);
+      calls++;
+      return new Promise((_,reject)=>{
+        init.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+        if(cancel) controller.abort();
+      });
+    };
+    const visible=[];
+    const start=Date.now();
+    const pending=generateFeedFacts({...generationArgs(sessionId,{requestedCount:2}),signal:controller.signal,onProgress(e){if(e.type==="card")visible.push(e.card.provenance.provider);}});
+    if(cancel){
+      await assert.rejects(pending,/canceled/i);
+      assert.deepEqual(visible,[]);
+    } else {
+      await pending;
+      assert.deepEqual(visible,["wikipedia","wikipedia"]);
+      assert.ok(Date.now()-start < 6500);
+    }
+    assert.equal(calls,1);
+  }
+});
+
+test("short Wikipedia articles stay factual and disambiguation or reference lists never become facts", async()=>{
+  const {excerptChoices,editExcerpt}=require("../lib/wikipedia-excerpts.ts");
+  assert.equal(editExcerpt('The engineer said, “We utilized all available tools.”'),'The engineer said, “We utilized all available tools.”');
+  assert.equal(editExcerpt("The result was not known prior to 1991."),"The result was not known before 1991.");
+  for(const extract of ["Mercury may refer to:\nMercury is a planet that orbits the Sun.", "== References ==\nA collection of essays published in New York.", "== Data ==\n{{A broken table contains numbers here.}}"]) {
+    assert.equal(excerptChoices({extract,title:"Mercury"},"Mercury",3,5,"varied").length,0);
+  }
+  const state=installNetworkMock({articleText:"A solar eclipse occurs when the Moon passes between Earth and the Sun."});
+  const {cards}=await generateFeedFacts({...generationArgs("short",{requestedCount:1}),apiKey:""});
+  assert.equal(cards[0].sentenceCount,1);
+  assert.equal(geminiCallCount(state),0);
+});

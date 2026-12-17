@@ -82,7 +82,7 @@ export function SettingsView({ apiKey, onApiKeyChange, status, feedback, modelCh
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>Use Gemini for fresh facts, Learn more, and questions</p>
+                <p>Optional for facts. Without Gemini, cards use edited Wikipedia excerpts.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>

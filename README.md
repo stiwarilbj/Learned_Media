@@ -1,6 +1,6 @@
 # Learned Media
 
-Learn topics with AI-generated, Wikipedia-grounded fact cards and a curated video library. Use the website or the native macOS app.
+Learn topics with Wikipedia-backed fact cards and a curated video library. Use the website or the native macOS app.
 
 ## Website
 
@@ -10,13 +10,13 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 ### Get started
 
-1. Open **Settings**, connect Gemini, then choose topics and press **Start learning**.
+1. Choose topics and press **Start learning**. No API key is required for the website feed.
 2. Open **Videos** to browse the approved creator and video catalog.
 3. To import or refresh videos, add a YouTube Data API v3 key in Settings.
 
-Gemini is needed for new facts, explanations, questions, and smart video search. The YouTube key is needed to import or refresh the catalog.
+Without a connected Gemini key, the website edits Wikipedia excerpts in your browser. It selects consecutive sentences from a single paragraph, removes formatting and simplifies common phrases. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
-The website defaults to `gemini-3.6-flash` with minimal thinking. Gemini 3.5 Flash-Lite is the first fallback. Connection checks stop at the first working model. The feed requests one Wikipedia-backed fact at a time and displays it immediately after validation. A card can use one extra request for a correction or a model fallback. Invalid credentials, invalid requests and shared quota limits stop generation immediately.
+To use Gemini, connect a key in **Settings**. The website tries `gemini-3.6-flash` with minimal thinking first. A card has a four-second Gemini budget, including one possible correction or model fallback. If Gemini fails or runs out of time, the feed reuses the article it already loaded and continues with edited excerpts for the rest of the run. Cards appear one at a time. Questions, AI explanations and smart video search still require Gemini.
 
 ### Run locally
 

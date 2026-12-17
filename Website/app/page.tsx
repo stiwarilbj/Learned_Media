@@ -10,6 +10,7 @@ import { CardDownloadsProvider } from "@/components/learned-media/CardDownloads"
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { Navigation } from "@/components/learned-media/Navigation";
 import { Icon } from "@/components/learned-media/icons";
+import { moreFromWikipedia } from "@/lib/wikipedia-excerpts";
 import { readCredential, saveCredential, subscribeCredentialChanges } from "@/lib/remembered-keys";
 import { AccountCredentials } from "@/lib/account-credentials";
 import { LatestSnapshotQueue } from "@/lib/latest-snapshot-queue";
@@ -20,7 +21,7 @@ import type { AnswerStructure, AnswerPresentation, QuestionInstructionPreference
 import type { BatchSetup, BatchSetupSlot } from "@/lib/types";
 import { cloneBatchSetupForRepeat, createBatchSetup, isBatchSetup, missingBatchSetupSlots, summarizeBatchSetup, validBatchSlotAssignments } from "@/lib/batch-replay";
 import { createDefaultTopics, DEFAULT_SETTINGS } from "@/lib/demo-data";
-import { ALLOWED_GEMINI_MODELS, DEFAULT_CARD_GENERATION_COUNT, generateGeminiFacts, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
+import { ALLOWED_GEMINI_MODELS, DEFAULT_CARD_GENERATION_COUNT, generateFeedFacts, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
 import { clearTopicSelections, collapseTopicBranches, flattenTopics, migrateTopicTree, removeTopicTree, selectedLeafCount, selectWeightedTopicPaths, selectionState, toggleTopicSelection, updateTopicTree } from "@/lib/topic-tree";
 import { findTopicById, TOPIC_CATALOG_VERSION, titleCaseTopicLabel } from "@/lib/topic-catalog";
 import { DEFAULT_DIFFICULTY, getTopicLearningProfile, migrateLegacyDifficulty, normalizeDifficulty, normalizeLearningProfile, resetTopicLearningProfiles, recordTopicFeedback } from "@/lib/recommendations";
@@ -759,6 +760,7 @@ export default function HomePage() {
     if (workspaceStoreRef.current) workspaceStoreRef.current.factMemory = factMemoryRef.current;
   }, []);
   const acceptFact = useCallback((card: FactCard, detour?: { id: string; slot: number }, sentenceLength = settings.sentenceLength) => {
+    if (card.provenance?.provider === "wikipedia" && card.sentenceCount) sentenceLength = card.sentenceCount;
     // Validated sentence boundaries survive abbreviations such as U.S. and Dr.
     if (card.sentences?.length ? card.sentences.length !== sentenceLength || card.sentences.join(" ") !== card.body
       : !hasExactSentenceCount(card.body, sentenceLength)) return false;
@@ -2178,14 +2180,7 @@ export default function HomePage() {
       setToast("Choose at least one topic before generating more facts.");
       return;
     }
-    // Keep Retry usable after a temporary outage. The request pool still
-    // enforces credential checks, per-model limits and project cooldowns.
-    const retrying = existing && (geminiStatus === "rate-limited" || geminiStatus === "unavailable");
-    if (!apiKey.trim() || (geminiStatus !== "connected" && !retrying)) {
-      setToast("Add your Gemini API key in Settings and connect it before starting.");
-      setView("settings");
-      return;
-    }
+    const modelKey = geminiStatus === "connected" ? apiKey.trim() : "";
     const accountId = account?.id ?? null;
     const batchKey = detourRequest ? `detour:${detourRequest.id}` : "feed";
     let activeBatch = activeFactBatchRef.current;
@@ -2295,8 +2290,8 @@ export default function HomePage() {
     let streamError = "";
     try {
       if (isGitHubPagesRuntime()) {
-        const result = await generateGeminiFacts({
-          apiKey: apiKey.trim(),
+        const result = await generateFeedFacts({
+          apiKey: modelKey,
           sessionId: sessionIdRef.current,
           topicPaths: assignedTopics,
           requestedCount: count,
@@ -2336,7 +2331,7 @@ export default function HomePage() {
         if (!receivedIds.size) {
           setFeedHasMore(false);
           setPendingSlots(count);
-          setGenerationError(angleError("Gemini returned no new complete cards. Retry when you are ready."));
+          setGenerationError(angleError("No new sourced cards were available. Retry when you are ready."));
           setToast("No new complete facts arrived. Retry when you are ready.");
         } else if (missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length) {
           setFeedHasMore(false);
@@ -2353,13 +2348,13 @@ export default function HomePage() {
       }
       const response = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson", "x-gemini-api-key": apiKey.trim(), "x-learned-media-session": sessionIdRef.current },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson", "x-gemini-api-key": modelKey, "x-learned-media-session": sessionIdRef.current },
         body: JSON.stringify({ topics: assignedTopics, requestedCount: count, settings: batchSettings, learningProfile, rabbitHole: activeRabbitHole, factAngle: batchAngle, avoid: avoidForRequest }),
         signal: controller.signal
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(payload.error ?? "Gemini could not generate this batch. Check the key in Settings and try again.");
+        throw new Error(payload.error ?? "Could not load new facts. Check your connection and try again.");
       }
       await readNdjson(response, (message) => {
         if (controller.signal.aborted || requestGeneration.current !== requestId) return;
@@ -2382,7 +2377,7 @@ export default function HomePage() {
             if (modelOutcomes.some((outcome) => outcome.status === "success")) setGeminiStatus("connected");
           }
         } else if (message.type === "error") {
-          streamError = String(message.error ?? "Gemini could not complete this batch.");
+          streamError = String(message.error ?? "Could not finish loading facts.");
         }
       });
       if (controller.signal.aborted || requestGeneration.current !== requestId) return;
@@ -2401,7 +2396,7 @@ export default function HomePage() {
       if (!receivedIds.size) {
         setFeedHasMore(false);
         setPendingSlots(count);
-        setGenerationError(angleError("Gemini returned no new complete cards. Retry when you are ready."));
+        setGenerationError(angleError("No new sourced cards were available. Retry when you are ready."));
         setToast("No new complete facts arrived. Retry when you are ready.");
       } else if (missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length) {
         setFeedHasMore(false);
@@ -2418,7 +2413,7 @@ export default function HomePage() {
       if (controller.signal.aborted || requestGeneration.current !== requestId) return;
       setFeedHasMore(false);
       setPendingSlots(detourRequest && topicDetourRef.current?.id === detourRequest.id ? Math.max(1, missingTopicDetourSlots(topicDetourRef.current).length) : Math.max(1, count - receivedIds.size));
-      const message = error instanceof Error ? error.message : "Gemini could not generate this batch. Check the key in Settings and try again.";
+      const message = error instanceof Error ? error.message : "Could not load new facts. Check your connection and try again.";
       setGenerationError(angleError(message));
       setToast(angleError(message));
     } finally {
@@ -2451,11 +2446,6 @@ export default function HomePage() {
   const startTopicDetour = useCallback((sourceCardId: string) => {
     const source = cardsRef.current.find(card => card.id === sourceCardId);
     if (!source?.topicPath.length) return;
-    if (!apiKey.trim() || geminiStatus !== "connected") {
-      setToast("Connect Gemini in Settings before creating three topic cards.");
-      setView("settings");
-      return;
-    }
     const next = createTopicDetour(workspaceIdRef.current, source.id, source.topicPath);
     if (generationAbortController.current && activeGenerationDetourId.current) {
       requestGeneration.current += 1;
@@ -2474,7 +2464,7 @@ export default function HomePage() {
     if (generationAbortController.current || activeFactBatchRef.current) return;
     const request = { id: next.id, topicPath: [...next.topicPath], slotIndexes: [0, 1, 2] };
     void startFeedRef.current?.(null, 3, request);
-  }, [apiKey, geminiStatus, updateActiveFactBatch, updateTopicDetour]);
+  }, [updateActiveFactBatch, updateTopicDetour]);
 
   const endTopicDetour = useCallback(() => {
     const current = topicDetourRef.current;
@@ -2631,6 +2621,12 @@ export default function HomePage() {
     setLearnLoading(id);
     setLearningErrors((current) => ({ ...current, [`${id}:learn`]: undefined }));
     try {
+      if (card.provenance?.provider === "wikipedia" || !apiKey.trim() || geminiStatus !== "connected") {
+        const {answer, citations} = await moreFromWikipedia(card, controller.signal);
+        if (controller.signal.aborted || requestGeneration.current !== requestId) return;
+        setCards(current => current.map(item => item.id === id ? { ...item, learnMore: answer, learnMoreSources: citations } : item));
+        return;
+      }
       if (isGitHubPagesRuntime()) {
         const payload = await generateLearningResponse({ apiKey: apiKey.trim(), sessionId: sessionIdRef.current, action: "learn", card, signal: controller.signal });
         if (controller.signal.aborted || requestGeneration.current !== requestId) return;
@@ -2655,7 +2651,7 @@ export default function HomePage() {
       learningResponseCache.current.set(cacheKey, { answer: payload.answer ?? "", citations: payload.citations ?? [] });
       setCards((current) => current.map((item) => item.id === id ? { ...item, learnMore: payload.answer, learnMoreSources: payload.citations } : item));
     } catch (error) {
-      recordGeminiFailure(error);
+      if (card.provenance?.provider !== "wikipedia" && apiKey.trim() && geminiStatus === "connected") recordGeminiFailure(error);
       if (!controller.signal.aborted && requestGeneration.current === requestId) setLearningErrors((current) => ({ ...current, [`${id}:learn`]: error instanceof Error ? error.message : "Gemini could not expand this fact." }));
     } finally {
       if (learningAbortController.current === controller) {
@@ -2663,11 +2659,15 @@ export default function HomePage() {
         if (requestGeneration.current === requestId) setLearnLoading(null);
       }
     }
-  }, [apiKey, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [apiKey, geminiStatus, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
 
   const askQuestion = useCallback(async (id: string, question: string, detailed: boolean, selectedStructure: AnswerStructure = "automatic", submittedStructureRevision = 0, instructionPreference: QuestionInstructionPreference = "written", submittedInstructionRevision = 0) => {
     const card = cards.find((item) => item.id === id);
     if (!card || questionLoading) return;
+    if (!apiKey.trim() || geminiStatus !== "connected") {
+      setLearningErrors(current => ({ ...current, [id]: "Questions need a connected Gemini key. Use Learn more for another Wikipedia excerpt." }));
+      return;
+    }
     const structure = normalizeAnswerStructure(selectedStructure);
     const resolution = resolveQuestionInstructions(question, detailed, structure, instructionPreference);
     const answerDetailed = resolution.effectiveDetailed;
@@ -2740,7 +2740,7 @@ export default function HomePage() {
         if (requestGeneration.current === requestId) setQuestionLoading(null);
       }
     }
-  }, [apiKey, cards, questionLoading, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [apiKey, geminiStatus, cards, questionLoading, recordGeminiFailure, recordGeminiOutcomes]);
 
   const adaptCardExplanation = useCallback(async (id: string, mode?: "simpler" | "deeper") => {
     const active = adaptationAbortController.current;
@@ -3766,7 +3766,7 @@ export default function HomePage() {
       />;
     if (view === "saved" || view === "likes" || view === "history") return <CollectionView kind={view} workspaceId={workspaceId} cards={collectionCards} displayMode={settings.displayMode} revealGradually={revealGradually} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onThreeMore={startTopicDetour} />;
     if (view === "settings") return <SettingsView apiKey={apiKey} onApiKeyChange={handleApiKeyChange} status={geminiStatus} feedback={toast} modelChecks={modelChecks} modelChecking={modelChecking} onTestConnection={testConnection} onRemoveKey={() => { handleApiKeyChange(""); setToast("Remembered key removed."); }} theme={theme} onThemeChange={setTheme} revealGradually={revealGradually} onRevealGraduallyChange={setRevealGraduallyPreference} onResetAll={resetAllPreferences} onDeleteLearningData={deleteLearningData} onGoogleSignIn={handleGoogleSignIn} onGoogleSignOut={handleGoogleSignOut} account={account} syncStatus={syncStatus === "synced" && keySyncStatus === "syncing" ? "syncing" : syncStatus === "synced" && keySyncStatus === "error" ? "error" : syncStatus} syncError={[syncError, keySyncError].filter(Boolean).join(" ")} youtubeKey={youtubeKey} youtubeStatus={youtubeStatus} youtubeLastSyncAt={youtubeWorkspace.lastSyncAt} prioritizeRecentByChannel={youtubeWorkspace.prioritizeRecentByChannel} onYoutubeKeyChange={handleYouTubeKeyChange} onYoutubeRecentBiasChange={setYouTubeRecentBias} onConnectYoutube={() => void connectYouTube()} onRefreshYoutube={() => void connectYouTube(true)} onRemoveYoutubeKey={removeYouTubeKey} onPauseYoutubeImport={pauseYouTubeImport} onResumeYoutubeImport={() => void connectYouTube()} onRetryYoutubeImport={() => void connectYouTube()} workspaceName={workspaceName} cards={cards} />;
-    if (!feedStarted) return <SetupWorkspace topics={topics} query={query} catalogRevision={catalogRevision} searchIndex={topicTreeSearchIndex} onQueryChange={setQuery} settings={settings} factAngle={selectedFactAngle} onFactAngleChange={setSelectedFactAngle} customTopic={customTopic} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} onSettingsChange={updateSettings} onResetTopics={resetTopics} onStart={() => void startFeed()} onOpenSettings={() => setView("settings")} canStart={geminiStatus === "connected"} hasGeminiKey={!keysHydrated || Boolean(apiKey.trim())} />;
+    if (!feedStarted) return <SetupWorkspace topics={topics} query={query} catalogRevision={catalogRevision} searchIndex={topicTreeSearchIndex} onQueryChange={setQuery} settings={settings} factAngle={selectedFactAngle} onFactAngleChange={setSelectedFactAngle} customTopic={customTopic} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} onSettingsChange={updateSettings} onResetTopics={resetTopics} onStart={() => void startFeed()} onOpenSettings={() => setView("settings")} hasGeminiKey={!keysHydrated || Boolean(apiKey.trim())} />;
     return <FeedView workspaceId={workspaceId} cards={filteredCards} showReset={cards.length > 0 || loading} query={query} catalogRevision={catalogRevision} topicSearchIndex={topicTreeSearchIndex} settings={settings} factAngle={activeFactBatch?.setup.factAngle ?? selectedFactAngle} factAngleLocked={Boolean(activeFactBatch)} lastCompletedBatchSetup={lastCompletedBatchSetup} repeatBatchPreview={repeatBatchPreview} repeatDisabledReason={loading || activeFactBatch || topicDetour ? "Finish or end the current batch or topic detour before repeating." : undefined} onPrepareRepeat={prepareRepeatBatch} onCancelRepeat={() => setRepeatBatchPreview(null)} onConfirmRepeat={confirmRepeatBatch} revealGradually={revealGradually} topics={topics} customTopic={customTopic} loading={loading} canLoadMore={feedHasMore && selectedCount > 0} generationError={generationError} rabbitHole={rabbitHole} topicDetour={topicDetour} topicDetourStatusNotice={topicDetourStatusNotice} toast={toast} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onReset={resetFeed} onRetry={retryGeneration} onEndFactBatch={endFactBatch} onLoadMore={loadMoreGeneration} onThreeMore={startTopicDetour} onEndTopicDetour={endTopicDetour} onTopicDetourProgress={handleTopicDetourProgress} onSettingsChange={updateSettings} onFactAngleChange={setSelectedFactAngle} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} />;
   };
 
@@ -3800,7 +3800,7 @@ export default function HomePage() {
         <div className="main-scroll" ref={mainScrollRef}>
           {keysHydrated && !apiKey.trim() && view !== "settings" && <button type="button" className="mobile-api-key-notice" onClick={() => { setView("settings"); window.scrollTo({ top: 0, behavior: "smooth" }); mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }}>
             <span className="mobile-api-key-notice-icon"><Icon name="key" size={15} /></span>
-            <span className="mobile-api-key-notice-copy"><strong>Gemini API key not connected</strong><small>Tap to add one in Settings</small></span>
+            <span className="mobile-api-key-notice-copy"><strong>Wikipedia cards are ready</strong><small>Gemini is optional</small></span>
             <Icon name="arrow" size={16} />
           </button>}
           {renderMain()}

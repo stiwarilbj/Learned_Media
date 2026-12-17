@@ -29,7 +29,7 @@ export function hasExactSentenceCount(text: string, expected: SentenceLength | n
 // Bump when sentence, section, tokenization or passage-eligibility rules change.
 const PASSAGE_VALIDATION_POLICY_VERSION = "wikipedia-passages-v1";
 const sentenceCache = new SessionCache<readonly string[]>(128, 60 * 60 * 1000, 2 * 1024 * 1024);
-function completeSentences(text: string): readonly string[] {
+export function completeSentences(text: string): readonly string[] {
   const key = `${PASSAGE_VALIDATION_POLICY_VERSION}\u0000${text}`;
   const cached = sentenceCache.get(key);
   if (cached) return cached;

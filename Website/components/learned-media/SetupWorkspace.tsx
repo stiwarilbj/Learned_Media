@@ -31,7 +31,6 @@ type SetupWorkspaceProps = {
   onResetTopics: () => void;
   onStart: () => void;
   onOpenSettings: () => void;
-  canStart: boolean;
   hasGeminiKey: boolean;
 };
 
@@ -40,7 +39,7 @@ const modeCopy: Array<{ id: DisplayMode; label: string; icon: "list" | "lightbul
   { id: "text", label: "Text only", icon: "lightbulb" }
 ];
 
-export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, onQueryChange, settings, factAngle, customTopic, onCustomTopicChange, onAddCustomTopic, onToggleTopic, onExpandTopic, onCollapseTopics, onWeightTopic, onRemoveCustomTopic, onSettingsChange, onFactAngleChange, onResetTopics, onStart, onOpenSettings, canStart, hasGeminiKey }: SetupWorkspaceProps) {
+export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, onQueryChange, settings, factAngle, customTopic, onCustomTopicChange, onAddCustomTopic, onToggleTopic, onExpandTopic, onCollapseTopics, onWeightTopic, onRemoveCustomTopic, onSettingsChange, onFactAngleChange, onResetTopics, onStart, onOpenSettings, hasGeminiKey }: SetupWorkspaceProps) {
   const selectedCount = selectedLeafCount(topics);
   const hasSelection = selectedCount > 0;
   const selectionSummary = summarizeSelection(topics);
@@ -71,7 +70,7 @@ export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, on
               <button type="button" className="text-button" onClick={() => onSettingsChange({ surpriseMe: !settings.surpriseMe })}><Icon name="sparkles" size={15} /> {settings.surpriseMe ? "Surprise me is on" : "Surprise me is off"}</button>
             </div>
             <TopicTree nodes={topics} query={query} catalogRevision={catalogRevision} searchIndex={searchIndex} onToggle={onToggleTopic} onExpand={onExpandTopic} onCollapseAll={onCollapseTopics} onWeight={onWeightTopic} onRemoveCustomTopic={onRemoveCustomTopic} />
-            <button type="button" className="start-button start-button-mobile" onClick={canStart ? onStart : onOpenSettings} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : canStart ? "Start learning" : "Connect Gemini first"}</span><Icon name="arrow" size={21} /></button>
+            <button type="button" className="start-button start-button-mobile" onClick={onStart} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : "Start learning"}</span><Icon name="arrow" size={21} /></button>
             <div className="custom-topic-form">
               <div><strong>Add a custom topic</strong><span>Make the feed as specific as you are</span></div>
               <div className="custom-topic-input-wrap"><input value={customTopic} onChange={(event) => onCustomTopicChange(event.target.value)} onKeyDown={(event) => event.key === "Enter" && onAddCustomTopic()} placeholder="Rajah Humabon" aria-label="Custom topic" /><button type="button" className="icon-button filled" onClick={onAddCustomTopic} aria-label="Add custom topic"><Icon name="plus" size={17} /></button></div>
@@ -82,11 +81,11 @@ export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, on
         <section className="setup-start-panel surface-panel">
           <div className="start-panel-copy"><span className="eyebrow">Your next feed</span><h1>Ready for a surprise?</h1><p>{hasSelection ? `${selectedCount} topic${selectedCount === 1 ? "" : "s"} in your mix, sourced from Wikipedia and shaped by your curiosity` : "Choose at least one topic from the checklist to begin"}</p></div>
           <div className="start-orbit"><Icon name="sparkles" size={24} /><span>Every card has a source</span></div>
-          <button type="button" className="start-button" onClick={canStart ? onStart : onOpenSettings} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : canStart ? "Start learning" : "Connect Gemini first"}</span><Icon name="arrow" size={21} /></button>
+          <button type="button" className="start-button" onClick={onStart} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : "Start learning"}</span><Icon name="arrow" size={21} /></button>
 
           {!hasGeminiKey && <div className="setup-key-callout">
             <div className="setup-key-callout-icon"><Icon name="key" size={16} /></div>
-            <div><strong>Want Gemini-generated facts?</strong><span>Add your API key in Settings for the next batch</span></div>
+            <div><strong>No key needed</strong><span>Read edited Wikipedia excerpts now. Add Gemini for AI features.</span></div>
             <button type="button" className="text-button" onClick={onOpenSettings}>Open Settings <Icon name="arrow" size={14} /></button>
           </div>}
 
