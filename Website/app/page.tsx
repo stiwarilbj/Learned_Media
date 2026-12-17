@@ -10,7 +10,7 @@ import { CardDownloadsProvider } from "@/components/learned-media/CardDownloads"
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { Navigation } from "@/components/learned-media/Navigation";
 import { Icon } from "@/components/learned-media/icons";
-import { moreFromWikipedia } from "@/lib/wikipedia-excerpts";
+import { cardDetails } from "@/lib/wikipedia-excerpts";
 import { readCredential, saveCredential, subscribeCredentialChanges } from "@/lib/remembered-keys";
 import { AccountCredentials } from "@/lib/account-credentials";
 import { LatestSnapshotQueue } from "@/lib/latest-snapshot-queue";
@@ -422,6 +422,7 @@ function normalizeFact(raw: Partial<FactCard> & { sourceTitle?: string; sourceUr
     glossary: raw.glossary,
     chronology: raw.chronology,
     learnMore: raw.learnMore,
+    learnMoreProvider: raw.learnMoreProvider,
     learnMoreSources: raw.learnMoreSources ? uniqueSources(raw.learnMoreSources) : raw.learnMore && !raw.answer ? (raw.answerSources ? uniqueSources(raw.answerSources) : undefined) : undefined,
     question: raw.question,
     questionDetailed: raw.questionDetailed,
@@ -2632,9 +2633,10 @@ export default function HomePage() {
     const card = cards.find((item) => item.id === id);
     if (!card || card.learnMore || learnLoading) return;
     const cacheKey = learningResponseCacheKey(sessionIdRef.current, apiKey.trim(), "learn", card);
-    const cached = learningResponseCache.current.get(cacheKey);
+    const useModel = !wikipediaCards && card.provenance?.provider !== "wikipedia" && apiKey.trim() && geminiStatus === "connected";
+    const cached = useModel && learningResponseCache.current.get(cacheKey);
     if (cached) {
-      setCards((current) => current.map((item) => item.id === id ? { ...item, learnMore: cached.answer, learnMoreSources: cached.citations } : item));
+      setCards(current => current.map(item => item.id === id ? { ...item, learnMore: cached.answer, learnMoreSources: cached.citations, learnMoreProvider: "gemini" } : item));
       return;
     }
     const requestId = requestGeneration.current;
@@ -2643,46 +2645,38 @@ export default function HomePage() {
     learningAbortController.current = controller;
     setLearnLoading(id);
     setLearningErrors((current) => ({ ...current, [`${id}:learn`]: undefined }));
-    try {
-      if (card.provenance?.provider === "wikipedia" || !apiKey.trim() || geminiStatus !== "connected") {
-        const {answer, citations} = await moreFromWikipedia(card, controller.signal);
-        if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-        setCards(current => current.map(item => item.id === id ? { ...item, learnMore: answer, learnMoreSources: citations } : item));
-        return;
-      }
+    const currentRequest = () => !controller.signal.aborted && requestGeneration.current === requestId;
+    const expand = async (signal: AbortSignal) => {
       if (isGitHubPagesRuntime()) {
-        const payload = await generateLearningResponse({ apiKey: apiKey.trim(), sessionId: sessionIdRef.current, action: "learn", card, signal: controller.signal });
-        if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-        recordGeminiOutcomes(payload.modelOutcomes);
-        learningResponseCache.current.set(cacheKey, { answer: payload.answer, citations: payload.citations });
-        setCards((current) => current.map((item) => item.id === id ? { ...item, learnMore: payload.answer, learnMoreSources: payload.citations } : item));
-        return;
+        const result = await generateLearningResponse({ apiKey: apiKey.trim(), sessionId: sessionIdRef.current, action: "learn", card, signal });
+        if (currentRequest() && !signal.aborted) recordGeminiOutcomes(result.modelOutcomes);
+        return result;
       }
       const response = await fetch("/api/learn", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gemini-api-key": apiKey.trim(), "x-learned-media-session": sessionIdRef.current },
         body: JSON.stringify({ action: "learn", card }),
-        signal: controller.signal
+        signal
       });
       const payload = await response.json() as { answer?: string; citations?: WikipediaSource[]; modelOutcomes?: GeminiModelOutcome[]; modelStatus?: GeminiStatus; error?: string };
-      if (!response.ok) {
-        recordGeminiOutcomes(payload.modelOutcomes ?? [], payload.modelStatus);
-        throw new Error(payload.error ?? "Gemini could not expand this fact.");
-      }
-      if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-      recordGeminiOutcomes(payload.modelOutcomes ?? []);
-      learningResponseCache.current.set(cacheKey, { answer: payload.answer ?? "", citations: payload.citations ?? [] });
-      setCards((current) => current.map((item) => item.id === id ? { ...item, learnMore: payload.answer, learnMoreSources: payload.citations } : item));
+      if (currentRequest() && !signal.aborted) recordGeminiOutcomes(payload.modelOutcomes ?? [], payload.modelStatus);
+      if (!response.ok) throw new Error(payload.error ?? "Gemini could not expand this fact.");
+      return { answer: payload.answer ?? "", citations: payload.citations ?? [] };
+    };
+    try {
+      const { answer, citations, provider } = await cardDetails(card, controller.signal, useModel ? expand : undefined, recordGeminiFailure);
+      if (!currentRequest()) return;
+      if (provider === "gemini") learningResponseCache.current.set(cacheKey, { answer, citations });
+      setCards(current => current.map(item => item.id === id ? { ...item, learnMore: answer, learnMoreSources: citations, learnMoreProvider: provider } : item));
     } catch (error) {
-      if (card.provenance?.provider !== "wikipedia" && apiKey.trim() && geminiStatus === "connected") recordGeminiFailure(error);
-      if (!controller.signal.aborted && requestGeneration.current === requestId) setLearningErrors((current) => ({ ...current, [`${id}:learn`]: error instanceof Error ? error.message : "Gemini could not expand this fact." }));
+      if (currentRequest()) setLearningErrors(current => ({ ...current, [`${id}:learn`]: error instanceof Error ? error.message : "Could not load more details." }));
     } finally {
       if (learningAbortController.current === controller) {
         learningAbortController.current = null;
         if (requestGeneration.current === requestId) setLearnLoading(null);
       }
     }
-  }, [apiKey, geminiStatus, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [apiKey, geminiStatus, wikipediaCards, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
 
   const askQuestion = useCallback(async (id: string, question: string, detailed: boolean, selectedStructure: AnswerStructure = "automatic", submittedStructureRevision = 0, instructionPreference: QuestionInstructionPreference = "written", submittedInstructionRevision = 0) => {
     const card = cards.find((item) => item.id === id);

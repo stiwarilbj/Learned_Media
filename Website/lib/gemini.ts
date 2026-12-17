@@ -1,4 +1,4 @@
-import { excerptCard, excerptChoices } from "./wikipedia-excerpts";
+import { CARD_MODEL_TIMEOUT_MS, excerptCard, excerptChoices } from "./wikipedia-excerpts";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
@@ -7,7 +7,7 @@ import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
 import type { LearningProfile } from "./types";
 import { DIFFICULTY_LABELS, getTopicLearningProfile, normalizeDifficulty } from "./recommendations";
-import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
+import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaBusyMessage, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
 import { hashFactKey, restoreEvidenceReferences, topicPassages, selectEvidence, validateDraft, normalizeSentenceLength, rememberFact, normalizedText, factAvoidKeys, type FactAvoidKey, type FactMemory, type GroundedDraft } from "./fact-quality";
 import { FactNoveltyIndex, preparePriorFactTopicQuery, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput, type PriorFactTopicQuery } from "./fact-novelty";
 import type { YouTubeSearchCandidate } from "./youtube";
@@ -955,12 +955,12 @@ async function findCardPassages(slot: GenerationAssignment, count: number, used:
   }
   // An exact title or its first search match is usually enough. Avoid an
   // additional page lookup for a fabricated "title + category" article.
-  const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false });
+  const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false, skipCooldown: true });
   if (!useModel) return { sources, passages };
   for (const source of sources) collect(source);
   if (!passages.length && sources.length && slot.path.length > 1) {
     const query = [leaf, slot.path.at(-2)].filter(Boolean).join(" ");
-    const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false });
+    const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false, skipCooldown: true });
     sources.push(...matches);
     for (const match of matches) collect(match);
   }
@@ -1037,6 +1037,7 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   let lastError = "";
   let consecutiveFailures = 0;
+  let busy = false;
 
   for (const slot of context.assignments) {
     if (signal?.aborted) throw abortError();
@@ -1082,7 +1083,7 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
       const controller = new AbortController();
       const stop = () => controller.abort();
       signal?.addEventListener("abort", stop, { once: true });
-      const deadline = allowExcerpts ? setTimeout(stop, 4_000) : undefined;
+      const deadline = allowExcerpts ? setTimeout(stop, CARD_MODEL_TIMEOUT_MS) : undefined;
       try {
         // One normal call. A single invalid card may use one correction, never
         // another full feed or another attempt after a provider fallback.
@@ -1132,7 +1133,11 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
         }
         if (card) break;
       }
-      if (!card) lastError = "No new readable Wikipedia passage for " + slot.path.at(-1) + ". Try another topic.";
+      if (!card) {
+        const delay = !sources.length ? wikipediaBusyMessage() : undefined;
+        busy ||= Boolean(delay);
+        lastError = delay ?? "No new readable Wikipedia passage for " + slot.path.at(-1) + ". Try another topic.";
+      }
     }
     if (!card) {
       emit({ type: "slot-error", slot: slot.index, error: lastError });
@@ -1147,14 +1152,14 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
     if (slot.index + 1 < targetCount) await new Promise(resolve => setTimeout(resolve, 0));
   }
   if (!cards.length) {
-    const failure = new GeminiFailure(lastError, undefined, outcomes);
+    const failure = new GeminiFailure((busy && wikipediaBusyMessage()) || lastError, undefined, outcomes);
     failure.validationDiagnostics = diagnostics.snapshot();
     throw failure;
   }
   const partial = cards.length < targetCount;
   return { cards, slotMappings, validationDiagnostics: diagnostics.snapshot(), modelOutcomes: outcomes,
     requestedCount: targetCount, completedCount: cards.length, partial, failedJobs: targetCount - cards.length,
-    retryable: partial, retryGuidance: partial ? "Your verified cards are ready. Retry to fill only the missing cards." : undefined };
+    retryable: partial, retryGuidance: partial ? (busy && wikipediaBusyMessage()) || "Your verified cards are ready. Retry to fill only the missing cards." : undefined };
 }
 
 type GlossaryLearningResponse = { glossary: SavedCardGlossary; modelOutcomes: GeminiModelOutcome[] };

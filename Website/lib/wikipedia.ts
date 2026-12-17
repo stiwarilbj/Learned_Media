@@ -162,6 +162,12 @@ function retryAfterMilliseconds(value: string | null): number | undefined {
   return delay > 0 ? delay : undefined;
 }
 
+export function wikipediaBusyMessage() {
+  const until = wikipediaNotBeforeByOrigin.get(new URL(WIKIPEDIA_API).origin) ?? 0;
+  const seconds = Math.ceil((until - performance.now()) / 1000);
+  return seconds > 0 ? "Wikipedia is busy. Try again in " + seconds + (seconds === 1 ? " second." : " seconds.") : undefined;
+}
+
 function noteWikipediaCooldown(origin: string, value: string | null) {
   const delay = retryAfterMilliseconds(value);
   if (delay === undefined) return;
@@ -464,7 +470,7 @@ async function getJson<T>(url: string, signal?: AbortSignal, priority = 0, cache
     if (!response.ok) {
       if (response.status === 429 || response.status === 503) {
         const origin = response.redirected && response.url ? new URL(response.url).origin : request.origin;
-        noteWikipediaCooldown(origin, response.headers.get("Retry-After"));
+        noteWikipediaCooldown(origin, response.headers.get("Retry-After") ?? (response.status === 429 ? "10" : null));
       }
       return null;
     }
@@ -523,13 +529,15 @@ function verifiedWikipediaNames(title: string, query: PageResponse["query"], can
   });
 }
 
-async function fetchPages(titles: string[], signal?: AbortSignal, cache?: WikipediaResolutionCache, priority = 0): Promise<WikipediaPage[]> {
+async function fetchPages(titles: string[], signal?: AbortSignal, cache?: WikipediaResolutionCache, priority = 0, skipCooldown = false): Promise<WikipediaPage[]> {
   if (!titles.length) return [];
   // TextExtracts only returns full articles one at a time. Reuse in-flight page
   // requests within a feed batch so different cards do not fetch the same page.
   const uniqueTitles = Array.from(new Set(titles.map((title) => title.trim()).filter(Boolean)));
   return (await Promise.all(uniqueTitles.map((title) => {
     const key = title.toLocaleLowerCase();
+    // A feed can still use a cached page while Wikipedia asks us to pause new requests.
+    if (skipCooldown && wikipediaBusyMessage() && !(cache && cachedRequest(cache.pages, key))) return [];
     let confirmedMissing = false;
     const load = async (requestSignal: AbortSignal | undefined) => {
       const payload = await getJson<PageResponse>(apiUrl({
@@ -672,17 +680,18 @@ async function resolveImage(page: {
   };
 }
 
-export async function resolveWikipediaSources(queries: string[], limit = 3, signal?: AbortSignal, options: { includeImages?: boolean; cache?: WikipediaResolutionCache } = {}): Promise<ResolvedWikipediaSource[]> {
+export async function resolveWikipediaSources(queries: string[], limit = 3, signal?: AbortSignal, options: { includeImages?: boolean; cache?: WikipediaResolutionCache; skipCooldown?: boolean } = {}): Promise<ResolvedWikipediaSource[]> {
   const cleanQueries = Array.from(new Set(queries.map((query) => query.trim()).filter(Boolean))).slice(0, 5);
   if (!cleanQueries.length) return [];
   const cache = options.cache ?? sharedWikipediaResolutionCache;
-  const exact = await fetchPages(cleanQueries.slice(0, limit), signal, cache);
+  const exact = await fetchPages(cleanQueries.slice(0, limit), signal, cache, 0, options.skipCooldown);
+  if (!exact.length && options.skipCooldown && wikipediaBusyMessage()) return [];
   const searchedTitles = exact.length ? [] : await Promise.all(cleanQueries.map((query) => {
     const key = query.toLocaleLowerCase();
     return sharedCachedRequest(cache.searches, key, signal, (requestSignal) => searchWikipedia(query, 1, requestSignal));
   }));
   const titles = Array.from(new Set(exact.length ? exact.map(page => page.title!) : searchedTitles.flat().filter(Boolean))).slice(0, limit);
-  const pages = exact.length ? exact : await fetchPages(titles, signal, cache);
+  const pages = exact.length ? exact : await fetchPages(titles, signal, cache, 0, options.skipCooldown);
   const pagesByTitle = new Map(pages.map((page) => [page.title?.toLowerCase(), page]));
   const orderedPages = titles.map((title) => pagesByTitle.get(title.toLowerCase())).filter(Boolean) as typeof pages;
   const includeImages = options.includeImages !== false;
@@ -706,10 +715,10 @@ export async function resolveWikipediaSources(queries: string[], limit = 3, sign
 }
 
 /** Fetch one exact article title through the shared cache without search or image attribution work. */
-export async function resolveWikipediaArticle(title: string, signal?: AbortSignal, cache = sharedWikipediaResolutionCache): Promise<WikipediaSource | undefined> {
+export async function resolveWikipediaArticle(title: string, signal?: AbortSignal, cache = sharedWikipediaResolutionCache, skipCooldown = false): Promise<WikipediaSource | undefined> {
   const cleanTitle = title.trim();
   if (!cleanTitle) return undefined;
-  const page = (await fetchPages([cleanTitle], signal, cache, 1))[0];
+  const page = (await fetchPages([cleanTitle], signal, cache, 1, skipCooldown))[0];
   if (!page?.title || !page.fullurl || !page.extract) return undefined;
   return { title: page.title, url: page.fullurl, canonicalUrl: page.fullurl, extract: page.extract.trim() };
 }

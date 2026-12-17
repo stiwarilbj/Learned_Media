@@ -186,6 +186,7 @@ export type FactCard = {
   locations?: SavedCardLocations;
   learnMore?: string;
   learnMoreSources?: WikipediaSource[];
+  learnMoreProvider?: "gemini" | "wikipedia";
   question?: string;
   questionDetailed?: boolean;
   answer?: string;

@@ -1877,3 +1877,63 @@ test("a saved key can answer a Wikipedia card or explain it without a connection
     assert.equal(geminiCallCount(state), 2);
   }
 });
+
+test("Wikipedia editing keeps qualifiers, original quotes and standalone openings", () => {
+  const {excerptChoices, editExcerpt, excerptCard} = require("../lib/wikipedia-excerpts.ts");
+  const original = "A solar sail, also known as a light sail, can utilize sunlight as a means of propulsion[nb 1].";
+  assert.equal(editExcerpt(original), "A solar sail can use sunlight for propulsion.");
+  assert.equal(editExcerpt("The probe did not travel approximately 10&nbsp;km (6.2 miles) prior to launch."), "The probe did not travel about 10 km before launch.");
+  assert.equal(editExcerpt("The telescope was built in 1905 by Jane Smith."), "In 1905, Jane Smith built the telescope.");
+  assert.equal(editExcerpt("The telescope was not built in 1905 by Jane Smith."), "The telescope was not built in 1905 by Jane Smith.");
+  const extract = ["A team kept the incident secret to prevent a scandal.", "The first of these was a successful experiment.", "During this period the team released its first prototype.", original].join("\n");
+  const source = { title: "Solar sail", url: "https://en.wikipedia.org/wiki/Solar_sail", extract };
+  const picks = excerptChoices(source, source.title, 1, 4, "varied");
+  assert.equal(picks.length, 1);
+  const card = excerptCard(source, picks[0], {path:[source.title], target:4, index:0});
+  assert.equal(card.evidence[0].quote, original);
+  assert.equal(card.hook, "What can a solar sail do?");
+  const bicycle = { ...source, title:"Bicycle", extract:"Most bicycles use a chain to transmit power to the rear wheel." };
+  const [passage] = excerptChoices(bicycle, bicycle.title, 1, 4, "varied");
+  assert.equal(excerptCard(bicycle, passage, {path:["Bicycle"], target:4, index:0}).hook, "How do most bicycles send power to the rear wheel?");
+});
+
+test("Learn more uses a fresh passage on failure, empty output or timeout, but respects Stop", async () => {
+  const {cardDetails} = require("../lib/wikipedia-excerpts.ts");
+  const first = "A solar sail uses sunlight to move through space.";
+  const next = "Light carries momentum and pushes on the reflective material.";
+  const state = installNetworkMock({articleText: first + "\n" + next});
+  const card = {sources:[{title:"Shared Article"}],title:"Solar sail",body:first,difficulty:4,topicPath:["Solar sail"],provenance:{provider:"gemini"}};
+  const controller = new AbortController();
+  const model = async () => ({answer:"A model answer.", citations:[]});
+  assert.equal((await cardDetails(card, controller.signal, model)).provider, "gemini");
+  assert.equal(state.requests.length, 0);
+  const stalled = signal => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+  for (const expand of [undefined, async () => {throw new Error("Unavailable");}, async () => ({answer:" ",citations:[]}), stalled]) {
+    const details = await cardDetails(card, controller.signal, expand);
+    assert.equal(details.answer, next);
+    assert.equal(details.provider, "wikipedia");
+    assert.equal(details.citations[0].title, "Shared Article");
+  }
+  const pending = cardDetails(card, controller.signal, stalled);
+  controller.abort();
+  await assert.rejects(pending, {name:"AbortError"});
+  assert.equal(state.wikipediaQueries.length, 1);
+  assert.equal(geminiCallCount(state), 0);
+});
+
+test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {
+  const {resolveWikipediaArticle} = require("../lib/wikipedia.ts");
+  installNetworkMock();
+  await resolveWikipediaArticle("Shared Article");
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    return new Response("", {status:429, headers:{"Retry-After":"30"}});
+  };
+  const args = {...generationArgs("busy",{requestedCount:2}),apiKey:""};
+  await assert.rejects(generateFeedFacts(args), /Wikipedia is busy. Try again in/);
+  const result = await generateFeedFacts({...args,topicPaths:[{path:["Uncached"],weight:1},{path:["Shared Article"],weight:1}]});
+  assert.equal(result.cards.length, 1);
+  assert.match(result.retryGuidance, /Wikipedia is busy/);
+  assert.equal(requests, 1);
+});
