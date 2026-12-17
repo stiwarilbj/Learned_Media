@@ -1854,3 +1854,26 @@ test("short Wikipedia articles stay factual and disambiguation or reference list
   assert.equal(cards[0].sentenceCount,1);
   assert.equal(geminiCallCount(state),0);
 });
+
+test("a saved key can answer a Wikipedia card or explain it without a connection probe", async () => {
+  for (const action of ["question", "adapt"]) {
+    const state = installNetworkMock();
+    const sessionId = "saved-key-" + action;
+    const request = generationArgs(sessionId, {requestedCount: 1});
+    const {cards: [card]} = await generateFeedFacts({...request, apiKey: ""});
+    assert.equal(card.provenance.provider, "wikipedia");
+    assert.equal(geminiCallCount(state), 0);
+    const result = await generateLearningResponse({
+      apiKey: request.apiKey, sessionId, card, action,
+      ...(action === "question" ? {question: "How does the instrument work?"} : {mode: "simpler"})
+    });
+    assert.ok(result.answer);
+    assert.equal(geminiCallCount(state), 1);
+    const continued = await generateFeedFacts({...request, apiKey: ""});
+    assert.equal(continued.cards[0].provenance.provider, "wikipedia");
+    assert.equal(geminiCallCount(state), 1, "using a learning tool never opts cards into Gemini");
+    const switched = await generateFeedFacts(request);
+    assert.equal(switched.cards[0].provenance.provider, "gemini");
+    assert.equal(geminiCallCount(state), 2);
+  }
+});

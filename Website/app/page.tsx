@@ -66,6 +66,7 @@ const STORAGE_BACKUP_KEY = "learned-media-state-backup";
 const LEGACY_STORAGE_KEY = "learned-media-demo-state";
 const PENDING_WORKSPACE_JOURNAL_KEY = "learned-media-pending-workspace-v1";
 const THEME_MIGRATION_KEY = "learned-media-light-theme-v1";
+const WIKIPEDIA_CARDS_KEY = "learned-media-wikipedia-cards-v1";
 const REVEAL_GRADUALLY_PREFERENCE_KEY = "learned-media-reveal-gradually-v1";
 const TEN_LEVEL_DIFFICULTY_MIGRATION_KEY = "learned-media-ten-level-difficulty-v1";
 const PERSISTENCE_VERSION = 3;
@@ -623,6 +624,12 @@ export default function HomePage() {
   const [youtubeSearchReasons, setYoutubeSearchReasons] = useState<Record<string, RankedVideoSearchResult>>({});
   const [youtubeError, setYoutubeError] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const [wikipediaCards, setWikipediaCards] = useState(false);
+  const setWikipediaPreference = useCallback((enabled: boolean) => {
+    setWikipediaCards(enabled);
+    try { window.localStorage.setItem(WIKIPEDIA_CARDS_KEY, String(enabled)); }
+    catch { setToast("This browser could only save the card preference for this session."); }
+  }, []);
   const [revealGradually, setRevealGradually] = useState(false);
   const setRevealGraduallyPreference = useCallback((enabled: boolean) => {
     const normalized = enabled === true;
@@ -1279,6 +1286,8 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
     const restore = async () => {
+      try { setWikipediaCards(window.localStorage.getItem(WIKIPEDIA_CARDS_KEY) === "true"); }
+      catch { setWikipediaCards(false); }
       try { setRevealGradually(window.localStorage.getItem(REVEAL_GRADUALLY_PREFERENCE_KEY) === "true"); }
       catch { setRevealGradually(false); }
       const shouldMigrate = typeof window !== "undefined" && window.localStorage.getItem(TEN_LEVEL_DIFFICULTY_MIGRATION_KEY) !== "1";
@@ -1349,6 +1358,7 @@ export default function HomePage() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
+      if (event.key === WIKIPEDIA_CARDS_KEY) setWikipediaCards(event.newValue === "true");
       if (event.key !== REVEAL_GRADUALLY_PREFERENCE_KEY) return;
       clearCardRevealProgress();
       setRevealGradually(event.newValue === "true");
@@ -2180,7 +2190,9 @@ export default function HomePage() {
       setToast("Choose at least one topic before generating more facts.");
       return;
     }
-    const modelKey = geminiStatus === "connected" ? apiKey.trim() : "";
+    // Keep credentials out of both the static and server feed paths. Explicit
+    // questions and explanations still use the connected key.
+    const modelKey = !wikipediaCards && geminiStatus === "connected" ? apiKey.trim() : "";
     const accountId = account?.id ?? null;
     const batchKey = detourRequest ? `detour:${detourRequest.id}` : "feed";
     let activeBatch = activeFactBatchRef.current;
@@ -2432,7 +2444,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [account?.id, apiKey, geminiStatus, learningProfile, pendingSlots, rabbitHole, selectedCount, setSelectedFactAngle, settings, topics, updateActiveFactBatch, updateLastCompletedBatchSetup, updateTopicDetour]);
+  }, [account?.id, apiKey, geminiStatus, wikipediaCards, learningProfile, pendingSlots, rabbitHole, selectedCount, setSelectedFactAngle, settings, topics, updateActiveFactBatch, updateLastCompletedBatchSetup, updateTopicDetour]);
   startFeedRef.current = startFeed;
 
   const prepareRepeatBatch = useCallback(() => {
@@ -2508,6 +2520,17 @@ export default function HomePage() {
       });
     }
   }, [setSelectedFactAngle, updateActiveFactBatch, updateTopicDetour]);
+
+  // Switching sources during a running feed should not spend more quota.
+  // Stop at the last accepted card, just like the feed's Stop button.
+  const wasUsingWikipedia = useRef(false);
+  useEffect(() => {
+    if (wikipediaCards && !wasUsingWikipedia.current && generationAbortController.current && geminiStatus === "connected") {
+      endFactBatch();
+      setToast("Gemini stopped. Continue learning for Wikipedia cards.");
+    }
+    wasUsingWikipedia.current = wikipediaCards;
+  }, [wikipediaCards, geminiStatus, endFactBatch]);
 
   const handleTopicDetourProgress = useCallback((cardId: string, progress: TopicDetourProgress) => {
     const current = topicDetourRef.current;
@@ -2664,7 +2687,7 @@ export default function HomePage() {
   const askQuestion = useCallback(async (id: string, question: string, detailed: boolean, selectedStructure: AnswerStructure = "automatic", submittedStructureRevision = 0, instructionPreference: QuestionInstructionPreference = "written", submittedInstructionRevision = 0) => {
     const card = cards.find((item) => item.id === id);
     if (!card || questionLoading) return;
-    if (!apiKey.trim() || geminiStatus !== "connected") {
+    if (!apiKey.trim() || (geminiStatus !== "connected" && geminiStatus !== "saved")) {
       setLearningErrors(current => ({ ...current, [id]: "Questions need a connected Gemini key. Use Learn more for another Wikipedia excerpt." }));
       return;
     }
@@ -2961,10 +2984,11 @@ export default function HomePage() {
     setGenerationError("");
     setTheme("light");
     setRevealGraduallyPreference(false);
+    setWikipediaPreference(false);
     window.dispatchEvent(new Event("learned-media-reset-downloads"));
     setView("feed");
     setToast("Preferences restored to the starting mix.");
-  }, [cancelGeneration, clearFactAngleBatch, clearTopicDetourStatusNotice, setRevealGraduallyPreference, updateTopicDetour]);
+  }, [cancelGeneration, clearFactAngleBatch, clearTopicDetourStatusNotice, setRevealGraduallyPreference, setWikipediaPreference, updateTopicDetour]);
 
   const resetAllPreferences = useCallback(() => {
     setConfirmation({
@@ -3107,10 +3131,19 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (!keysHydrated || !authRestored || !restoredGeminiKey.current || restoredGeminiKey.current !== apiKey.trim()) return;
-    restoredGeminiKey.current = "";
-    void testConnection();
-  }, [apiKey, keysHydrated, authRestored, testConnection]);
+    if (!keysHydrated || !authRestored || !apiKey.trim()) return;
+    if (restoredGeminiKey.current === apiKey.trim()) {
+      restoredGeminiKey.current = "";
+      if (wikipediaCards) {
+        // Save the connection probe for an explicit action, even on reload.
+        setGeminiStatus("saved");
+        return;
+      }
+      void testConnection();
+    } else if (!wikipediaCards && geminiStatus === "saved") {
+      void testConnection();
+    }
+  }, [apiKey, keysHydrated, authRestored, wikipediaCards, geminiStatus, testConnection]);
 
   const updateYouTubeWorkspace = useCallback((update: (current: YouTubeWorkspaceState) => YouTubeWorkspaceState, syncCloud = false, persistImmediately = false) => {
     const current = youtubeWorkspaceRef.current;
@@ -3765,7 +3798,7 @@ export default function HomePage() {
         onRetryImport={() => void connectYouTube()}
       />;
     if (view === "saved" || view === "likes" || view === "history") return <CollectionView kind={view} workspaceId={workspaceId} cards={collectionCards} displayMode={settings.displayMode} revealGradually={revealGradually} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onThreeMore={startTopicDetour} />;
-    if (view === "settings") return <SettingsView apiKey={apiKey} onApiKeyChange={handleApiKeyChange} status={geminiStatus} feedback={toast} modelChecks={modelChecks} modelChecking={modelChecking} onTestConnection={testConnection} onRemoveKey={() => { handleApiKeyChange(""); setToast("Remembered key removed."); }} theme={theme} onThemeChange={setTheme} revealGradually={revealGradually} onRevealGraduallyChange={setRevealGraduallyPreference} onResetAll={resetAllPreferences} onDeleteLearningData={deleteLearningData} onGoogleSignIn={handleGoogleSignIn} onGoogleSignOut={handleGoogleSignOut} account={account} syncStatus={syncStatus === "synced" && keySyncStatus === "syncing" ? "syncing" : syncStatus === "synced" && keySyncStatus === "error" ? "error" : syncStatus} syncError={[syncError, keySyncError].filter(Boolean).join(" ")} youtubeKey={youtubeKey} youtubeStatus={youtubeStatus} youtubeLastSyncAt={youtubeWorkspace.lastSyncAt} prioritizeRecentByChannel={youtubeWorkspace.prioritizeRecentByChannel} onYoutubeKeyChange={handleYouTubeKeyChange} onYoutubeRecentBiasChange={setYouTubeRecentBias} onConnectYoutube={() => void connectYouTube()} onRefreshYoutube={() => void connectYouTube(true)} onRemoveYoutubeKey={removeYouTubeKey} onPauseYoutubeImport={pauseYouTubeImport} onResumeYoutubeImport={() => void connectYouTube()} onRetryYoutubeImport={() => void connectYouTube()} workspaceName={workspaceName} cards={cards} />;
+    if (view === "settings") return <SettingsView wikipediaCards={wikipediaCards} onWikipediaCardsChange={setWikipediaPreference} apiKey={apiKey} onApiKeyChange={handleApiKeyChange} status={geminiStatus} feedback={toast} modelChecks={modelChecks} modelChecking={modelChecking} onTestConnection={testConnection} onRemoveKey={() => { handleApiKeyChange(""); setToast("Remembered key removed."); }} theme={theme} onThemeChange={setTheme} revealGradually={revealGradually} onRevealGraduallyChange={setRevealGraduallyPreference} onResetAll={resetAllPreferences} onDeleteLearningData={deleteLearningData} onGoogleSignIn={handleGoogleSignIn} onGoogleSignOut={handleGoogleSignOut} account={account} syncStatus={syncStatus === "synced" && keySyncStatus === "syncing" ? "syncing" : syncStatus === "synced" && keySyncStatus === "error" ? "error" : syncStatus} syncError={[syncError, keySyncError].filter(Boolean).join(" ")} youtubeKey={youtubeKey} youtubeStatus={youtubeStatus} youtubeLastSyncAt={youtubeWorkspace.lastSyncAt} prioritizeRecentByChannel={youtubeWorkspace.prioritizeRecentByChannel} onYoutubeKeyChange={handleYouTubeKeyChange} onYoutubeRecentBiasChange={setYouTubeRecentBias} onConnectYoutube={() => void connectYouTube()} onRefreshYoutube={() => void connectYouTube(true)} onRemoveYoutubeKey={removeYouTubeKey} onPauseYoutubeImport={pauseYouTubeImport} onResumeYoutubeImport={() => void connectYouTube()} onRetryYoutubeImport={() => void connectYouTube()} workspaceName={workspaceName} cards={cards} />;
     if (!feedStarted) return <SetupWorkspace topics={topics} query={query} catalogRevision={catalogRevision} searchIndex={topicTreeSearchIndex} onQueryChange={setQuery} settings={settings} factAngle={selectedFactAngle} onFactAngleChange={setSelectedFactAngle} customTopic={customTopic} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} onSettingsChange={updateSettings} onResetTopics={resetTopics} onStart={() => void startFeed()} onOpenSettings={() => setView("settings")} hasGeminiKey={!keysHydrated || Boolean(apiKey.trim())} />;
     return <FeedView workspaceId={workspaceId} cards={filteredCards} showReset={cards.length > 0 || loading} query={query} catalogRevision={catalogRevision} topicSearchIndex={topicTreeSearchIndex} settings={settings} factAngle={activeFactBatch?.setup.factAngle ?? selectedFactAngle} factAngleLocked={Boolean(activeFactBatch)} lastCompletedBatchSetup={lastCompletedBatchSetup} repeatBatchPreview={repeatBatchPreview} repeatDisabledReason={loading || activeFactBatch || topicDetour ? "Finish or end the current batch or topic detour before repeating." : undefined} onPrepareRepeat={prepareRepeatBatch} onCancelRepeat={() => setRepeatBatchPreview(null)} onConfirmRepeat={confirmRepeatBatch} revealGradually={revealGradually} topics={topics} customTopic={customTopic} loading={loading} canLoadMore={feedHasMore && selectedCount > 0} generationError={generationError} rabbitHole={rabbitHole} topicDetour={topicDetour} topicDetourStatusNotice={topicDetourStatusNotice} toast={toast} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onReset={resetFeed} onRetry={retryGeneration} onEndFactBatch={endFactBatch} onLoadMore={loadMoreGeneration} onThreeMore={startTopicDetour} onEndTopicDetour={endTopicDetour} onTopicDetourProgress={handleTopicDetourProgress} onSettingsChange={updateSettings} onFactAngleChange={setSelectedFactAngle} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} />;
   };

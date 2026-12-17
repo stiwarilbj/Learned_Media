@@ -675,7 +675,7 @@ a { color: inherit; }
 .nav-brand .brand-wordmark { gap: 2px; }
 .nav-brand .brand-wordmark strong { font-size: 15px; }
 .nav-brand .brand-wordmark small { color: var(--muted-soft); font-size: 10px; font-weight: 700; }
-.top-nav-links { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.top-nav-links { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .top-nav-link { display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); padding: 9px 10px; font-size: 11px; font-weight: 800; white-space: nowrap; }
 .top-nav-link:hover { background: var(--surface-soft); color: var(--ink); }
 .top-nav-link.active { background: var(--surface-blue); color: var(--primary); }
@@ -1680,7 +1680,6 @@ body { background: var(--page-gradient); }
 }
 @media (min-width: 821px) and (max-width: 1350px) {
   .top-nav-link span { display: none; }
-  .top-nav-links { flex-shrink: 0; }
 }
 
 /* Leaf and custom topics have no subtopic control, so their labels sit in the

@@ -9,6 +9,8 @@ import { useYouTubeImportProgress } from "./youtubeImportProgress";
 type SyncStatus = "signed-out" | "syncing" | "synced" | "offline" | "error";
 
 type SettingsViewProps = {
+  wikipediaCards: boolean;
+  onWikipediaCardsChange: (enabled: boolean) => void;
   apiKey: string;
   onApiKeyChange: (value: string) => void;
   status: GeminiStatus;
@@ -52,6 +54,7 @@ const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentia
 
 const statusCopy: Record<GeminiStatus, string> = {
   "not-configured": "Not configured",
+  saved: "Key saved",
   testing: "Testing",
   connected: "Connected",
   invalid: "Invalid key",
@@ -60,7 +63,7 @@ const statusCopy: Record<GeminiStatus, string> = {
   unavailable: "Gemini unavailable"
 };
 
-export function SettingsView({ apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
+export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
   const checkedCount = modelChecks.filter((model) => model.checkedAt).length;
   const workingCount = new Set(modelChecks.filter((model) => model.status === "working").map((model) => model.resolvedModel ?? model.model)).size;
   const prioritizedChannelCount = APPROVED_YOUTUBE_CHANNELS.filter(({ name }) => prioritizeRecentByChannel[name]).length;
@@ -87,6 +90,14 @@ export function SettingsView({ apiKey, onApiKeyChange, status, feedback, modelCh
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
 
+            <label className="reveal-preference-row">
+              <span>
+                <strong>Use Wikipedia for fact cards</strong>
+                <small id="wikipedia-cards-help">Always use edited Wikipedia excerpts on this device. Keep Gemini available for questions and explanations.</small>
+              </span>
+              <input type="checkbox" aria-label="Use Wikipedia for fact cards" aria-describedby="wikipedia-cards-help"
+                checked={wikipediaCards} onChange={event => onWikipediaCardsChange(event.target.checked)} />
+            </label>
             <label className="field-label" htmlFor="gemini-key">Paste your API key here</label>
             <div className="key-input-row">
               <input id="gemini-key" type="password" value={apiKey} onChange={(event) => onApiKeyChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onTestConnection(); } }} placeholder="Paste your API key here" autoComplete="new-password" aria-describedby="gemini-key-note" />

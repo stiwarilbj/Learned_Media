@@ -16,6 +16,8 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 Without a connected Gemini key, the website edits Wikipedia excerpts in your browser. It selects consecutive sentences from a single paragraph, removes formatting and simplifies common phrases. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
+To reserve Gemini for questions and explanations, turn on **Settings → Gemini API key → Use Wikipedia for fact cards**. This browser remembers the choice. Your saved key stays available, and reopening the feed skips the automatic Gemini connection check. Turn the setting off to try Gemini first again.
+
 To use Gemini, connect a key in **Settings**. The website tries `gemini-3.6-flash` with minimal thinking first. A card has a four-second Gemini budget, including one possible correction or model fallback. If Gemini fails or runs out of time, the feed reuses the article it already loaded and continues with edited excerpts for the rest of the run. Cards appear one at a time. Questions, AI explanations and smart video search still require Gemini.
 
 ### Run locally

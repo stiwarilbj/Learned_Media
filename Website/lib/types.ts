@@ -201,4 +201,4 @@ export type FactCard = {
   };
 };
 
-export type GeminiStatus = "not-configured" | "testing" | "connected" | "invalid" | "access-denied" | "rate-limited" | "unavailable";
+export type GeminiStatus = "not-configured" | "saved" | "testing" | "connected" | "invalid" | "access-denied" | "rate-limited" | "unavailable";

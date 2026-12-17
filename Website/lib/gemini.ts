@@ -563,6 +563,7 @@ function reserveModel(pool: ModelPool, model: string) {
 }
 
 function markModelSuccess(pool: ModelPool, model: string, latencyMs: number, resolvedModel?: string) {
+  pool.ready = true;
   pool.cooldowns.delete(model);
   pool.transientFailureCounts.delete(model);
   pool.checks.set(model, { model, status: "working", latencyMs, checkedAt: new Date().toISOString(), ...(resolvedModel ? { resolvedModel } : {}) });
@@ -592,7 +593,11 @@ type StructuredRequestOptions = { maxAttempts?: number; priority?: "interactive"
 
 async function requestStructured<T>(apiKey: string, sessionId: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs = GENERATION_TIMEOUT_MS, signal?: AbortSignal, onProgress?: (event: GeminiProgressEvent) => void, options: StructuredRequestOptions = {}): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const pool = await poolFor(apiKey, sessionId);
-  if (!pool.ready) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
+  // A restored key can answer a user-initiated question or explanation in
+  // its first call. Background searches and feed generation still need a ready model.
+  const firstUse = stage === "learning" && options.priority !== "background"
+    && [...pool.checks.values()].every(check => check.status === "unchecked");
+  if (!pool.ready && !firstUse) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   if (signal?.aborted) throw abortError();
   const priority = options.priority === "background" ? 1 : 0;
   if (stage !== "learning") {
