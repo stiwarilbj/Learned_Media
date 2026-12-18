@@ -3,7 +3,7 @@ import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fa
 import type { FactCard, WikipediaSource } from "./types";
 import { resolveWikipediaArticle, wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
-export const CARD_MODEL_TIMEOUT_MS = 4_000;
+export const CARD_MODEL_TIMEOUT_MS = 2_500;
 
 // Edit only the display copy. Citations and text fragments always use the original.
 const plainEnglish: [RegExp, string][] = [

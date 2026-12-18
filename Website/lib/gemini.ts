@@ -57,6 +57,7 @@ type ModelPool = {
   cooldowns: Map<string, number>;
   transientFailureCounts: Map<string, number>;
   projectQuotaCooldownUntil: number;
+  pauseFactsUntil: number;
   inFlight: Set<string>;
   inFlightResolved: Set<string>;
   requestQueue: QueuedRequest[];
@@ -191,6 +192,7 @@ async function poolFor(_apiKey: string, sessionId = "default-session") {
     cooldowns: new Map(),
     transientFailureCounts: new Map(),
     projectQuotaCooldownUntil: 0,
+    pauseFactsUntil: 0,
     inFlight: new Set(),
     inFlightResolved: new Set(),
     requestQueue: [],
@@ -589,13 +591,12 @@ function markModelFailure(pool: ModelPool, model: string, error: GeminiFailure) 
   return retryAt;
 }
 
-type StructuredRequestOptions = { maxAttempts?: number; priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
+type StructuredRequestOptions = { allowSavedKey?: boolean; maxAttempts?: number; priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
 
 async function requestStructured<T>(apiKey: string, sessionId: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs = GENERATION_TIMEOUT_MS, signal?: AbortSignal, onProgress?: (event: GeminiProgressEvent) => void, options: StructuredRequestOptions = {}): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const pool = await poolFor(apiKey, sessionId);
-  // A restored key can answer a user-initiated question or explanation in
-  // its first call. Background searches and feed generation still need a ready model.
-  const firstUse = stage === "learning" && options.priority !== "background"
+  // A user-initiated request can validate a saved key while doing useful work.
+  const firstUse = (stage === "learning" || options.allowSavedKey) && options.priority !== "background"
     && [...pool.checks.values()].every(check => check.status === "unchecked");
   if (!pool.ready && !firstUse) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   if (signal?.aborted) throw abortError();
@@ -940,6 +941,22 @@ function articleForTopic(path: readonly string[]) {
     year + suffix + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
 }
 
+// A disambiguation list is not evidence. Only follow a unique title supported by
+// the surrounding catalog topic, never an arbitrary first meaning.
+function matchingArticle(source: WikipediaSource, path: readonly string[]) {
+  if (!source.extract || !/may (?:also )?refer to:/i.test(source.extract.slice(0, 250))) return;
+  const subject = normalizedText(source.title);
+  const context = normalizedText(path.slice(-3, -1).join(" ")).split(" ").filter(word => word.length >= 4);
+  const matches = source.extract.split("\n").map(line => line.split(/, | — /)[0].trim()).filter(title => {
+    if (title.length > 100 || /[|{}<>:]/.test(title)) return false;
+    const name = normalizedText(title);
+    if (!name.startsWith(subject + " ")) return false;
+    const suffix = name.slice(subject.length + 1).split(" ");
+    return context.some(word => suffix.includes(word));
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal: AbortSignal, useModel: boolean) {
   const title = articleForTopic(slot.path);
   const leaf = slot.path.at(-1)!.trim();
@@ -955,15 +972,13 @@ async function findCardPassages(slot: GenerationAssignment, count: number, used:
   }
   // An exact title or its first search match is usually enough. Avoid an
   // additional page lookup for a fabricated "title + category" article.
-  const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false, skipCooldown: true });
-  if (!useModel) return { sources, passages };
-  for (const source of sources) collect(source);
-  if (!passages.length && sources.length && slot.path.length > 1) {
-    const query = [leaf, slot.path.at(-2)].filter(Boolean).join(" ");
-    const matches = await resolveWikipediaSources([query], 1, signal, { includeImages: false, skipCooldown: true });
-    sources.push(...matches);
-    for (const match of matches) collect(match);
+  const sources = await resolveWikipediaSources([title], 1, signal, { includeImages: false, feed: true });
+  const match = sources[0] && matchingArticle(sources[0], slot.path);
+  if (match) {
+    const article = await resolveWikipediaArticle(match, signal, undefined, true);
+    if (article) sources[0] = article;
   }
+  if (useModel) for (const source of sources) collect(source);
   return { sources, passages };
 }
 
@@ -997,7 +1012,7 @@ function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage
   return card;
 }
 
-type FactRequest = { apiKey: string; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void };
+type FactRequest = { apiKey: string; allowSavedKey?: boolean; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void };
 
 /** Provider-only entry point for model diagnostics and prompt evaluation. */
 export function generateGeminiFacts(request: FactRequest) {
@@ -1008,7 +1023,7 @@ export function generateFeedFacts(request: FactRequest) {
   return generateFacts(request, true);
 }
 
-async function generateFacts({ apiKey, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeminiGenerationResult> {
+async function generateFacts({ apiKey, allowSavedKey = false, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeminiGenerationResult> {
   const factAngle = normalizeFactAngle(requestedFactAngle);
   if (!allowExcerpts && !apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh card.", undefined, [], undefined, false);
   if (!topicPaths.length) throw new GeminiFailure("Choose at least one topic before generating a card.", undefined, [], undefined, false);
@@ -1033,7 +1048,9 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
     onProgress?.(event);
   };
   if (signal?.aborted) throw abortError();
-  let useModel = Boolean(apiKey.trim()) && (await poolFor(apiKey, sessionId)).ready;
+  const pool = apiKey.trim() ? await poolFor(apiKey, sessionId) : undefined;
+  const firstUse = allowExcerpts && allowSavedKey && pool && [...pool.checks.values()].every(check => check.status === "unchecked");
+  let useModel = Boolean(pool && (pool.ready || firstUse) && (!allowExcerpts || pool.pauseFactsUntil <= Date.now()));
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   let lastError = "";
   let consecutiveFailures = 0;
@@ -1085,10 +1102,10 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
       signal?.addEventListener("abort", stop, { once: true });
       const deadline = allowExcerpts ? setTimeout(stop, CARD_MODEL_TIMEOUT_MS) : undefined;
       try {
-        // One normal call. A single invalid card may use one correction, never
-        // another full feed or another attempt after a provider fallback.
+        // The feed already has the original text. Only provider diagnostics need a correction pass.
+        const limit = allowExcerpts ? 1 : 2;
         const before = outcomes.length;
-        for (let attempt = 0; passages.length && outcomes.length - before < 2; attempt++) {
+        for (let attempt = 0; passages.length && outcomes.length - before < limit; attempt++) {
           const passage = passages[attempt] ?? passages[0];
           const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [context.angle.instruction], fields: [
             { label: "Fact angle", value: context.angle.label },
@@ -1100,7 +1117,7 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
             { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
           ] });
           const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
-            12_000 + Math.max(0, sentenceCount - 3) * 1_000, controller.signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, maxAttempts: 2 - (outcomes.length - before)});
+            12_000 + Math.max(0, sentenceCount - 3) * 1_000, controller.signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, allowSavedKey: Boolean(firstUse), maxAttempts: limit - (outcomes.length - before)});
           if (controller.signal.aborted) throw abortError();
           try {
             const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
@@ -1116,12 +1133,15 @@ async function generateFacts({ apiKey, sessionId = "default-session", topicPaths
       } catch (error) {
         if (signal?.aborted) throw abortError();
         if (!allowExcerpts || (!controller.signal.aborted && !(error instanceof GeminiFailure))) throw error;
-        if (controller.signal.aborted) emit({type: "status", status: "unavailable"});
       } finally {
         clearTimeout(deadline);
         signal?.removeEventListener("abort", stop);
       }
-      if (!card) useModel = false;
+      if (!card) {
+        useModel = false;
+        // Continue learning should not immediately repeat a slow or unusable request.
+        if (pool && allowExcerpts) pool.pauseFactsUntil = Date.now() + MODEL_COOLDOWN_MS;
+      }
     }
     if (signal?.aborted) throw abortError();
     if (!card && allowExcerpts) {
@@ -1382,6 +1402,7 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
       return { ok: false as const, status: "rate-limited" as const, message: "Gemini is rate-limited. Retry after the displayed time.", models, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
     }
     pool.projectQuotaCooldownUntil = 0;
+    pool.pauseFactsUntil = 0;
     pool.models = [...ALLOWED_GEMINI_MODELS];
     pool.checks.clear();
     pool.cooldowns.clear();

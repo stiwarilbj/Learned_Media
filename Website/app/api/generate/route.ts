@@ -35,6 +35,7 @@ function streamResponse(request: Request, apiKey: string, sessionId: string, bod
       }, { once: true });
       void generateFeedFacts({
         apiKey,
+        allowSavedKey: true,
         sessionId,
         topicPaths: body.topics ?? [],
         settings: body.settings ?? { obscurity: 5, displayMode: "picture-text", sentenceLength: 3, surpriseMe: false },
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
     if (request.headers.get("accept")?.includes("application/x-ndjson")) return streamResponse(request, apiKey, sessionId, body);
     const result = await generateFeedFacts({
       apiKey,
+      allowSavedKey: true,
       sessionId,
       topicPaths: body.topics ?? [],
       settings: body.settings ?? { obscurity: 5, displayMode: "picture-text", sentenceLength: 3, surpriseMe: false },

@@ -1807,7 +1807,7 @@ test("unverified keys, provider outages, invalid keys and shared quota exhaustio
     const {cards}=await generateFeedFacts(generationArgs(sessionId,{requestedCount:2}));
     assert.equal(cards.length,2);
     assert.ok(cards.every(card=>card.provenance.provider==="wikipedia"));
-    assert.equal(geminiCallCount(state),status===503 ? 2 : status ? 1 : 0);
+    assert.equal(geminiCallCount(state),status ? 1 : 0);
     assert.equal(state.wikipediaQueries.length,2);
   }
 });
@@ -1836,7 +1836,9 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
     } else {
       await pending;
       assert.deepEqual(visible,["wikipedia","wikipedia"]);
-      assert.ok(Date.now()-start < 6500);
+      assert.ok(Date.now()-start < 3750);
+      const continued = await generateFeedFacts(generationArgs(sessionId,{requestedCount:1}));
+      assert.equal(continued.cards[0].provenance.provider, "wikipedia");
     }
     assert.equal(calls,1);
   }
@@ -1919,6 +1921,69 @@ test("Learn more uses a fresh passage on failure, empty output or timeout, but r
   await assert.rejects(pending, {name:"AbortError"});
   assert.equal(state.wikipediaQueries.length, 1);
   assert.equal(geminiCallCount(state), 0);
+});
+
+test("opting into Gemini with a saved key spends only one real request per successful card", async () => {
+  const state = installNetworkMock();
+  const visible = [];
+  const result = await generateFeedFacts({
+    ...generationArgs("saved-feed-key", {requestedCount: 3}), allowSavedKey: true,
+    onProgress(event) { if (event.type === "card") visible.push(geminiCallCount(state)); }
+  });
+  assert.deepEqual(visible, [1, 2, 3]);
+  assert.equal(state.groundingPrompts.length, 3);
+  assert.ok(result.cards.every(card => card.provenance.provider === "gemini"));
+});
+
+test("malformed or unusable model output costs one request across the feed and immediate continuation", async () => {
+  for (const options of [{malformedModels: ALLOWED_GEMINI_MODELS}, {needsEvidenceSlot: 0}]) {
+    const state = installNetworkMock(options);
+    const sessionId = await connectMock(state);
+    const request = generationArgs(sessionId, {requestedCount: 3});
+    const result = await generateFeedFacts(request);
+    assert.equal(result.cards.length, 3);
+    assert.ok(result.cards.every(card => card.provenance.provider === "wikipedia"));
+    await generateFeedFacts({...request, requestedCount:1});
+    assert.equal(geminiCallCount(state), 1);
+  }
+});
+
+test("a missing exact title needs one search with the article included, then reuses both results", async () => {
+  installNetworkMock();
+  const urls = [];
+  globalThis.fetch = async input => {
+    const params = new URL(input).searchParams;
+    urls.push(params);
+    return jsonResponse({query:{pages:params.get("generator") === "search"
+      ? {"1": {title:"Island skink", fullurl:"https://en.wikipedia.org/wiki/Island_skink", extract:articleExtract()}}
+      : {"-1": {title:"Island lizard", missing:""}}}});
+  };
+  const request = {...generationArgs("combined-search",{requestedCount:1}),apiKey:"", topicPaths:[{path:["Island lizard"],weight:1}]};
+  for (let i = 0; i < 2; i++) {
+    const {cards} = await generateFeedFacts(request);
+    assert.equal(cards[0].sources[0].title,"Island skink");
+  }
+  assert.equal(urls.length,2);
+  assert.equal(urls[1].get("gsrsearch"), "Island lizard");
+  assert.match(urls[1].get("prop"), /extracts/);
+});
+
+test("a disambiguation page follows only a unique topic match", async () => {
+  installNetworkMock();
+  const titles = [];
+  globalThis.fetch = async input => {
+    const title = new URL(input).searchParams.get("titles");
+    titles.push(title);
+    const extract = title === "Boyer-Moore"
+      ? "Boyer-Moore may refer to:\nBoyer-Moore majority vote algorithm\nBoyer-Moore string-search algorithm"
+      : "The algorithm compares characters starting at the end of the pattern.";
+    return jsonResponse({query:{pages:{"1":{title,fullurl:"https://en.wikipedia.org/wiki/" + title,extract}}}});
+  };
+  const args = {...generationArgs("ambiguous",{requestedCount:1}),apiKey:""};
+  await assert.rejects(generateFeedFacts({...args,topicPaths:[{path:["Science","Boyer-Moore"],weight:1}]}),/No new readable/);
+  const result = await generateFeedFacts({...args,topicPaths:[{path:["String and Geometry Algorithms","Boyer-Moore"],weight:1}]});
+  assert.deepEqual(titles,["Boyer-Moore","Boyer-Moore string-search algorithm"]);
+  assert.equal(result.cards[0].title,titles[1]);
 });
 
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {

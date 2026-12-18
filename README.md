@@ -14,11 +14,11 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 2. Open **Videos** to browse the approved creator and video catalog.
 3. To import or refresh videos, add a YouTube Data API v3 key in Settings.
 
-Without a connected Gemini key, the website edits Wikipedia excerpts in your browser. It selects consecutive sentences from a single paragraph, removes formatting and simplifies common phrases. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
+By default, the website edits Wikipedia excerpts in your browser, even with a saved Gemini key. It selects consecutive sentences from a single paragraph, removes formatting and simplifies common phrases. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
-To reserve Gemini for questions and explanations, turn on **Settings → Gemini API key → Use Wikipedia for fact cards**. This browser remembers the choice. Your saved key stays available, and reopening the feed skips the automatic Gemini connection check. Turn the setting off to try Gemini first again.
+**Settings → Gemini API key → Use Wikipedia for fact cards** is on by default. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Reloading the page never tests a saved key automatically.
 
-To use Gemini, connect a key in **Settings**. The website tries `gemini-3.6-flash` with minimal thinking first. A card has a four-second Gemini budget, including one possible correction or model fallback. If Gemini fails or runs out of time, the feed reuses the article it already loaded and continues with edited excerpts for the rest of the run. Cards appear one at a time. Questions, AI explanations and smart video search still require Gemini.
+To use Gemini for cards, connect a key and turn that setting off. The website tries `gemini-3.6-flash` first and allows one Gemini request per card with a 2.5-second deadline after the source loads. If the request fails, takes too long or returns an unusable card, the feed uses the downloaded article and continues with Wikipedia for the rest of the run. It pauses new Gemini card attempts for 45 seconds. Cards appear one at a time.
 
 ### Run locally
 

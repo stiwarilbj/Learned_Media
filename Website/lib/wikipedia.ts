@@ -529,6 +529,36 @@ function verifiedWikipediaNames(title: string, query: PageResponse["query"], can
   });
 }
 
+const articleParams = {
+  action: "query",
+  prop: "info|extracts|pageimages",
+  inprop: "url",
+  redirects: "1",
+  explaintext: "1",
+  exsectionformat: "wiki",
+  piprop: "thumbnail|name|original",
+  pilicense: "free",
+  pithumbsize: "1000"
+};
+
+// For a single feed topic, return the top search result and its article in one trip.
+// Cache the actual article title only. A search phrase is not a verified redirect.
+async function searchFeedArticle(query: string, cache: WikipediaResolutionCache, signal: AbortSignal) {
+  const result = await getJson<PageResponse>(apiUrl({
+    ...articleParams, generator: "search", gsrsearch: query, gsrnamespace: "0", gsrlimit: "1"
+  }), signal, 0, false);
+  if (signal.aborted || result?.error !== undefined) return [];
+  const [page] = Object.values(result?.query?.pages ?? {});
+  if (!page?.title || !page.fullurl || !page.extract || page.missing !== undefined || page.invalid !== undefined || page.known !== undefined) return [];
+  const key = page.title.toLocaleLowerCase();
+  if (!cachedRequest(cache.pages, key)?.flight?.callers.size) {
+    const value = [page];
+    cache.pages.set(key, { value, promise: Promise.resolve(value), expiresAt: Date.now() + WIKIPEDIA_CACHE_TTL_MS });
+    trimCache(cache.pages);
+  }
+  return [page.title];
+}
+
 async function fetchPages(titles: string[], signal?: AbortSignal, cache?: WikipediaResolutionCache, priority = 0, skipCooldown = false): Promise<WikipediaPage[]> {
   if (!titles.length) return [];
   // TextExtracts only returns full articles one at a time. Reuse in-flight page
@@ -540,18 +570,7 @@ async function fetchPages(titles: string[], signal?: AbortSignal, cache?: Wikipe
     if (skipCooldown && wikipediaBusyMessage() && !(cache && cachedRequest(cache.pages, key))) return [];
     let confirmedMissing = false;
     const load = async (requestSignal: AbortSignal | undefined) => {
-      const payload = await getJson<PageResponse>(apiUrl({
-        action: "query",
-        titles: title,
-        prop: "info|extracts|pageimages",
-        inprop: "url",
-        redirects: "1",
-        explaintext: "1",
-        exsectionformat: "wiki",
-        piprop: "thumbnail|name|original",
-        pilicense: "free",
-        pithumbsize: "1000"
-      }), requestSignal, priority, false);
+      const payload = await getJson<PageResponse>(apiUrl({ ...articleParams, titles: title }), requestSignal, priority, false);
       // Cache only the API's explicit missing marker for the verified requested
       // title. Empty, invalid, inaccessible, or failed responses remain retryable.
       if (!payload || payload.error !== undefined) return [];
@@ -680,18 +699,21 @@ async function resolveImage(page: {
   };
 }
 
-export async function resolveWikipediaSources(queries: string[], limit = 3, signal?: AbortSignal, options: { includeImages?: boolean; cache?: WikipediaResolutionCache; skipCooldown?: boolean } = {}): Promise<ResolvedWikipediaSource[]> {
+export async function resolveWikipediaSources(queries: string[], limit = 3, signal?: AbortSignal, options: { includeImages?: boolean; cache?: WikipediaResolutionCache; feed?: boolean } = {}): Promise<ResolvedWikipediaSource[]> {
   const cleanQueries = Array.from(new Set(queries.map((query) => query.trim()).filter(Boolean))).slice(0, 5);
   if (!cleanQueries.length) return [];
   const cache = options.cache ?? sharedWikipediaResolutionCache;
-  const exact = await fetchPages(cleanQueries.slice(0, limit), signal, cache, 0, options.skipCooldown);
-  if (!exact.length && options.skipCooldown && wikipediaBusyMessage()) return [];
+  const exact = await fetchPages(cleanQueries.slice(0, limit), signal, cache, 0, options.feed);
+  if (!exact.length && options.feed && wikipediaBusyMessage()) return [];
   const searchedTitles = exact.length ? [] : await Promise.all(cleanQueries.map((query) => {
     const key = query.toLocaleLowerCase();
+    if (options.feed) {
+      return sharedCachedRequest(cache.searches, key, signal, requestSignal => searchFeedArticle(query, cache, requestSignal), titles => titles.length > 0);
+    }
     return sharedCachedRequest(cache.searches, key, signal, (requestSignal) => searchWikipedia(query, 1, requestSignal));
   }));
   const titles = Array.from(new Set(exact.length ? exact.map(page => page.title!) : searchedTitles.flat().filter(Boolean))).slice(0, limit);
-  const pages = exact.length ? exact : await fetchPages(titles, signal, cache, 0, options.skipCooldown);
+  const pages = exact.length ? exact : await fetchPages(titles, signal, cache, 0, options.feed);
   const pagesByTitle = new Map(pages.map((page) => [page.title?.toLowerCase(), page]));
   const orderedPages = titles.map((title) => pagesByTitle.get(title.toLowerCase())).filter(Boolean) as typeof pages;
   const includeImages = options.includeImages !== false;

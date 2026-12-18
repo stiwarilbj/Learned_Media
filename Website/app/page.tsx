@@ -625,7 +625,7 @@ export default function HomePage() {
   const [youtubeSearchReasons, setYoutubeSearchReasons] = useState<Record<string, RankedVideoSearchResult>>({});
   const [youtubeError, setYoutubeError] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  const [wikipediaCards, setWikipediaCards] = useState(false);
+  const [wikipediaCards, setWikipediaCards] = useState(true);
   const setWikipediaPreference = useCallback((enabled: boolean) => {
     setWikipediaCards(enabled);
     try { window.localStorage.setItem(WIKIPEDIA_CARDS_KEY, String(enabled)); }
@@ -721,7 +721,6 @@ export default function HomePage() {
   const credentialManager = useRef<AccountCredentials | null>(null);
   const credentialOwner = useRef<string | null>(null);
   const userEditingKey = useRef(false);
-  const restoredGeminiKey = useRef("");
   const [keySyncStatus, setKeySyncStatus] = useState("local");
   const [keySyncError, setKeySyncError] = useState("");
   const sessionIdRef = useRef("browser-" + Math.random().toString(36).slice(2));
@@ -1287,8 +1286,8 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
     const restore = async () => {
-      try { setWikipediaCards(window.localStorage.getItem(WIKIPEDIA_CARDS_KEY) === "true"); }
-      catch { setWikipediaCards(false); }
+      try { setWikipediaCards(window.localStorage.getItem(WIKIPEDIA_CARDS_KEY) !== "false"); }
+      catch { setWikipediaCards(true); }
       try { setRevealGradually(window.localStorage.getItem(REVEAL_GRADUALLY_PREFERENCE_KEY) === "true"); }
       catch { setRevealGradually(false); }
       const shouldMigrate = typeof window !== "undefined" && window.localStorage.getItem(TEN_LEVEL_DIFFICULTY_MIGRATION_KEY) !== "1";
@@ -1359,7 +1358,7 @@ export default function HomePage() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === WIKIPEDIA_CARDS_KEY) setWikipediaCards(event.newValue === "true");
+      if (event.key === WIKIPEDIA_CARDS_KEY) setWikipediaCards(event.newValue !== "false");
       if (event.key !== REVEAL_GRADUALLY_PREFERENCE_KEY) return;
       clearCardRevealProgress();
       setRevealGradually(event.newValue === "true");
@@ -1400,10 +1399,9 @@ export default function HomePage() {
           naturalSearchCache.current.clear(); youtubeSearchCache.current.clear(); learningResponseCache.current.clear();
           apiKeyRef.current = keys.gemini;
           setApiKey(keys.gemini);
-          setGeminiStatus("not-configured");
+          setGeminiStatus(keys.gemini && !userEditingKey.current ? "saved" : "not-configured");
           setModelChecks(ALLOWED_GEMINI_MODELS.map(model => ({ model, status: "unchecked" })));
           setModelChecking(false); setLoading(false); setLearnLoading(null); setQuestionLoading(null); setAdaptationLoading(null);
-          restoredGeminiKey.current = userEditingKey.current ? "" : keys.gemini;
         }
         if (youtubeKeyRef.current !== keys.youtube) {
           const activeYouTubeImport = youtubeAbortController.current;
@@ -2017,7 +2015,7 @@ export default function HomePage() {
   useEffect(() => {
     globalSearchAbortController.current?.abort();
     const text = query.trim();
-    if (!text || !apiKey.trim() || geminiStatus !== "connected" || topicCoverage === undefined) return;
+    if (wikipediaCards || loading || !text || !apiKey.trim() || geminiStatus !== "connected" || topicCoverage === undefined) return;
     const cacheKey = requestCacheKey(requestCacheScope(sessionIdRef.current, apiKey.trim()), "topic-search", TOPIC_SEARCH_VERSION, catalogRevision, normalizeSearchText(text));
     const cached = naturalSearchCache.current.get(cacheKey);
     if (cached) {
@@ -2039,7 +2037,7 @@ export default function HomePage() {
       }).catch(error => { if (!controller.signal.aborted) recordGeminiFailure(error); }).finally(() => { settled = true; });
     }, 1500);
     return () => { window.clearTimeout(timer); controller.abort(); if (!settled && topicEnrichmentAttempt.current === topicEnrichmentKey) topicEnrichmentAttempt.current = ""; };
-  }, [topicEnrichmentKey, topicCoverage, geminiStatus, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [topicEnrichmentKey, topicCoverage, wikipediaCards, loading, geminiStatus, recordGeminiFailure, recordGeminiOutcomes]);
 
   const updateSettings = useCallback((next: Partial<FeedSettings>) => {
     const nextSentenceLength = next.sentenceLength === undefined ? settings.sentenceLength : normalizeSentenceLength(next.sentenceLength);
@@ -2191,9 +2189,8 @@ export default function HomePage() {
       setToast("Choose at least one topic before generating more facts.");
       return;
     }
-    // Keep credentials out of both the static and server feed paths. Explicit
-    // questions and explanations still use the connected key.
-    const modelKey = !wikipediaCards && geminiStatus === "connected" ? apiKey.trim() : "";
+    // A saved key is only used on demand. Loading the app never spends a connection probe.
+    const modelKey = authRestored && !wikipediaCards && (geminiStatus === "connected" || geminiStatus === "saved") ? apiKey.trim() : "";
     const accountId = account?.id ?? null;
     const batchKey = detourRequest ? `detour:${detourRequest.id}` : "feed";
     let activeBatch = activeFactBatchRef.current;
@@ -2305,6 +2302,7 @@ export default function HomePage() {
       if (isGitHubPagesRuntime()) {
         const result = await generateFeedFacts({
           apiKey: modelKey,
+          allowSavedKey: true,
           sessionId: sessionIdRef.current,
           topicPaths: assignedTopics,
           requestedCount: count,
@@ -2445,7 +2443,7 @@ export default function HomePage() {
         }
       }
     }
-  }, [account?.id, apiKey, geminiStatus, wikipediaCards, learningProfile, pendingSlots, rabbitHole, selectedCount, setSelectedFactAngle, settings, topics, updateActiveFactBatch, updateLastCompletedBatchSetup, updateTopicDetour]);
+  }, [account?.id, apiKey, authRestored, geminiStatus, wikipediaCards, learningProfile, pendingSlots, rabbitHole, selectedCount, setSelectedFactAngle, settings, topics, updateActiveFactBatch, updateLastCompletedBatchSetup, updateTopicDetour]);
   startFeedRef.current = startFeed;
 
   const prepareRepeatBatch = useCallback(() => {
@@ -2524,9 +2522,9 @@ export default function HomePage() {
 
   // Switching sources during a running feed should not spend more quota.
   // Stop at the last accepted card, just like the feed's Stop button.
-  const wasUsingWikipedia = useRef(false);
+  const wasUsingWikipedia = useRef(true);
   useEffect(() => {
-    if (wikipediaCards && !wasUsingWikipedia.current && generationAbortController.current && geminiStatus === "connected") {
+    if (wikipediaCards && !wasUsingWikipedia.current && generationAbortController.current && (geminiStatus === "connected" || geminiStatus === "saved")) {
       endFactBatch();
       setToast("Gemini stopped. Continue learning for Wikipedia cards.");
     }
@@ -2978,7 +2976,7 @@ export default function HomePage() {
     setGenerationError("");
     setTheme("light");
     setRevealGraduallyPreference(false);
-    setWikipediaPreference(false);
+    setWikipediaPreference(true);
     window.dispatchEvent(new Event("learned-media-reset-downloads"));
     setView("feed");
     setToast("Preferences restored to the starting mix.");
@@ -3123,21 +3121,6 @@ export default function HomePage() {
       }
     }
   }, []);
-
-  useEffect(() => {
-    if (!keysHydrated || !authRestored || !apiKey.trim()) return;
-    if (restoredGeminiKey.current === apiKey.trim()) {
-      restoredGeminiKey.current = "";
-      if (wikipediaCards) {
-        // Save the connection probe for an explicit action, even on reload.
-        setGeminiStatus("saved");
-        return;
-      }
-      void testConnection();
-    } else if (!wikipediaCards && geminiStatus === "saved") {
-      void testConnection();
-    }
-  }, [apiKey, keysHydrated, authRestored, wikipediaCards, geminiStatus, testConnection]);
 
   const updateYouTubeWorkspace = useCallback((update: (current: YouTubeWorkspaceState) => YouTubeWorkspaceState, syncCloud = false, persistImmediately = false) => {
     const current = youtubeWorkspaceRef.current;

@@ -93,7 +93,7 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
             <label className="reveal-preference-row">
               <span>
                 <strong>Use Wikipedia for fact cards</strong>
-                <small id="wikipedia-cards-help">Always use edited Wikipedia excerpts on this device. Keep Gemini available for questions and explanations.</small>
+                <small id="wikipedia-cards-help">On by default. Cards use no Gemini requests. Turn off to try Gemini for facts, or leave it on and save Gemini for questions and explanations.</small>
               </span>
               <input type="checkbox" aria-label="Use Wikipedia for fact cards" aria-describedby="wikipedia-cards-help"
                 checked={wikipediaCards} onChange={event => onWikipediaCardsChange(event.target.checked)} />
