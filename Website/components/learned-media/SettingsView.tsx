@@ -53,7 +53,7 @@ const YOUTUBE_LIBRARY_URL = "https://console.cloud.google.com/apis/library/youtu
 const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials";
 
 const statusCopy: Record<GeminiStatus, string> = {
-  "not-configured": "Not configured",
+  "not-configured": "Optional",
   saved: "Key saved",
   testing: "Testing",
   connected: "Connected",
@@ -85,7 +85,7 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>Optional for facts. Without Gemini, cards use edited Wikipedia excerpts.</p>
+                <p>You can read Wikipedia cards without a key. Connect Gemini for tailored facts, explanations, and Q&A.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
@@ -102,7 +102,7 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
             <div className="key-input-row">
               <input id="gemini-key" type="password" value={apiKey} onChange={(event) => onApiKeyChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onTestConnection(); } }} placeholder="Paste your API key here" autoComplete="new-password" aria-describedby="gemini-key-note" />
               <div className="key-actions">
-                <button type="button" className="primary-button small" onClick={onTestConnection} disabled={status === "testing"}><Icon name="sparkles" size={15} /> {status === "testing" ? "Connecting" : "Connect Gemini"}</button>
+                <button type="button" className="primary-button small" onClick={onTestConnection} disabled={!apiKey.trim() || status === "testing"}><Icon name="sparkles" size={15} /> {status === "testing" ? "Connecting" : "Connect Gemini"}</button>
                 <button type="button" className="ghost-button" onClick={onRemoveKey}>Remove</button>
               </div>
             </div>

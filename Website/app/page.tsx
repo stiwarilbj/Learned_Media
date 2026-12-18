@@ -3825,11 +3825,6 @@ export default function HomePage() {
       />
       <main className="main-column">
         <div className="main-scroll" ref={mainScrollRef}>
-          {keysHydrated && !apiKey.trim() && view !== "settings" && <button type="button" className="mobile-api-key-notice" onClick={() => { setView("settings"); window.scrollTo({ top: 0, behavior: "smooth" }); mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }}>
-            <span className="mobile-api-key-notice-icon"><Icon name="key" size={15} /></span>
-            <span className="mobile-api-key-notice-copy"><strong>Wikipedia cards are ready</strong><small>Gemini is optional</small></span>
-            <Icon name="arrow" size={16} />
-          </button>}
           {renderMain()}
           {showGoToTop && <button type="button" className="go-to-top" onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }); }}>Go to top</button>}
         </div>
