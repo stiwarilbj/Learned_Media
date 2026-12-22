@@ -2,6 +2,7 @@ import { describeGeminiError, generateFeedFact, geminiFailureDetails } from "@/l
 import type { FactAvoidKey, FactMemory } from "@/lib/fact-quality";
 import type { FactNoveltySignature } from "@/lib/fact-novelty";
 import { isFactAngle, normalizeFactAngle } from "@/lib/fact-angle";
+import { WikipediaBusyError } from "@/lib/wikipedia";
 import type { Difficulty, FeedSettings, LearningProfile } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -37,6 +38,6 @@ export async function POST(request: Request) {
   } catch (error) {
     const failure = error as { validationDiagnostics?: unknown };
     const { status, outcomes } = geminiFailureDetails(error);
-    return NextResponse.json({ error: describeGeminiError(error), modelOutcomes: outcomes, modelStatus: status, validationDiagnostics: failure.validationDiagnostics ?? [] }, { status: 502 });
+    return NextResponse.json({ error: describeGeminiError(error), modelOutcomes: outcomes, modelStatus: status, validationDiagnostics: failure.validationDiagnostics ?? [], retryAfterMs: error instanceof WikipediaBusyError ? error.retryAfterMs : undefined }, { status: 502 });
   }
 }

@@ -31,6 +31,7 @@ type FeedViewProps = {
   topics: TopicNode[];
   customTopic: string;
   loading: boolean;
+  wikipediaWaitMs: number | null;
   canLoadMore: boolean;
   generationError: string;
   rabbitHole: string | null;
@@ -122,7 +123,7 @@ function TopicSidebar({ topics, query = "", catalogRevision, topicSearchIndex, c
   );
 }
 
-export function FeedView({ workspaceId, cards, showReset, query = "", catalogRevision, topicSearchIndex, settings, factAngle, revealGradually, topics, customTopic, loading, canLoadMore, generationError, rabbitHole, topicDetour, topicDetourStatusNotice, toast, learnLoading, questionLoading, questionDrafts, learningErrors, adaptationLoading, glossaryLoading, hasGeminiKey, onAction, onImagePriorityChange, onLearnMore, onAskQuestion, onQuestionDraft, onQuestionDetailed, onQuestionStructure, onQuestionInstructionPreference, onAdaptExplanation, onExplainTerms, onCancelGlossary, onLocationsResolved, onOpenSettings, onReset, onContinue, onStop, onThreeMore, onEndTopicDetour, onTopicDetourProgress, onSettingsChange, onFactAngleChange, onCustomTopicChange, onAddCustomTopic, onToggleTopic, onExpandTopic, onCollapseTopics, onWeightTopic, onRemoveCustomTopic }: FeedViewProps) {
+export function FeedView({ workspaceId, cards, showReset, query = "", catalogRevision, topicSearchIndex, settings, factAngle, revealGradually, topics, customTopic, loading, wikipediaWaitMs, canLoadMore, generationError, rabbitHole, topicDetour, topicDetourStatusNotice, toast, learnLoading, questionLoading, questionDrafts, learningErrors, adaptationLoading, glossaryLoading, hasGeminiKey, onAction, onImagePriorityChange, onLearnMore, onAskQuestion, onQuestionDraft, onQuestionDetailed, onQuestionStructure, onQuestionInstructionPreference, onAdaptExplanation, onExplainTerms, onCancelGlossary, onLocationsResolved, onOpenSettings, onReset, onContinue, onStop, onThreeMore, onEndTopicDetour, onTopicDetourProgress, onSettingsChange, onFactAngleChange, onCustomTopicChange, onAddCustomTopic, onToggleTopic, onExpandTopic, onCollapseTopics, onWeightTopic, onRemoveCustomTopic }: FeedViewProps) {
   const retainImageItems = useCardImagePriority(workspaceId, settings.displayMode, onImagePriorityChange);
   const handleRetainedItemsChange = useCallback((items: readonly FactCardType[]) => {
     retainCardToolWindow(workspaceId, items.map((card) => card.id));
@@ -156,7 +157,7 @@ export function FeedView({ workspaceId, cards, showReset, query = "", catalogRev
           <div className="feed-intro"><div><h1>Keep going</h1><p>One small idea at a time. Every card has a place to look next</p></div><span className="feed-count">{cards.length} {cards.length === 1 ? "card" : "cards"} in this session</span></div>
           <div className="fact-feed">
             <VirtualizedRows items={cards} columns={1} estimatedHeight={settings.displayMode === "text" ? 490 : 660} gap={18} className="fact-cards-window" getKey={cardRowKey} renderItem={renderCard} onViewportRangeChange={handleViewportRangeChange} onRetainedItemsChange={handleRetainedItemsChange} />
-            {loading && <div className="feed-progress" role="status" aria-live="polite"><span className="loading-dot" /> {topicDetour?.phase === "generating" ? "Preparing the next topic card…" : "Preparing the next card…"}</div>}
+            {loading && <div className="feed-progress" role="status" aria-live="polite"><span className="loading-dot" /> {wikipediaWaitMs ? `Wikipedia is busy. The next card starts in about ${Math.ceil(wikipediaWaitMs / 1000)} seconds…` : topicDetour?.phase === "generating" ? "Preparing the next topic card…" : "Preparing the next card…"}</div>}
             {generationError && <div className="feed-error" role="alert"><Icon name="help" size={17} /><div><strong>Generation paused</strong><span>{generationError}</span></div><button type="button" className="secondary-button" onClick={onContinue} disabled={loading} aria-busy={loading}>Try again</button></div>}
             {canLoadMore && !loading && !topicDetour && <div className="feed-bottom-actions"><button type="button" className="small-load-button" onClick={onContinue} disabled={loading} aria-busy={loading}>Continue learning</button></div>}
           </div>

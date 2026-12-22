@@ -2008,9 +2008,9 @@ test("Wikipedia cooldown skips redundant searches and allows cached articles thr
     requests++;
     return new Response("", {status:429, headers:{"Retry-After":"30"}});
   };
-  const args = {...cardArgs("busy",{apiKey:""}), count: 1};
-  await assert.rejects(writeCards(generateFeedFact, args), /Wikipedia is busy. Try again in/);
-  const {cards} = await writeCards(generateFeedFact, {...args, topics:[{path:["Uncached"]},{path:["Shared Article"]}]});
-  assert.deepEqual(cards.map(card => card.topicPath), [["Shared Article"]], "a topic that cannot load is skipped");
+  const args = cardArgs("busy",{apiKey:""});
+  for (let i = 0; i < 2; i++) await assert.rejects(generateFeedFact(args), {name: "WikipediaBusyError", message: /Wikipedia is busy. Try again in (29|30) seconds/});
+  const {card} = await generateFeedFact({...args, topic:{path:["Shared Article"]}});
+  assert.deepEqual(card.topicPath, ["Shared Article"]);
   assert.equal(requests, 1);
 });

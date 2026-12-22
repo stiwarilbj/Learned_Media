@@ -16,6 +16,8 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 Cards appear one at a time. The website writes a card, shows it, then starts the next. After seven cards, press **Continue learning** for more. Topic and setting changes apply to the next card.
 
+Wikipedia limits how many requests a network can make each minute. When it asks for a pause, the feed says so, waits up to about a minute and carries on. After that, press **Try again**. This also applies to Gemini cards, because each one starts from a Wikipedia passage.
+
 With a Gemini key, cards are written by Gemini from a Wikipedia passage. The website tries `gemini-3.6-flash` first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. It moves to the next model when one reaches its limit, is unavailable or takes longer than about 6 seconds, and tries at most two slow or failing models per card. If Gemini can’t finish a card, that card uses the Wikipedia article already downloaded, and the next card tries Gemini again. Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
 Without a key, the website edits Wikipedia excerpts in your browser. It selects consecutive sentences from a single paragraph, removes formatting and simplifies common phrases. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.

@@ -162,10 +162,35 @@ function retryAfterMilliseconds(value: string | null): number | undefined {
   return delay > 0 ? delay : undefined;
 }
 
+/** Wikipedia limits requests per network each minute. The feed can wait and carry on. */
+export class WikipediaBusyError extends Error {
+  constructor(readonly retryAfterMs: number) {
+    const seconds = Math.ceil(retryAfterMs / 1000);
+    const [amount, unit] = seconds > 90 ? [Math.ceil(seconds / 60), "minute"] : [seconds, "second"];
+    super(`Wikipedia is busy. Try again in ${amount} ${unit}${amount === 1 ? "" : "s"}.`);
+    this.name = "WikipediaBusyError";
+  }
+}
+
+export function wikipediaBusyError() {
+  const remaining = (wikipediaNotBeforeByOrigin.get(new URL(WIKIPEDIA_API).origin) ?? 0) - performance.now();
+  return remaining > 0 ? new WikipediaBusyError(remaining) : undefined;
+}
+
 export function wikipediaBusyMessage() {
-  const until = wikipediaNotBeforeByOrigin.get(new URL(WIKIPEDIA_API).origin) ?? 0;
-  const seconds = Math.ceil((until - performance.now()) / 1000);
-  return seconds > 0 ? "Wikipedia is busy. Try again in " + seconds + (seconds === 1 ? " second." : " seconds.") : undefined;
+  return wikipediaBusyError()?.message;
+}
+
+/**
+ * Wikipedia's "too many requests" reply can lack CORS headers. A browser then
+ * reports only a failed fetch, without a status or Retry-After. Most of these
+ * limits last about a second, so start with a short wait: 2, 6, 18, then 40 seconds.
+ */
+let unreadableFailures = 0;
+function noteUnreadableFailure(origin: string) {
+  if (typeof window === "undefined" || navigator.onLine === false) return;
+  if ((wikipediaNotBeforeByOrigin.get(origin) ?? 0) > performance.now()) return;
+  noteWikipediaCooldown(origin, String(Math.min(40, 2 * 3 ** unreadableFailures++)));
 }
 
 function noteWikipediaCooldown(origin: string, value: string | null) {
@@ -468,6 +493,7 @@ async function getJson<T>(url: string, signal?: AbortSignal, priority = 0, cache
       ...(cacheResponse ? { next: { revalidate: 3600 } } : { cache: "no-store" as const }),
       signal: controller.signal
     });
+    unreadableFailures = 0;
     if (!response.ok) {
       if (response.status === 429 || response.status === 503) {
         const origin = response.redirected && response.url ? new URL(response.url).origin : request.origin;
@@ -480,6 +506,7 @@ async function getJson<T>(url: string, signal?: AbortSignal, priority = 0, cache
     recordPerformance("wikipedia", "response_bytes_read", limited.bytesRead);
   } catch (error) {
     if (signal?.aborted) throw error;
+    if (error instanceof TypeError) noteUnreadableFailure(request.origin);
     return null;
   } finally {
     clearTimeout(timeout);

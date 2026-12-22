@@ -9,6 +9,7 @@ require("node:module")._extensions[".ts"] = (module, filename) => module._compil
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
 }).outputText, filename);
 const { runCardsOneByOne } = require("../lib/card-run.ts");
+const { WikipediaBusyError, resolveWikipediaArticle, wikipediaBusyError } = require("../lib/wikipedia.ts");
 
 const topicsFrom = names => limit => names.map(name => ({ path: ["Root", name] })).slice(0, limit);
 const nameOf = topic => topic.path.at(-1);
@@ -118,4 +119,62 @@ test("topic changes apply to the next card, and removing every topic ends the ru
   assert.equal(error, undefined);
   assert.equal(shown, 2);
   assert.deepEqual(log, ["write A", "show A", "write Z", "show Z"]);
+});
+
+/** Run with a mocked clock. `busy` lists the waits Wikipedia asks for, in order. */
+async function runBusy(t, busy, { count = 2, stopWhileWaiting = false } = {}) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const controller = new AbortController();
+  const waits = [], cards = [];
+  let writes = 0, done = false;
+  const pending = runCardsOneByOne({
+    count, signal: controller.signal, topics: topicsFrom(["A", "B"]),
+    async write(topic) { writes++; if (busy.length) throw new WikipediaBusyError(busy.shift()); return nameOf(topic); },
+    show(card) { cards.push(card); return true; },
+    onWait(ms) { waits.push(ms); if (ms && stopWhileWaiting) controller.abort(); }
+  }).then(shown => ({ shown }), error => ({ error: error.message })).finally(() => { done = true; });
+  while (!done) {
+    await new Promise(setImmediate);
+    t.mock.timers.tick(5_000);
+  }
+  t.mock.timers.reset();
+  return { ...await pending, waits, cards, writes };
+}
+
+test("the run waits when Wikipedia is busy, then carries on with the same topics", async t => {
+  const result = await runBusy(t, [20_000, 30_000]);
+  assert.deepEqual(result, { shown: 2, waits: [20_000, null, 30_000, null], cards: ["A", "B"], writes: 4 });
+});
+
+test("a long limit stops the run with the time to try again", async t => {
+  assert.deepEqual(await runBusy(t, [25 * 60_000]), { error: "Wikipedia is busy. Try again in 25 minutes.", waits: [], cards: [], writes: 1 });
+});
+
+test("Stop works while the run is waiting for Wikipedia", async t => {
+  const { shown, writes } = await runBusy(t, [20_000], { stopWhileWaiting: true });
+  assert.equal(shown, 0);
+  assert.equal(writes, 1);
+});
+
+test("a limit the browser hides still counts as busy, with longer waits each time", async t => {
+  let now = 1_000, reply = () => { throw new TypeError("Failed to fetch"); };
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => reply());
+  const waitAfter = async title => {
+    assert.equal(await resolveWikipediaArticle(title), undefined);
+    const wait = wikipediaBusyError()?.retryAfterMs;
+    now += (wait ?? 0) + 1;
+    return wait;
+  };
+  assert.equal(await waitAfter("Server"), undefined, "a server can read the real status");
+  globalThis.window = {};
+  try {
+    for (const expected of [2_000, 6_000, 18_000, 40_000, 40_000]) assert.equal(await waitAfter(`After ${now}`), expected);
+    reply = () => new Response(JSON.stringify({ query: { pages: {} } }));
+    assert.equal(await waitAfter("Recovered"), undefined);
+    reply = () => { throw new TypeError("Failed to fetch"); };
+    assert.equal(await waitAfter("Busy again"), 2_000, "a reply starts the backoff over");
+  } finally {
+    delete globalThis.window;
+  }
 });

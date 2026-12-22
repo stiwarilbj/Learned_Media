@@ -7,7 +7,7 @@ import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
 import type { LearningProfile } from "./types";
 import { DIFFICULTY_LABELS, getTopicLearningProfile, normalizeDifficulty } from "./recommendations";
-import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaBusyMessage, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
+import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaBusyError, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
 import { hashFactKey, restoreEvidenceReferences, topicPassages, selectEvidence, validateDraft, normalizeSentenceLength, rememberFact, normalizedText, factAvoidKeys, type FactAvoidKey, type FactMemory, type GroundedDraft } from "./fact-quality";
 import { FactNoveltyIndex, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput } from "./fact-novelty";
 import type { YouTubeSearchCandidate } from "./youtube";
@@ -1035,8 +1035,10 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
         if (isNew(card)) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
       }
     }
+    const busy = sources.length ? undefined : wikipediaBusyError();
+    if (busy) throw busy;
     lastError = sources.length ? "No new readable Wikipedia passage for " + label + ". Try another topic."
-      : wikipediaBusyMessage() ?? "Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.";
+      : "Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.";
   }
   const failure = new GeminiFailure(lastError, undefined, outcomes);
   failure.validationDiagnostics = diagnostics.snapshot();
