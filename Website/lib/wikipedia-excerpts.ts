@@ -3,7 +3,7 @@ import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fa
 import type { FactCard, WikipediaSource } from "./types";
 import { resolveWikipediaArticle, wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
-export const CARD_MODEL_TIMEOUT_MS = 2_500;
+const DETAILS_MODEL_TIMEOUT_MS = 8_000;
 
 // Edit only the display copy. Citations and text fragments always use the original.
 const plainEnglish: [RegExp, string][] = [
@@ -267,7 +267,7 @@ export async function cardDetails(card: FactCard, signal: AbortSignal, model?: (
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal.addEventListener("abort", stop, { once: true });
-    const deadline = setTimeout(stop, CARD_MODEL_TIMEOUT_MS);
+    const deadline = setTimeout(stop, DETAILS_MODEL_TIMEOUT_MS);
     try {
       const result = await model(controller.signal);
       if (!controller.signal.aborted && result.answer.trim()) return { ...result, provider: "gemini" as const };

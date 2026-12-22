@@ -85,17 +85,17 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>You can read Wikipedia cards without a key. Connect Gemini for tailored facts, explanations, and Q&A.</p>
+                <p>Cards work without a key, straight from Wikipedia. Connect Gemini for tailored facts, explanations, and Q&A.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
 
             <label className="reveal-preference-row">
               <span>
-                <strong>Use Wikipedia for fact cards</strong>
-                <small id="wikipedia-cards-help">On by default. Cards use no Gemini requests. Turn off to try Gemini for facts, or leave it on and save Gemini for questions and explanations.</small>
+                <strong>Only use Wikipedia for fact cards</strong>
+                <small id="wikipedia-cards-help">Off by default. A connected key writes your cards with Gemini Flash. Turn this on to save Gemini for questions and explanations.</small>
               </span>
-              <input type="checkbox" aria-label="Use Wikipedia for fact cards" aria-describedby="wikipedia-cards-help"
+              <input type="checkbox" aria-label="Only use Wikipedia for fact cards" aria-describedby="wikipedia-cards-help"
                 checked={wikipediaCards} onChange={event => onWikipediaCardsChange(event.target.checked)} />
             </label>
             <label className="field-label" htmlFor="gemini-key">Paste your API key here</label>

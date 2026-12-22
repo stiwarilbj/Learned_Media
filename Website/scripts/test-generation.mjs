@@ -16,7 +16,8 @@ Module._extensions[".ts"] = (module, filename) => {
   module._compile(compiled, filename);
 };
 
-const { ALLOWED_GEMINI_MODELS, expandTopicSearch, generateFeedFacts, generateGeminiFacts, generateLearningResponse, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey } = require("../lib/gemini.ts");
+const { ALLOWED_GEMINI_MODELS, expandTopicSearch, generateFeedFact, generateGeminiFact, generateLearningResponse, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey } = require("../lib/gemini.ts");
+const { runCardsOneByOne } = require("../lib/card-run.ts");
 const { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildQuestionPrompt, buildSearchInterpretationPrompt, detectQuestionType, questionCoverageChecklist, questionScope } = require("../lib/prompts.ts");
 const { SessionCache } = require("../lib/session-cache.ts");
 const { shouldExpandNaturalSearch } = require("../lib/search.ts");
@@ -25,7 +26,7 @@ const { searchSemanticVideos, mergeVideoSearchPlans, makeLocalVideoPlan, shouldE
 const { JsonArrayItemStreamParser } = require("../lib/stream-json.ts");
 const { parseStructuredResponse } = require("../lib/structured-response.ts");
 const { transientRetryDelayMs } = require("../lib/retry-timing.ts");
-const { completeSentenceChunks, selectEvidence, evidencePassageKey, stableEvidenceId, restoreEvidenceReferences, factWritingRules, difficultyRubric, SENTENCE_LENGTH_OPTIONS, validateDraft } = require("../lib/fact-quality.ts");
+const { completeSentenceChunks, rememberFact, selectEvidence, evidencePassageKey, stableEvidenceId, restoreEvidenceReferences, factWritingRules, difficultyRubric, SENTENCE_LENGTH_OPTIONS, validateDraft } = require("../lib/fact-quality.ts");
 const { factSpecificityReason, FactSpecificityError, SPECIFICITY_FAILURE } = require("../lib/fact-specificity.ts");
 const { FactNoveltyIndex, factNoveltySignature, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
 const { sharedWikipediaResolutionCache } = require("../lib/wikipedia.ts");
@@ -198,75 +199,57 @@ async function connectMock(state) {
   return sessionId;
 }
 
-function generationArgs(sessionId, options = {}) {
+function cardArgs(sessionId, extra = {}) {
   return {
     apiKey: "test-key",
     sessionId,
-    topicPaths: Array.from({ length: 10 }, (_, index) => ({ path: ["Science", `${words[index]} topic`], weight: 1 })),
+    topic: { path: ["Science", `${words[0]} topic`] },
     settings: { obscurity: 5, displayMode: "picture-text", sentenceLength: 3, surpriseMe: false },
     learningProfile: {},
     avoid: [],
-    requestedCount: options.requestedCount ?? 10,
-    ...options.args
+    ...extra
   };
+}
+
+/** Write several cards through the feed's own loop. onShow runs before the next card starts. */
+async function writeCards(writeCard, { count, topics, onShow, avoid = [], signal = new AbortController().signal, ...args }) {
+  const cards = [], modelOutcomes = [];
+  topics ??= words.slice(0, 10).map(word => ({ path: ["Science", `${word} topic`] }));
+  await runCardsOneByOne({
+    count, signal, topics: () => topics,
+    async write(topic, index) {
+      const result = await writeCard({ ...args, topic, index, signal, avoid: [...avoid, ...cards.map(rememberFact)] });
+      modelOutcomes.push(...result.modelOutcomes);
+      return result.card;
+    },
+    show(card) {
+      cards.push(card);
+      onShow?.(card, cards.length - 1);
+      return true;
+    }
+  });
+  return { cards, modelOutcomes };
 }
 
 function geminiCallCount(state) {
   return state.requests.filter(request => request.url.hostname === "generativelanguage.googleapis.com").length;
 }
 
-test("malformed stable batch assignments are rejected before any provider request", async () => {
-  const previousFetch = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => { calls += 1; throw new Error("Provider request must not start"); };
-  try {
-    await assert.rejects(generateGeminiFacts({
-      ...generationArgs(`invalid-stable-slots-${++testNumber}`, {
-        requestedCount: 2,
-        args: { topicPaths: [
-          { path: ["Science", "Optics"], weight: 1, difficulty: 7, slotId: "batch:0" },
-          { path: ["Science", "Optics"], weight: 1, difficulty: 7 }
-        ] }
-      })
-    }), /stable ID for every requested card/);
-    assert.equal(calls, 0);
-  } finally {
-    globalThis.fetch = previousFetch;
+test("a card without a topic is rejected before any provider request", async () => {
+  const state = installNetworkMock();
+  for (const writeCard of [generateGeminiFact, generateFeedFact]) {
+    await assert.rejects(writeCard(cardArgs(`no-topic-${++testNumber}`, { topic: { path: [] } })), /Choose at least one topic/);
   }
+  assert.equal(state.requests.length, 0);
 });
 
-test("stable slot IDs survive partial results and point back to their assigned topics", async () => {
+test("each card keeps its assigned topic and difficulty", async () => {
   const state = installNetworkMock();
   const sessionId = await connectMock(state);
-  const slots = Array.from({ length: 3 }, (_, index) => ({
-    path: ["Science", `Slot topic ${index}`], weight: 1, difficulty: index + 4, slotId: `stable:${index}`
-  }));
-  const result = await generateGeminiFacts({
-    ...generationArgs(sessionId, { requestedCount: 3 }),
-    topicPaths: slots,
-    requestedCount: 3
-  });
-  assert.equal(result.cards.length, 3);
-  assert.equal(new Set(result.slotMappings.map(mapping => mapping.slotId)).size, 3);
-  assert.deepEqual(result.slotMappings.map(mapping => mapping.slotId).sort(), ["stable:0", "stable:1", "stable:2"]);
-  for (const mapping of result.slotMappings) {
-    const card = result.cards.find(item => item.id === mapping.cardId);
-    const slot = slots.find(item => item.slotId === mapping.slotId);
-    assert.deepEqual(card.topicPath, slot.path);
-    assert.equal(card.difficulty, slot.difficulty);
-  }
-  assert.equal(geminiCallCount(state), 3, "slot IDs must not add a generation request");
-  state.requests.length = 0;
-  const retrySessionId = await connectMock(state);
-  const retry = await generateGeminiFacts({
-    ...generationArgs(retrySessionId, { requestedCount: 1 }),
-    topicPaths: [slots[1]],
-    requestedCount: 1
-  });
-  assert.deepEqual(retry.slotMappings.map(mapping => mapping.slotId), ["stable:1"]);
-  assert.equal(retry.cards[0].topicPath.join("/"), slots[1].path.join("/"));
-  assert.equal(retry.cards[0].difficulty, slots[1].difficulty);
-  assert.equal(geminiCallCount(state), 1, "retry just one slot");
+  const topics = Array.from({ length: 3 }, (_, index) => ({ path: ["Science", `Assigned topic ${index}`], difficulty: index + 4 }));
+  const { cards } = await writeCards(generateGeminiFact, { ...cardArgs(sessionId), count: 3, topics });
+  assert.deepEqual(cards.map(card => ({ path: card.topicPath, difficulty: card.difficulty })), topics);
+  assert.equal(geminiCallCount(state), 3);
 });
 
 function geminiCalls(state) {
@@ -296,10 +279,9 @@ afterEach(() => {
 test("each free-tier fallback uses its supported low-latency thinking setting", async () => {
   const configurations = [
     ["gemini-3.6-flash", {thinkingLevel:"MINIMAL"}],
-    ["gemini-3.5-flash-lite", {thinkingLevel:"MINIMAL"}],
     ["gemini-3.8-flash", {thinkingLevel:"LOW"}],
-    ["gemini-3.1-flash-lite", {thinkingLevel:"MINIMAL"}],
-    ["gemini-2.5-flash-lite", {thinkingBudget:0}]
+    ["gemini-3.5-flash-lite", {thinkingLevel:"MINIMAL"}],
+    ["gemini-3.1-flash-lite", {thinkingLevel:"MINIMAL"}]
   ];
   assert.deepEqual(ALLOWED_GEMINI_MODELS, configurations.map(([id])=>id));
   for (const [i,[model,config]] of configurations.entries()) {
@@ -308,8 +290,8 @@ test("each free-tier fallback uses its supported low-latency thinking setting", 
     const sessionId = "latency-" + ++testNumber;
     const check = await testGeminiKey("test-key", undefined, sessionId);
     assert.equal(check.status,"connected");
-    const result = await generateGeminiFacts(generationArgs(sessionId,{requestedCount:1}));
-    assert.equal(result.completedCount,1);
+    const {card} = await generateGeminiFact(cardArgs(sessionId));
+    assert.equal(card.provenance.model,model);
     assert.equal(geminiCallCount(state),i+2);
     for (const call of geminiCalls(state).slice(-2)) {
       assert.equal(call.model,model);
@@ -325,23 +307,23 @@ test("a per-model daily limit immediately switches once and skips the exhausted 
     quotaIds:["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]
   });
   const sessionId = await connectMock(state);
-  const result = await generateGeminiFacts(generationArgs(sessionId,{requestedCount:2}));
-  assert.equal(result.completedCount,2);
-  assert.deepEqual(geminiCalls(state).map(c=>c.model),["gemini-3.6-flash","gemini-3.5-flash-lite","gemini-3.5-flash-lite"]);
+  const {cards} = await writeCards(generateGeminiFact,{...cardArgs(sessionId),count:2});
+  assert.equal(cards.length,2);
+  assert.deepEqual(geminiCalls(state).map(c=>c.model),["gemini-3.6-flash","gemini-3.8-flash","gemini-3.8-flash"]);
 });
 
 test("mixed project and model quotas cannot trigger a cascade",async()=>{
   const state=installNetworkMock({requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:429},
     quotaIds:["GenerateRequestsPerMinutePerProjectPerModel-FreeTier","GenerateRequestsPerDayPerProject"]});
   const sessionId=await connectMock(state);
-  await assert.rejects(generateGeminiFacts(generationArgs(sessionId)),/project-wide/);
+  await assert.rejects(generateGeminiFact(cardArgs(sessionId)),/project-wide/);
   assert.equal(geminiCallCount(state),1);
 });
 
 test("one insufficient passage does not trigger a redundant second call",async()=>{
   const state=installNetworkMock({articleText:"==Amber record==\n"+sentenceSet(words[0]).join(" "),needsEvidenceSlot:0});
   const sessionId=await connectMock(state);
-  await assert.rejects(generateGeminiFacts(generationArgs(sessionId,{requestedCount:1})), /supporting evidence/);
+  await assert.rejects(generateGeminiFact(cardArgs(sessionId)), /supporting evidence/);
   assert.equal(geminiCallCount(state),1);
 });
 
@@ -355,9 +337,9 @@ test("generic history labels look up the assigned person or place before spendin
   ]) {
     const state=installNetworkMock();
     const sessionId=await connectMock(state);
-    const result=await generateGeminiFacts({...generationArgs(sessionId,{requestedCount:1}),topicPaths:[{path,weight:1}]});
+    const {card}=await generateGeminiFact(cardArgs(sessionId,{topic:{path}}));
     assert.deepEqual(state.wikipediaQueries,[title]);
-    assert.deepEqual(result.cards[0].topicPath,path);
+    assert.deepEqual(card.topicPath,path);
     assert.equal(geminiCallCount(state),1);
   }
 });
@@ -366,24 +348,22 @@ test("default topics can be saved alongside a newly generated card", async () =>
   const {createDefaultTopics} = require("../lib/demo-data.ts");
   const {validateSnapshot} = require("../lib/snapshot-validation.ts");
   const state = installNetworkMock();
-  const args = generationArgs(await connectMock(state), {requestedCount: 1});
-  const {cards} = await generateGeminiFacts(args);
-  assert.ok(validateSnapshot({topics: createDefaultTopics(), settings: args.settings, cards}, "state", "save"));
+  const args = cardArgs(await connectMock(state));
+  const {card} = await generateGeminiFact(args);
+  assert.ok(validateSnapshot({topics: createDefaultTopics(), settings: args.settings, cards: [card]}, "state", "save"));
 });
 
 test("publish each card before looking up the next topic and send one flat request per card", async () => {
   const state = installNetworkMock();
   const sessionId = await connectMock(state);
   const order = [];
-  const result = await generateGeminiFacts({...generationArgs(sessionId, {requestedCount: 7}), onProgress(event) {
-    if (event.type === "slot-start" || event.type === "card") {
-      order.push([event.type, event.slot, geminiCallCount(state), state.wikipediaQueries.length]);
-    }
-  }});
+  const record = (event, index) => order.push([event, index, geminiCallCount(state), state.wikipediaQueries.length]);
+  const {cards} = await writeCards(request => { record("start", request.index); return generateGeminiFact(request); },
+    {...cardArgs(sessionId), count: 7, onShow: (_, index) => record("show", index)});
   assert.deepEqual(order, Array.from({length: 7}, (_, i) => [
-    ["slot-start", i, i, i], ["card", i, i+1, i+1]
+    ["start", i, i, i], ["show", i, i+1, i+1]
   ]).flat());
-  assert.equal(result.completedCount, 7);
+  assert.equal(cards.length, 7);
   for (const {url, method, headers, body} of state.requests.filter(r => r.url.hostname === "generativelanguage.googleapis.com")) {
     assert.equal(url.href, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent");
     assert.equal(method, "POST");
@@ -405,9 +385,8 @@ test("Stop after the first published card prevents further lookups and Gemini ca
   const state = installNetworkMock();
   const sessionId = await connectMock(state);
   const controller = new AbortController();
-  await assert.rejects(generateGeminiFacts({...generationArgs(sessionId), signal:controller.signal,
-    onProgress(event) { if (event.type === "card") controller.abort(); }
-  }), /Gemini request canceled/);
+  const {cards} = await writeCards(generateGeminiFact, {...cardArgs(sessionId), count: 7, signal: controller.signal, onShow: () => controller.abort()});
+  assert.equal(cards.length,1);
   assert.equal(geminiCallCount(state),1);
   assert.equal(state.wikipediaQueries.length,1);
 });
@@ -415,21 +394,20 @@ test("Stop after the first published card prevents further lookups and Gemini ca
 test("no usable Wikipedia passages means no generation spend", async () => {
   const state = installNetworkMock({articleText: "== Empty =="});
   const sessionId = await connectMock(state);
-  await assert.rejects(generateGeminiFacts(generationArgs(sessionId, {requestedCount:1})), /no suitable passage/);
+  await assert.rejects(generateGeminiFact(cardArgs(sessionId)), /no suitable passage/);
   assert.equal(geminiCallCount(state), 0);
 });
 
-test("a quota limit after publication stops immediately and leaves the first card on screen", async () => {
+test("a project quota limit leaves the first card on screen and sends nothing more", async () => {
   const model = ALLOWED_GEMINI_MODELS[0];
   const state = installNetworkMock({requestFailureSequences:{[model]:[0,429]},requestFailureMessages:{[model]:"Daily project quota exceeded."}});
   const sessionId = await connectMock(state);
-  const published = [];
-  await assert.rejects(generateGeminiFacts({...generationArgs(sessionId),onProgress(event){
-    if (event.type === "card") published.push(event.card);
-  }}), /quota/i);
-  assert.equal(published.length,1);
+  const shown = [];
+  await assert.rejects(writeCards(generateGeminiFact, {...cardArgs(sessionId), count: 7, onShow: card => shown.push(card)}), /cooling down/);
+  assert.equal(shown.length,1);
   assert.equal(geminiCallCount(state),2);
-  await assert.rejects(generateGeminiFacts(generationArgs(sessionId)),/cooling down/);
+  const {cards} = await writeCards(generateFeedFact, {...cardArgs(sessionId), count: 2, avoid: shown.map(rememberFact)});
+  assert.ok(cards.every(card => card.provenance.provider === "wikipedia"), "the feed keeps going without Gemini");
   assert.equal(geminiCallCount(state),2);
 });
 
@@ -441,10 +419,10 @@ for (const [description, options] of [
 ]) test(description + " spends at most two requests on a card", async () => {
   const state=installNetworkMock(options);
   const sessionId=await connectMock(state);
-  await assert.rejects(generateGeminiFacts(generationArgs(sessionId, {requestedCount:1})));
+  await assert.rejects(generateGeminiFact(cardArgs(sessionId)));
   assert.equal(geminiCallCount(state),2);
   assertNoModelRepeatsWithinLogicalRequest(state);
-  assert.deepEqual(geminiCalls(state)[1].body.generationConfig.thinkingConfig, {thinkingLevel:"MINIMAL"});
+  assert.deepEqual(geminiCalls(state)[1].body.generationConfig.thinkingConfig, {thinkingLevel:"LOW"});
 });
 
 test("a truncated card gets one fallback with a larger limit",async()=>{
@@ -454,8 +432,7 @@ test("a truncated card gets one fallback with a larger limit",async()=>{
     finishReason(output){return output.status && state.groundingPrompts.length===1 ? "MAX_TOKENS" : "STOP";}
   });
   const sessionId=await connectMock(state);
-  const result=await generateGeminiFacts(generationArgs(sessionId,{requestedCount:1}));
-  assert.equal(result.cards.length,1);
+  assert.ok((await generateGeminiFact(cardArgs(sessionId))).card);
   const calls=geminiCalls(state);
   assert.equal(calls.length,2);
   assert.equal(calls[1].body.generationConfig.maxOutputTokens,2*calls[0].body.generationConfig.maxOutputTokens);
@@ -476,23 +453,18 @@ for (const [description,damage] of [
     return output;
   }});
   const sessionId=await connectMock(state);
-  const published=[];
-  const result=await generateGeminiFacts({...generationArgs(sessionId,{requestedCount:3}),onProgress(event){
-    if(event.type==="card") published.push([event.slot,geminiCallCount(state)]);
-  }});
-  assert.deepEqual(published,[[0,1],[1,3],[2,4]]);
-  assert.equal(result.completedCount,3);
-  assert.equal(result.partial,false);
+  const shown=[];
+  await writeCards(generateGeminiFact,{...cardArgs(sessionId),count:3,onShow:(_,index)=>shown.push([index,geminiCallCount(state)])});
+  assert.deepEqual(shown,[[0,1],[1,3],[2,4]]);
 });
 
 test("all ten difficulty levels reach the corresponding card and prompt",async()=>{
   const state=installNetworkMock();
-  const args=generationArgs(await connectMock(state));
-  args.topicPaths.forEach((topic,i)=>{topic.difficulty=i+1;topic.slotId="d:"+i;});
-  const result=await generateGeminiFacts(args);
-  assert.equal(result.cards.length,10);
+  const topics=words.slice(0,10).map((word,i)=>({path:["Science",word+" topic"],difficulty:i+1}));
+  const {cards}=await writeCards(generateGeminiFact,{...cardArgs(await connectMock(state)),count:10,topics});
+  assert.equal(cards.length,10);
   assert.equal(geminiCallCount(state),10);
-  result.cards.forEach((card,i)=>{
+  cards.forEach((card,i)=>{
     assert.equal(card.difficulty,i+1);
     assert.ok(state.groundingPrompts[i].includes(difficultyRubric(i+1)));
   });
@@ -1014,7 +986,7 @@ await t.test("connection skips unavailable, overloaded and model-limited endpoin
     const result = await testGeminiKey("test-key", undefined, sessionId);
     assert.equal(result.status, "connected");
     assert.equal(geminiCallCount(state), 2);
-    const generation = await generateGeminiFacts(generationArgs(sessionId, {requestedCount: 1}));
+    const generation = await generateGeminiFact(cardArgs(sessionId));
     assert.equal(generation.modelOutcomes[0].model, ALLOWED_GEMINI_MODELS[1]);
   }
 });
@@ -1033,8 +1005,7 @@ await t.test("an ambiguous permission denial still allows a later primary or ver
     assert.equal(result.models[0].accessIssue, "denied");
     assert.equal(result.models[deniedCount].status, "working");
     assert.equal(geminiCallCount(state), deniedCount + 1);
-    const generation = await generateGeminiFacts(generationArgs(sessionId));
-    assert.ok(generation.completedCount > 0);
+    const generation = await generateGeminiFact(cardArgs(sessionId));
     assert.ok(generation.modelOutcomes.every(outcome => outcome.model === ALLOWED_GEMINI_MODELS[deniedCount]));
     const plan = await interpretNaturalSearch({ apiKey: "test-key", sessionId, query: "exploding stars", catalogVersion: 1 });
     assert.ok(plan.modelOutcomes.some(outcome => outcome.model === ALLOWED_GEMINI_MODELS[deniedCount] && outcome.status === "success"));
@@ -1081,8 +1052,8 @@ await t.test("generation skips an ambiguous 403 once and uses the next model", a
   const model = ALLOWED_GEMINI_MODELS[0];
   const state = installNetworkMock({ requestFailures: { [model]: 403 }, requestFailureReasons: { [model]: "ACCESS_DENIED" } });
   const sessionId = await connectMock(state);
-  const generation = await generateGeminiFacts(generationArgs(sessionId));
-  assert.ok(generation.completedCount > 0);
+  const generation = await writeCards(generateGeminiFact, { ...cardArgs(sessionId), count: 3 });
+  assert.equal(generation.cards.length, 3);
   assert.equal(generation.modelOutcomes.filter(outcome => outcome.model === model).length, 1);
   assert.ok(generation.modelOutcomes.some(outcome => outcome.model === ALLOWED_GEMINI_MODELS[1] && outcome.status === "success"));
 });
@@ -1112,16 +1083,16 @@ await t.test("project-wide quota stops fallback and suppresses follow-up calls",
   const sessionId = await connectMock(state);
   state.requestFailures[ALLOWED_GEMINI_MODELS[0]] = 429;
   state.requestFailureMessages[ALLOWED_GEMINI_MODELS[0]] = "Project-wide requests per day quota exceeded.";
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1 }), /project-wide quota/i);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId) }), /project-wide quota/i);
   assert.deepEqual(geminiCalls(state).map(call => call.model), [ALLOWED_GEMINI_MODELS[0]], "project quota should not fall through to another model");
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1 }), /cooling down/i);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId) }), /cooling down/i);
   assert.equal(geminiCallCount(state), 1, "subsequent work should wait for the shared retry time without calling Gemini");
 });
 
 await t.test("an invalid key stops model fallback", async () => {
   const state = installNetworkMock({ requestFailures: { [ALLOWED_GEMINI_MODELS[0]]: 401 } });
   const sessionId = await connectMock(state);
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1 }), /Google rejected this Gemini API key/);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId) }), /Google rejected this Gemini API key/);
   const generationModels = geminiCalls(state).map(call => call.model);
   assert.deepEqual(generationModels, [ALLOWED_GEMINI_MODELS[0]], "an invalid key must not probe lower-priority models");
 });
@@ -1130,7 +1101,7 @@ await t.test("a deterministic request error stops without fallback", async () =>
   const state = installNetworkMock({ requestFailures: { [ALLOWED_GEMINI_MODELS[0]]: 400 } });
   const sessionId = await connectMock(state);
   const statuses = [];
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), requestedCount: 1, onProgress: event => { if (event.type === "status") statuses.push(event.status); } }), /Mock Gemini failure/);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId), onProgress: event => { if (event.type === "status") statuses.push(event.status); } }), /Mock Gemini failure/);
   assert.deepEqual(geminiCalls(state).map(call => call.model), [ALLOWED_GEMINI_MODELS[0]]);
   assert.equal(statuses.at(-1), "unavailable");
 });
@@ -1138,7 +1109,7 @@ await t.test("a deterministic request error stops without fallback", async () =>
 await t.test("unsupported fact angles are rejected before a model request", async () => {
   const state = installNetworkMock();
   const sessionId = await connectMock(state);
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), factAngle: "Unexpected mechanism" }), /supported fact angle/);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId), factAngle: "Unexpected mechanism" }), /supported fact angle/);
   assert.equal(geminiCallCount(state), 0);
 });
 
@@ -1160,12 +1131,12 @@ await t.test("evidence restoration trusts only the current card's local allowlis
   }
 });
 
-await t.test("an already-cancelled batch performs no provider or Wikipedia requests", async () => {
+await t.test("an already-cancelled card performs no provider or Wikipedia requests", async () => {
   const state = installNetworkMock();
   const sessionId = await connectMock(state);
   const controller = new AbortController();
   controller.abort();
-  await assert.rejects(generateGeminiFacts({ ...generationArgs(sessionId), signal: controller.signal }), /canceled/i);
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId), signal: controller.signal }), /canceled/i);
   assert.equal(state.requests.length, 0);
 });
 });
@@ -1197,9 +1168,9 @@ test('complete local coverage makes zero Gemini calls and weak coverage enriches
 });
 
 test('cancelled generation cannot spend a call even after the evidence cache is warm',async()=>{
- const state=installNetworkMock(),sessionId=await connectMock(state),args={...generationArgs(sessionId),requestedCount:7};
- await generateGeminiFacts(args);const calls=state.requests.length,controller=new AbortController();controller.abort();
- await assert.rejects(generateGeminiFacts({...args,signal:controller.signal}),/canceled/i);
+ const state=installNetworkMock(),args=cardArgs(await connectMock(state));
+ await generateGeminiFact(args);const calls=state.requests.length,controller=new AbortController();controller.abort();
+ await assert.rejects(generateGeminiFact({...args,signal:controller.signal}),/canceled/i);
  assert.equal(state.requests.length,calls);
 });
 
@@ -1305,8 +1276,8 @@ test('malformed concept labels and related fields cannot erase valid equivalents
 // The fixed evaluation uses the same provider mock and production pipeline as behavioral tests.
 if (process.env.PROMPT_EVALUATION_REPORT) {
   const { registerEvaluation } = await import('./prompt-evaluation/cases.mjs');
-  registerEvaluation({ test, assert, require, installNetworkMock, connectMock, generationArgs,
-    generateGeminiFacts, generateLearningResponse, factBundle, words, articleExtract,
+  registerEvaluation({ test, assert, require, installNetworkMock, connectMock, cardArgs,
+    writeCards, generateGeminiFact, generateLearningResponse, factBundle, words, articleExtract,
     geminiCallCount, evidenceFrom, instructionQuotationOptions });
 }
 
@@ -1494,8 +1465,8 @@ test('date roles reach real grounding requests without altering restored citatio
  const now=originalDateNow()+24*60*60*1000;Date.now=()=>now;
  const articleText=words.map(word=>`==${sectionName(word)}==\n${sentenceSet(word).map((sentence,i)=>i===0 ? sentence.replace(/\.$/, ', after an event occurred in 1847 and a report was published in 2020 and revised in 2023.') : sentence).join(' ')}`).join('\n\n');
  const state=installNetworkMock({articleText}),sessionId=await connectMock(state);
- const result=await generateGeminiFacts({...generationArgs(sessionId),requestedCount:7});
- assert.equal(result.completedCount,7);assert.equal(geminiCallCount(state),7);
+ const result=await writeCards(generateGeminiFact,{...cardArgs(sessionId),count:7});
+ assert.equal(result.cards.length,7);assert.equal(geminiCallCount(state),7);
  const spans=state.groundingPrompts.map(evidenceFrom);
  assert.ok(spans.some(span=>span.dateRoles?.some(d=>d.role==='publication'&&d.date==='2020')),JSON.stringify(spans));
  assert.ok(spans.some(span=>span.dateRoles?.some(d=>d.role==='event'&&d.date==='1847')));
@@ -1622,8 +1593,8 @@ test('response-boundary BOMs are removed without rewriting literal or escaped JS
 test('BOM-prefixed connection, grounded cards and search plans need no extra calls',async()=>{
  const state=installNetworkMock({responseText(output){return '\uFEFF```json\n'+JSON.stringify(output)+'\n```';}});
  const sessionId=await connectMock(state);
- const result=await generateGeminiFacts({...generationArgs(sessionId),requestedCount:7});
- assert.equal(result.completedCount,7);assert.equal(geminiCallCount(state),7);
+ const result=await writeCards(generateGeminiFact,{...cardArgs(sessionId),count:7});
+ assert.equal(result.cards.length,7);assert.equal(geminiCallCount(state),7);
  const plan=await interpretNaturalSearch({apiKey:'test-key',sessionId,query:'why do stars explode',catalogVersion:'bom'});
  assert.deepEqual(plan.terms,['stellar evolution','supernova']);assert.equal(geminiCallCount(state),8);
 });
@@ -1682,8 +1653,8 @@ test('capacity policy is bounded and does not mistake safety or unknown stops fo
 
 test('missing finish reasons remain unknown rather than being recorded as normal stops',async()=>{
  const state=installNetworkMock({finishReason(){return undefined;}}),sessionId=await connectMock(state);
- const result=await generateGeminiFacts({...generationArgs(sessionId),requestedCount:7});
- assert.equal(result.completedCount,7);assert.equal(geminiCallCount(state),7);
+ const result=await writeCards(generateGeminiFact,{...cardArgs(sessionId),count:7});
+ assert.equal(result.cards.length,7);assert.equal(geminiCallCount(state),7);
  for(const outcome of result.modelOutcomes){assert.equal(outcome.finishReason,'UNKNOWN');assert.equal(outcome.outputLimitReached,false);}
 });
 
@@ -1710,7 +1681,7 @@ test("total validation failure retains compact diagnostic counts", async () => {
     return output;
   }});
   const sessionId = await connectMock(state);
-  await assert.rejects(generateGeminiFacts({...generationArgs(sessionId), requestedCount: 1}), error => {
+  await assert.rejects(generateGeminiFact({ ...cardArgs(sessionId) }), error => {
     assert.equal(error.validationDiagnostics.length, 1);
     assert.equal(error.validationDiagnostics[0].occurrences, 2);
     assert.match(error.message, /2 occurrences/);
@@ -1778,9 +1749,8 @@ test("keyless cards use edited neighboring sentences with original, clickable ev
   const original = "The station (pronounced station) is located in the valley[12] in close proximity to a river.";
   const articleText = "== Fieldwork ==\n" + original + " Scientists utilized a small raft in order to measure the current. Approximately 30 people helped with the survey.\n== References ==\nA total of 42 reference entries are provided below.";
   const state = installNetworkMock({articleText});
-  const result = await generateFeedFacts({...generationArgs("keyless",{requestedCount:1}), apiKey:""});
+  const {card} = await generateFeedFact(cardArgs("keyless", {apiKey:""}));
   assert.equal(geminiCallCount(state),0);
-  const [card] = result.cards;
   assert.equal(card.provenance.provider,"wikipedia");
   assert.deepEqual(card.sentences, ["The station is in the valley near a river.", "Scientists used a small raft to measure the current.", "About 30 people helped with the survey."]);
   assert.equal(card.evidence[0].quote,original);
@@ -1791,9 +1761,7 @@ test("keyless cards use edited neighboring sentences with original, clickable ev
 test("keyless feed publishes each card before the next lookup, with no repeated quotes", async () => {
   const state=installNetworkMock();
   const first=[];
-  const {cards}=await generateFeedFacts({...generationArgs("one-at-a-time",{requestedCount:3}), apiKey:"", onProgress(event){
-    if(event.type==="card") first.push(state.wikipediaQueries.length);
-  }});
+  const {cards}=await writeCards(generateFeedFact,{...cardArgs("one-at-a-time",{apiKey:""}),count:3,onShow:()=>first.push(state.wikipediaQueries.length)});
   assert.deepEqual(first,[1,2,3]);
   assert.equal(geminiCallCount(state),0);
   const quotes=cards.flatMap(card=>card.evidence.map(e=>e.quote));
@@ -1801,18 +1769,48 @@ test("keyless feed publishes each card before the next lookup, with no repeated 
 });
 
 test("unverified keys, provider outages, invalid keys and shared quota exhaustion still deliver cards",async()=>{
-  for(const status of [0,503,401,429]){
+  // Two overloaded models are enough for one card. The next card tries the other two, then all four cool down.
+  for(const [status,calls] of [[0,0],[503,4],[401,1],[429,1]]){
     const state=installNetworkMock({requestFailures:Object.fromEntries(ALLOWED_GEMINI_MODELS.map(model=>[model,status]))});
     const sessionId=status ? await connectMock(state) : "never-connected";
-    const {cards}=await generateFeedFacts(generationArgs(sessionId,{requestedCount:2}));
-    assert.equal(cards.length,2);
+    const {cards}=await writeCards(generateFeedFact,{...cardArgs(sessionId),count:3});
+    assert.equal(cards.length,3);
     assert.ok(cards.every(card=>card.provenance.provider==="wikipedia"));
-    assert.equal(geminiCallCount(state),status ? 1 : 0);
-    assert.equal(state.wikipediaQueries.length,2);
+    assert.equal(geminiCallCount(state),calls,`HTTP ${status}`);
+    assert.equal(state.wikipediaQueries.length,3);
   }
 });
 
-test("stalled Gemini gives way to the already loaded article, Stop cancels both paths", async()=>{
+test("a used-up model hands the card to the next free model instead of giving up on Gemini",async()=>{
+  const exhausted=ALLOWED_GEMINI_MODELS.slice(0,3);
+  const state=installNetworkMock({requestFailures:Object.fromEntries(exhausted.map(model=>[model,429])),
+    quotaIds:["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]});
+  const {cards}=await writeCards(generateFeedFact,{...cardArgs(await connectMock(state)),count:2});
+  assert.deepEqual(cards.map(card=>card.provenance.model),[ALLOWED_GEMINI_MODELS[3],ALLOWED_GEMINI_MODELS[3]]);
+  assert.deepEqual(geminiCalls(state).map(call=>call.model),[...ALLOWED_GEMINI_MODELS,ALLOWED_GEMINI_MODELS[3]]);
+});
+
+/** Wait for real async work without moving the mocked clock. */
+async function until(check) {
+  const start=performance.now();
+  while(!check()){
+    assert.ok(performance.now()-start<10_000,"the expected request never started");
+    await new Promise(setImmediate);
+  }
+}
+
+test("a Flash model that needs a few seconds still writes the card",async t=>{
+  const state=installNetworkMock({delayMs:4_000});
+  const sessionId=await connectMock(state);
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const pending=generateFeedFact(cardArgs(sessionId));
+  await until(()=>geminiCallCount(state)===1);
+  t.mock.timers.tick(4_000);
+  assert.equal((await pending).card.provenance.model,ALLOWED_GEMINI_MODELS[0]);
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("stalled Gemini gives way to the already loaded article, Stop cancels both paths", async t=>{
   for (const cancel of [false,true]) {
     const state=installNetworkMock();
     const sessionId=await connectMock(state);
@@ -1827,20 +1825,22 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
         if(cancel) controller.abort();
       });
     };
-    const visible=[];
-    const start=Date.now();
-    const pending=generateFeedFacts({...generationArgs(sessionId,{requestedCount:2}),signal:controller.signal,onProgress(e){if(e.type==="card")visible.push(e.card.provenance.provider);}});
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const pending=generateFeedFact(cardArgs(sessionId,{signal:controller.signal}));
     if(cancel){
       await assert.rejects(pending,/canceled/i);
-      assert.deepEqual(visible,[]);
+      assert.equal(calls,1);
     } else {
-      await pending;
-      assert.deepEqual(visible,["wikipedia","wikipedia"]);
-      assert.ok(Date.now()-start < 3750);
-      const continued = await generateFeedFacts(generationArgs(sessionId,{requestedCount:1}));
-      assert.equal(continued.cards[0].provenance.provider, "wikipedia");
+      // One slow model and one fallback, about 6 seconds each. Then the reader gets the article.
+      for(const call of [1,2]){
+        await until(()=>calls===call);
+        t.mock.timers.tick(6_000);
+      }
+      assert.equal((await pending).card.provenance.provider,"wikipedia");
+      assert.equal(calls,2);
     }
-    assert.equal(calls,1);
+    t.mock.timers.reset();
+    assert.equal(state.wikipediaQueries.length,1);
   }
 });
 
@@ -1852,8 +1852,8 @@ test("short Wikipedia articles stay factual and disambiguation or reference list
     assert.equal(excerptChoices({extract,title:"Mercury"},"Mercury",3,5,"varied").length,0);
   }
   const state=installNetworkMock({articleText:"A solar eclipse occurs when the Moon passes between Earth and the Sun."});
-  const {cards}=await generateFeedFacts({...generationArgs("short",{requestedCount:1}),apiKey:""});
-  assert.equal(cards[0].sentenceCount,1);
+  const {card}=await generateFeedFact(cardArgs("short",{apiKey:""}));
+  assert.equal(card.sentenceCount,1);
   assert.equal(geminiCallCount(state),0);
 });
 
@@ -1861,8 +1861,8 @@ test("a saved key can answer a Wikipedia card or explain it without a connection
   for (const action of ["question", "adapt"]) {
     const state = installNetworkMock();
     const sessionId = "saved-key-" + action;
-    const request = generationArgs(sessionId, {requestedCount: 1});
-    const {cards: [card]} = await generateFeedFacts({...request, apiKey: ""});
+    const request = cardArgs(sessionId);
+    const {card} = await generateFeedFact({...request, apiKey: ""});
     assert.equal(card.provenance.provider, "wikipedia");
     assert.equal(geminiCallCount(state), 0);
     const result = await generateLearningResponse({
@@ -1871,11 +1871,11 @@ test("a saved key can answer a Wikipedia card or explain it without a connection
     });
     assert.ok(result.answer);
     assert.equal(geminiCallCount(state), 1);
-    const continued = await generateFeedFacts({...request, apiKey: ""});
-    assert.equal(continued.cards[0].provenance.provider, "wikipedia");
+    const continued = await generateFeedFact({...request, apiKey: ""});
+    assert.equal(continued.card.provenance.provider, "wikipedia");
     assert.equal(geminiCallCount(state), 1, "using a learning tool never opts cards into Gemini");
-    const switched = await generateFeedFacts(request);
-    assert.equal(switched.cards[0].provenance.provider, "gemini");
+    const switched = await generateFeedFact(request);
+    assert.equal(switched.card.provenance.provider, "gemini");
     assert.equal(geminiCallCount(state), 2);
   }
 });
@@ -1923,29 +1923,42 @@ test("Learn more uses a fresh passage on failure, empty output or timeout, but r
   assert.equal(geminiCallCount(state), 0);
 });
 
-test("opting into Gemini with a saved key spends only one real request per successful card", async () => {
+test("a saved key spends only one real request per successful card", async () => {
   const state = installNetworkMock();
   const visible = [];
-  const result = await generateFeedFacts({
-    ...generationArgs("saved-feed-key", {requestedCount: 3}), allowSavedKey: true,
-    onProgress(event) { if (event.type === "card") visible.push(geminiCallCount(state)); }
+  const result = await writeCards(generateFeedFact, {
+    ...cardArgs("saved-feed-key", {allowSavedKey: true}), count: 3, onShow: () => visible.push(geminiCallCount(state))
   });
   assert.deepEqual(visible, [1, 2, 3]);
   assert.equal(state.groundingPrompts.length, 3);
   assert.ok(result.cards.every(card => card.provenance.provider === "gemini"));
 });
 
-test("malformed or unusable model output costs one request across the feed and immediate continuation", async () => {
-  for (const options of [{malformedModels: ALLOWED_GEMINI_MODELS}, {needsEvidenceSlot: 0}]) {
-    const state = installNetworkMock(options);
-    const sessionId = await connectMock(state);
-    const request = generationArgs(sessionId, {requestedCount: 3});
-    const result = await generateFeedFacts(request);
-    assert.equal(result.cards.length, 3);
-    assert.ok(result.cards.every(card => card.provenance.provider === "wikipedia"));
-    await generateFeedFacts({...request, requestedCount:1});
-    assert.equal(geminiCallCount(state), 1);
+test("a saved key stays in use after a temporary limit, but not after Google rejects it", async () => {
+  for (const [failure, expected] of [[429, "gemini"], [401, "wikipedia"]]) {
+    const [model] = ALLOWED_GEMINI_MODELS;
+    const state = installNetworkMock({requestFailureSequences: {[model]: [failure]}, requestFailureMessages: {[model]: "Daily project quota exceeded."}});
+    const request = {...cardArgs(`saved-after-${failure}`, {allowSavedKey: true}), count: 1};
+    assert.equal((await writeCards(generateFeedFact, request)).cards[0].provenance.provider, "wikipedia");
+    Date.now = () => originalDateNow() + 60 * 60 * 1000;
+    assert.equal((await writeCards(generateFeedFact, request)).cards[0].provenance.provider, expected);
+    Date.now = originalDateNow;
+    assert.equal(geminiCallCount(state), failure === 429 ? 2 : 1);
   }
+});
+
+test("one unusable answer costs one request and the next card still uses Gemini", async () => {
+  const state = installNetworkMock({needsEvidenceSlot: 0});
+  const {cards} = await writeCards(generateFeedFact, {...cardArgs(await connectMock(state)), count: 3});
+  assert.deepEqual(cards.map(card => card.provenance.provider), ["wikipedia", "gemini", "gemini"]);
+  assert.equal(geminiCallCount(state), 3);
+});
+
+test("models that return broken JSON get one fallback per card and the feed keeps going", async () => {
+  const state = installNetworkMock({malformedModels: ALLOWED_GEMINI_MODELS});
+  const {cards} = await writeCards(generateFeedFact, {...cardArgs(await connectMock(state)), count: 3});
+  assert.ok(cards.every(card => card.provenance.provider === "wikipedia"));
+  assert.ok(geminiCallCount(state) <= 6);
 });
 
 test("a missing exact title needs one search with the article included, then reuses both results", async () => {
@@ -1958,10 +1971,10 @@ test("a missing exact title needs one search with the article included, then reu
       ? {"1": {title:"Island skink", fullurl:"https://en.wikipedia.org/wiki/Island_skink", extract:articleExtract()}}
       : {"-1": {title:"Island lizard", missing:""}}}});
   };
-  const request = {...generationArgs("combined-search",{requestedCount:1}),apiKey:"", topicPaths:[{path:["Island lizard"],weight:1}]};
+  const request = cardArgs("combined-search",{apiKey:"", topic:{path:["Island lizard"]}});
   for (let i = 0; i < 2; i++) {
-    const {cards} = await generateFeedFacts(request);
-    assert.equal(cards[0].sources[0].title,"Island skink");
+    const {card} = await generateFeedFact(request);
+    assert.equal(card.sources[0].title,"Island skink");
   }
   assert.equal(urls.length,2);
   assert.equal(urls[1].get("gsrsearch"), "Island lizard");
@@ -1979,11 +1992,11 @@ test("a disambiguation page follows only a unique topic match", async () => {
       : "The algorithm compares characters starting at the end of the pattern.";
     return jsonResponse({query:{pages:{"1":{title,fullurl:"https://en.wikipedia.org/wiki/" + title,extract}}}});
   };
-  const args = {...generationArgs("ambiguous",{requestedCount:1}),apiKey:""};
-  await assert.rejects(generateFeedFacts({...args,topicPaths:[{path:["Science","Boyer-Moore"],weight:1}]}),/No new readable/);
-  const result = await generateFeedFacts({...args,topicPaths:[{path:["String and Geometry Algorithms","Boyer-Moore"],weight:1}]});
+  const args = cardArgs("ambiguous",{apiKey:""});
+  await assert.rejects(generateFeedFact({...args,topic:{path:["Science","Boyer-Moore"]}}),/No new readable/);
+  const {card} = await generateFeedFact({...args,topic:{path:["String and Geometry Algorithms","Boyer-Moore"]}});
   assert.deepEqual(titles,["Boyer-Moore","Boyer-Moore string-search algorithm"]);
-  assert.equal(result.cards[0].title,titles[1]);
+  assert.equal(card.title,titles[1]);
 });
 
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {
@@ -1995,10 +2008,9 @@ test("Wikipedia cooldown skips redundant searches and allows cached articles thr
     requests++;
     return new Response("", {status:429, headers:{"Retry-After":"30"}});
   };
-  const args = {...generationArgs("busy",{requestedCount:2}),apiKey:""};
-  await assert.rejects(generateFeedFacts(args), /Wikipedia is busy. Try again in/);
-  const result = await generateFeedFacts({...args,topicPaths:[{path:["Uncached"],weight:1},{path:["Shared Article"],weight:1}]});
-  assert.equal(result.cards.length, 1);
-  assert.match(result.retryGuidance, /Wikipedia is busy/);
+  const args = {...cardArgs("busy",{apiKey:""}), count: 1};
+  await assert.rejects(writeCards(generateFeedFact, args), /Wikipedia is busy. Try again in/);
+  const {cards} = await writeCards(generateFeedFact, {...args, topics:[{path:["Uncached"]},{path:["Shared Article"]}]});
+  assert.deepEqual(cards.map(card => card.topicPath), [["Shared Article"]], "a topic that cannot load is skipped");
   assert.equal(requests, 1);
 });

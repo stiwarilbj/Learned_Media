@@ -57,22 +57,19 @@ const namedFunctionSource = (source, name) => {
   return source.slice(start, next < 0 ? undefined : next);
 };
 assert.match(gemini, /normalizeFactAngle\(requestedFactAngle\)/);
-assert.match(namedFunctionSource(gemini, "generateFacts"), /single: true.*rules: \[context\.angle\.instruction\]/,
-  "each card must use the captured operation angle");
+assert.match(namedFunctionSource(gemini, "generateFact"), /single: true.*rules: \[angle\.instruction\]/,
+  "each card must use its requested angle");
 assert.match(gemini, /fact\.status === "angle_unavailable"/);
 assert.match(gemini, /Choose a surprising example within the selected fact angle and assigned topic\./);
 assert.match(gemini, /"angle_unavailable"/);
 assert.match(route, /body\.factAngle !== undefined && !isFactAngle\(body\.factAngle\)/);
 assert.match(route, /factAngle: normalizeFactAngle\(body\.factAngle\)/);
-assert.match(page, /factAngle: batchAngle/);
-assert.match(page, /factAngle=\{activeFactBatch\?\.setup\.factAngle \?\? selectedFactAngle\}/);
-assert.match(feed, /Retry missing facts/);
-assert.match(feed, /End this batch/);
-assert.match(feed, /FactAngleControl value=\{factAngle\} onChange=\{onFactAngleChange\} disabled=\{factAngleLocked\}/);
+assert.match(page, /factAngle: selectedFactAngleRef\.current/, "each new card must read the latest angle");
+assert.match(page, /factAngle=\{selectedFactAngle\}/);
+assert.match(feed, /FactAngleControl value=\{factAngle\} onChange=\{onFactAngleChange\} id="feed-fact-angle"/);
 assert.match(setup, /FactAngleControl value=\{factAngle\} onChange=\{onFactAngleChange\}/);
-assert.match(control, /Applies to your next batch, including retries\./);
+assert.match(control, /Applies to each new card until you change it\./);
 assert.match(control, /aria-describedby/);
-assert.match(page, /activeFactBatchRef\.current\?\.key === "feed" \|\| !current \|\| current\.phase === "queued"/, "Retry must finish an interrupted feed before a queued detour");
 assert.match(nativeUI, /function retryFactBatch\(\)\s*\{\s*state\.generationError = "";\s*if \(activeFactBatch && activeFactBatch\.key === "feed"\)/, "Mac retry must preserve the active feed angle while a detour is queued");
 assert.match(nativeUI, /onClick: function \(event\) \{ event\.preventDefault\(\); retryFactBatch\(\); \}/);
 const retryStart = nativeUI.indexOf("  function retryFactBatch()");

@@ -463,7 +463,8 @@ async function getJson<T>(url: string, signal?: AbortSignal, priority = 0, cache
   try {
     if (signal?.aborted) throw new DOMException("Wikipedia request canceled.", "AbortError");
     const response = await performanceFetch("wikipedia", url, {
-      headers: { accept: "application/json", "user-agent": "LearnedMedia/0.2 (knowledge-feed)" },
+      // In a browser, a custom user agent can add a CORS preflight to every lookup.
+      headers: { accept: "application/json", ...(typeof window === "undefined" ? { "user-agent": "LearnedMedia/0.2 (knowledge-feed)" } : {}) },
       ...(cacheResponse ? { next: { revalidate: 3600 } } : { cache: "no-store" as const }),
       signal: controller.signal
     });

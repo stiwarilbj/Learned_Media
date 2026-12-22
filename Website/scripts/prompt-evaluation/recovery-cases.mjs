@@ -16,8 +16,7 @@ export function truncatedSlotOptions(slot) {
 
 export function assertSlotRecovery(h, {slot, state, result, published}) {
   const {assert} = h;
-  assert.equal(result.completedCount, 7);
-  assert.equal(result.partial, false);
+  assert.equal(result.cards.length, 7);
   assert.equal(h.geminiCallCount(state), 8);
   const paths = state.groundingPrompts.map(prompt => JSON.parse(prompt.split('Topic path: ')[1].split('\n')[0]).data);
   assert.deepEqual(paths.splice(slot, 1)[0], paths[slot]);
