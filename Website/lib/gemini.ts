@@ -2,6 +2,7 @@ import { CARD_MODEL_TIMEOUT_MS, excerptCard, excerptChoices } from "./wikipedia-
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
+import { mappedTopicArticle, placeArticle, subtopicSubject } from "./topic-articles";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
@@ -915,17 +916,25 @@ type CardPassage = GroundingEvidence & { source: WikipediaSource };
 
 // Catalog labels can be generic subtopics or use a different naming convention
 // from the article. Keep the subject in the lookup for both generation paths.
-function articleForTopic(path: readonly string[]) {
+function articleForTopic(path: readonly string[]): string {
+  const mapped = mappedTopicArticle(path);
+  if (mapped) return mapped;
+  const subject = subtopicSubject(path);
+  if (subject) return articleForTopic(subject);
   const leaf = path.at(-1)!.trim();
   const parent = path.at(-2);
   const category = path.at(-3);
   if (parent && (category === "Presidents" || category === "Vice Presidents") && /\(\d{4}/.test(parent)) {
     return parent.replace(/\s*\(\d{4}.*$/, "");
   }
-  if (category && parent === "Political Institutions and Parties") return "Politics of " + category;
-  if (category && parent === "Leaders and Governments" && /Leaders|Governments/.test(leaf)) return "Politics of " + category;
+  if (category && parent === "Political Institutions and Parties") return placeArticle("Politics", category);
+  if (category && parent === "Leaders and Governments" && /Leaders|Governments/.test(leaf)) return placeArticle("Politics", category);
+  if (category && parent === "Major Political Events") {
+    if (leaf === "Modern Government and Elections") return placeArticle("Politics", category);
+    if (/^(State Formation and Constitutional Change|Major Wars and Political Crises|Political Parties and Social Movements|Decolonization and International Relations)$/.test(leaf)) return placeArticle("History", category);
+  }
   if (path.includes("U.S. Political History")) {
-    if (parent && (category === "Governors" || category === "Local Histories")) return "History of " + parent;
+    if (parent && (category === "Governors" || category === "Local Histories")) return placeArticle("History", parent);
     if (parent && category === "Cabinet" && /^(Institutional History|Secretaries and Leadership|Major Decisions and Controversies)$/.test(leaf)) {
       return parent.startsWith("Secretary") ? "United States " + parent.split(" and Secretary")[0]
         : parent.startsWith("Attorney General") ? "United States Attorney General" : "Cabinet of the United States";

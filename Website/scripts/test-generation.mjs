@@ -29,6 +29,7 @@ const { completeSentenceChunks, selectEvidence, evidencePassageKey, stableEviden
 const { factSpecificityReason, FactSpecificityError, SPECIFICITY_FAILURE } = require("../lib/fact-specificity.ts");
 const { FactNoveltyIndex, factNoveltySignature, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
 const { sharedWikipediaResolutionCache } = require("../lib/wikipedia.ts");
+const { TOPIC_ARTICLES, mappedTopicArticle } = require("../lib/topic-articles.ts");
 const originalFetch = globalThis.fetch;
 const originalDateNow = Date.now;
 const words = ["amber", "birch", "cobalt", "delta", "ember", "fossil", "granite", "harbor", "indigo", "juniper", "kelp"];
@@ -359,6 +360,72 @@ test("generic history labels look up the assigned person or place before spendin
     assert.deepEqual(state.wikipediaQueries,[title]);
     assert.deepEqual(result.cards[0].topicPath,path);
     assert.equal(geminiCallCount(state),1);
+  }
+});
+
+async function lookupTitles(path) {
+  const state = installNetworkMock();
+  const {cards} = await generateFeedFacts({...generationArgs("topic-article",{requestedCount:1}), apiKey:"", topicPaths:[{path,weight:1}]});
+  assert.deepEqual(cards[0].topicPath, path, "the displayed topic must not change");
+  return state.wikipediaQueries;
+}
+
+test("ambiguous topics look up their checked article in one request", async () => {
+  for (const [path, title] of [
+    [["Science","Computer Science","Computer Architecture","Buses"], "Bus (computing)"],
+    [["Science","Computer Science","Hardware","Buses"], "Bus (computing)"],
+    [["Science","Computer Science","Systems Programming","Rust"], "Rust (programming language)"],
+    [["Science","Computer Science","Systems Programming","C"], "C (programming language)"],
+    [["Science","Computer Science","Systems Programming","Signals"], "Signal (IPC)"],
+    [["Science","Computer Science","Operating Systems","Processes"], "Process (computing)"],
+    [["Science","Computer Science","Data Science","pandas"], "Pandas (software)"],
+    [["Science","Computer Science","Concurrency and Parallelism","Locks"], "Lock (computer science)"],
+    [["Science","Computer Science","Databases","Relational Database Concepts","Locks"], "Record locking"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("a mapped word keeps its own meaning in another category", async () => {
+  for (const [path, title] of [
+    [["Science","Computer Science","Artificial Intelligence","Deep Learning","Transformers"], "Transformer (deep learning)"],
+    [["Entertainment","Movies","Highest-Grossing Film Series","Transformers","Transformers"], "Transformers (film)"],
+    [["Geography","Rivers","Amazon"], "Amazon River"],
+    [["Entertainment","Literature","Books","Gone with the Wind"], "Gone with the Wind (novel)"],
+    [["Entertainment","Movies","Highest-Grossing Films Adjusted for Inflation","Gone with the Wind"], "Gone with the Wind (film)"],
+    [["Science","Technology","Transportation","Buses"], "Buses"],
+    [["Buses"], "Buses"],
+    [["Science","Computer Science","constructor"], "constructor"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("generic subtopics look up the team, league, sport, war or country above them", async () => {
+  for (const [path, title] of [
+    [["Entertainment","Sports","Basketball","NBA","Boston Celtics","Modern Era"], "Boston Celtics"],
+    [["Entertainment","Sports","Basketball","WNBA","History","Modern Era"], "WNBA"],
+    [["Entertainment","Sports","Soccer","Premier League","Arsenal","Invincibles Era"], "Arsenal F.C."],
+    [["Entertainment","Sports","Cricket","Cricket National Teams","Australia","Early Test Cricket"], "Australia national cricket team"],
+    [["Entertainment","Sports","Tennis","Greatest Players"], "Tennis"],
+    [["Entertainment","Sports","Baseball","Baseball History","Dead-Ball Era"], "Dead-Ball Era"],
+    [["History","War History","Paris Commune","Memory and Legacy"], "Paris Commune"],
+    [["History","World Political History","Canada","Major Political Events","Major Wars and Political Crises"], "History of Canada"],
+    [["History","World Political History","Canada","Major Political Events","Modern Government and Elections"], "Politics of Canada"],
+    [["Science","Diseases","Viruses & Diseases","WHO","World Health Assembly Sessions","WHA 37"], "World Health Assembly"],
+    [["History","United States","U.S. Political History","Governors","Georgia","State Parties and Elections"], "History of Georgia (U.S. state)"],
+    [["History","United States","U.S. Political History","Local Histories","New York","Governors and Legislatures"], "History of New York (state)"],
+    [["History","World Political History","Ireland","Political Institutions and Parties","Constitutional Development"], "Politics of the Republic of Ireland"],
+    [["Modern Era"], "Modern Era"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("every mapped article belongs to a current catalog topic", () => {
+  const {createCatalogTopics, flattenTopics} = require("../lib/topic-catalog.ts");
+  const used = new Set(flattenTopics(createCatalogTopics()).flatMap(({path}) => {
+    const branch = path.slice(0, -1).reverse().find(label => TOPIC_ARTICLES[label]?.[path.at(-1)]);
+    return branch ? [branch + " > " + path.at(-1)] : [];
+  }));
+  for (const [branch, articles] of Object.entries(TOPIC_ARTICLES)) for (const [label, title] of Object.entries(articles)) {
+    assert.ok(used.has(branch + " > " + label), `${branch} > ${label} is not in the catalog`);
+    assert.ok(title === title.trim() && title !== label && !/[|#<>\[\]{}_]/.test(title), `${title} is not an article title`);
+    assert.equal(mappedTopicArticle([branch, label]), title);
   }
 });
 
