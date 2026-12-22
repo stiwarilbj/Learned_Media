@@ -31,6 +31,8 @@ const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
 const CARD_SOURCE_TIMEOUT_MS = 12_000;
 // Flash usually needs a few seconds for a card. After that, try the next model.
 const CARD_ATTEMPT_TIMEOUT_MS = 6_000;
+// Time left for a second model when the first one stalls. After that the reader gets a Wikipedia excerpt.
+const CARD_SECOND_ATTEMPT_MS = 3_000;
 const GEMINI_RESPONSE_MIN_BYTES = 512 * 1024;
 const GEMINI_RESPONSE_FIXED_MARGIN_BYTES = 256 * 1024;
 const GEMINI_RESPONSE_BYTES_PER_TOKEN = 64;
@@ -58,6 +60,8 @@ type ModelPool = {
   cooldowns: Map<string, number>;
   transientFailureCounts: Map<string, number>;
   projectQuotaCooldownUntil: number;
+  /** Cards skip slow models until this time and use Wikipedia excerpts right away. */
+  cardsPausedUntil: number;
   rejected: boolean;
   inFlight: Set<string>;
   inFlightResolved: Set<string>;
@@ -160,6 +164,7 @@ async function poolFor(_apiKey: string, sessionId = "default-session") {
     cooldowns: new Map(),
     transientFailureCounts: new Map(),
     projectQuotaCooldownUntil: 0,
+    cardsPausedUntil: 0,
     rejected: false,
     inFlight: new Set(),
     inFlightResolved: new Set(),
@@ -958,7 +963,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
   };
   if (signal?.aborted) throw abortError();
   const pool = apiKey.trim() ? await poolFor(apiKey, sessionId) : undefined;
-  const useModel = Boolean(pool && (pool.ready || allowSavedKey && !pool.rejected));
+  const useModel = Boolean(pool && (pool.ready || allowSavedKey && !pool.rejected) && !(allowExcerpts && pool.cardsPausedUntil > Date.now()));
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
 
   // Bound the entire lookup, including any redirects and search fallback.
@@ -988,7 +993,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     const stop = () => controller.abort();
     signal?.addEventListener("abort", stop, { once: true });
     const attemptTimeout = CARD_ATTEMPT_TIMEOUT_MS + Math.max(0, sentenceCount - 3) * 500;
-    const deadline = allowExcerpts ? setTimeout(stop, attemptTimeout * 2 + 1_000) : undefined;
+    const deadline = allowExcerpts ? setTimeout(() => { if (pool) pool.cardsPausedUntil = Date.now() + MODEL_COOLDOWN_MS; stop(); }, attemptTimeout + CARD_SECOND_ATTEMPT_MS) : undefined;
     try {
       const priorClaims = new PriorFactClaimSelector(history).select([slot.path], 4, 600);
       // The feed already has the original text. Only provider diagnostics need a correction pass.
@@ -1265,6 +1270,7 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
       return { ok: false as const, status: "rate-limited" as const, message: "Gemini is rate-limited. Retry after the displayed time.", models, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
     }
     pool.projectQuotaCooldownUntil = 0;
+    pool.cardsPausedUntil = 0;
     pool.rejected = false;
     pool.models = [...ALLOWED_GEMINI_MODELS];
     pool.checks.clear();

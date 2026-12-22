@@ -1831,12 +1831,17 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
       await assert.rejects(pending,/canceled/i);
       assert.equal(calls,1);
     } else {
-      // One slow model and one fallback, about 6 seconds each. Then the reader gets the article.
-      for(const call of [1,2]){
+      // About 6 seconds for the first model and 3 for a second. Then the reader gets the article.
+      for(const [call,wait] of [[1,6_000],[2,3_000]]){
         await until(()=>calls===call);
-        t.mock.timers.tick(6_000);
+        t.mock.timers.tick(wait);
       }
-      assert.equal((await pending).card.provenance.provider,"wikipedia");
+      const {card}=await pending;
+      assert.equal(card.provenance.provider,"wikipedia");
+      assert.equal(calls,2);
+      // The next card doesn't wait for slow models again.
+      const next=await generateFeedFact(cardArgs(sessionId,{avoid:[rememberFact(card)]}));
+      assert.equal(next.card.provenance.provider,"wikipedia");
       assert.equal(calls,2);
     }
     t.mock.timers.reset();
@@ -1844,10 +1849,59 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
   }
 });
 
+test("excerpts read naturally without a model", () => {
+  const {plainSentences}=require("../lib/plain-english.ts");
+  const cases={
+    // Asides, other names and exact days are left out.
+    "An octopus (pl.: octopuses) is a soft-bodied mollusc of the order Octopoda (, ok-TOP-ə-də).": ["An octopus is a soft-bodied mollusc of the order Octopoda."],
+    "Lava domes, also called dome volcanoes, have steep sides.": ["Lava domes have steep sides."],
+    "On Monday 28 December 1908, an earthquake destroyed the city.": ["In December 1908, an earthquake destroyed the city."],
+    "The stage uses foods such as dates, figs, olives, almonds and honey.": ["The stage uses foods such as dates and figs."],
+    "It should be noted that numerous reefs are situated near the coast.": ["Many reefs are near the coast."],
+    "The survey counted 1,234,567 birds.": ["The survey counted about 1.2 million birds."],
+    // Long sentences are split, or lose a side note.
+    "The animal has a compact genome and a generation time of about two weeks; however, it cannot be cultured in a normal laboratory.": ["The animal has a compact genome and a generation time of about two weeks.", "But it can't be cultured in a normal laboratory."],
+    "The bridge, which was repainted by a local firm during the spring of 1890, carries thousands of cars and trains across the river every single day.": ["The bridge carries thousands of cars and trains across the river every single day."],
+    "Most photosynthetic organisms living in the open ocean are photoautotrophs, which means that they are able to make food directly from carbon dioxide.": ["Most photosynthetic organisms living in the open ocean are photoautotrophs.", "That means they can make food directly from carbon dioxide."],
+    // These must stay as they are.
+    "The treaty applied to every member state (except Denmark).": ["The treaty applied to every member state (except Denmark)."],
+    "On September 11, 2001, four planes were hijacked.": ["On September 11, 2001, four planes were hijacked."],
+    "Exactly 1,234,567 votes were counted.": ["Exactly 1,234,567 votes were counted."],
+    "Between 12,345 and 23,456 people attended.": ["Between 12,345 and 23,456 people attended."],
+    "In cavity species such as Apis cerana, Apis mellifera, and Apis nigrocincta, entrances to these cavities are guarded.": ["In cavity species such as Apis cerana, Apis mellifera, and Apis nigrocincta, entrances to these cavities are guarded."],
+    "The team performed Prior to the Storm in Paris.": ["The team performed Prior to the Storm in Paris."],
+    "She said, “It is not approximately correct,” and left.": ["She said, “It is not approximately correct,” and left."]
+  };
+  for(const [original,expected] of Object.entries(cases)) assert.deepEqual(plainSentences(original),expected);
+  // Splitting here would turn a claim into a fact, or leave half a sentence.
+  for(const original of [
+    "Critics of the project claimed that the dam was unsafe for the valley below, and it was closed for many years after the inspection.",
+    "They made a new bed for the river outside the city walls, so it is said, of lead and stone with channels at one and the other end.",
+    "It typically rejects moon snails because they are too large to open; limpets, rock scallops and abalone, because they are too securely fixed."
+  ]) assert.equal(plainSentences(original).length,1,original);
+});
+
+test("an edited excerpt keeps its order, evidence and every number from the source", () => {
+  const {excerptChoices,excerptCard}=require("../lib/wikipedia-excerpts.ts");
+  const extract="== Nesting ==\nHoney bees (genus Apis) build their nests from wax; the workers shape it into cells that hold honey, pollen and young. The colony, which was studied by a team of researchers for more than 30 years, can contain about 40,000 workers during a warm summer season. In 1973, Karl von Frisch received a Nobel Prize for his work on bees.";
+  const source={title:"Honey bee",url:"https://en.wikipedia.org/wiki/Honey_bee",extract};
+  const [best]=excerptChoices(source,"Honey bee",4,5,"varied");
+  const card=excerptCard(source,best,{path:["Honey bee"],target:5,index:0});
+  assert.equal(card.sentences.length,card.evidence.length);
+  assert.ok(card.sentences.length>1);
+  card.sentences.forEach((sentence,i)=>{
+    const {quote}=card.evidence[i];
+    assert.ok(extract.includes(quote));
+    for(const number of sentence.match(/\d[\d,]*/g)??[]) assert.ok(quote.includes(number),`${number} is in the source`);
+    for(const name of sentence.slice(1).match(/\b\p{Lu}\p{L}+/gu)??[]) assert.ok(quote.includes(name),`${name} is in the source`);
+  });
+  assert.ok(!/genus|studied by a team/.test(card.body));
+});
+
 test("short Wikipedia articles stay factual and disambiguation or reference lists never become facts", async()=>{
   const {excerptChoices,editExcerpt}=require("../lib/wikipedia-excerpts.ts");
   assert.equal(editExcerpt('The engineer said, “We utilized all available tools.”'),'The engineer said, “We utilized all available tools.”');
-  assert.equal(editExcerpt("The result was not known prior to 1991."),"The result was not known before 1991.");
+  assert.equal(editExcerpt("The result was not known prior to 1991."),"The result wasn't known before 1991.");
   for(const extract of ["Mercury may refer to:\nMercury is a planet that orbits the Sun.", "== References ==\nA collection of essays published in New York.", "== Data ==\n{{A broken table contains numbers here.}}"]) {
     assert.equal(excerptChoices({extract,title:"Mercury"},"Mercury",3,5,"varied").length,0);
   }
@@ -1884,9 +1938,9 @@ test("Wikipedia editing keeps qualifiers, original quotes and standalone opening
   const {excerptChoices, editExcerpt, excerptCard} = require("../lib/wikipedia-excerpts.ts");
   const original = "A solar sail, also known as a light sail, can utilize sunlight as a means of propulsion[nb 1].";
   assert.equal(editExcerpt(original), "A solar sail can use sunlight for propulsion.");
-  assert.equal(editExcerpt("The probe did not travel approximately 10&nbsp;km (6.2 miles) prior to launch."), "The probe did not travel about 10 km before launch.");
+  assert.equal(editExcerpt("The probe did not travel approximately 10&nbsp;km (6.2 miles) prior to launch."), "The probe didn't travel about 10 km before launch.");
   assert.equal(editExcerpt("The telescope was built in 1905 by Jane Smith."), "In 1905, Jane Smith built the telescope.");
-  assert.equal(editExcerpt("The telescope was not built in 1905 by Jane Smith."), "The telescope was not built in 1905 by Jane Smith.");
+  assert.equal(editExcerpt("The telescope was not built in 1905 by Jane Smith."), "The telescope wasn't built in 1905 by Jane Smith.");
   const extract = ["A team kept the incident secret to prevent a scandal.", "The first of these was a successful experiment.", "During this period the team released its first prototype.", original].join("\n");
   const source = { title: "Solar sail", url: "https://en.wikipedia.org/wiki/Solar_sail", extract };
   const picks = excerptChoices(source, source.title, 1, 4, "varied");
