@@ -4296,6 +4296,8 @@
     const connectionToken = ++state.geminiConnectionToken;
     render();
     try {
+      // The app's native side keeps its own record of a rejected key for answers and search.
+      await bridge("resetGemini", {});
       const result = await cardWriter.testGeminiKey(keyAtStart, undefined, "mac-app", function (check) {
         if (!state.modelChecking || state.geminiConnectionToken !== connectionToken) return;
         state.modelChecks = state.modelChecks.map(function (item) { return item.model === check.model ? check : item; });

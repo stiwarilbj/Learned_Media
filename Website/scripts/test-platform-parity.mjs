@@ -599,6 +599,17 @@ test('a restored key costs no request until the first card, and old facts keep t
  const memory=context.api.normalizeMemory(card);assert.deepEqual(clean(memory.evidenceKeys),expected);
  assert.deepEqual(clean(context.api.normalizeMemory({...memory,evidenceKeys:['https en wikipedia org wiki test|early life|cafe walls built in 1900']}).evidenceKeys),expected);
 });
+test('connecting the same key again clears an earlier rejection on both sides',async()=>{
+ const order=[],state={key:'same-key',geminiStatus:'invalid',modelChecks:[],geminiConnectionToken:0,modelChecking:false};
+ const context={state,Date,ALLOWED_GEMINI_MODELS:['gemini-3.6-flash'],render(){},showToast(){},clearSessionSearchCaches(){},mergeGeminiModelOutcomes(){},bridge:async action=>{order.push(action);return true;},cardWriter:{testGeminiKey:async key=>{order.push('test '+key);return {status:'connected',models:[],message:'ok'};}}};
+ const start=native.indexOf('  async function testKey(');
+ runInNewContext(native.slice(start,native.indexOf('\n  }\n',start)+5)+';api={testKey};',context);
+ await context.api.testKey();
+ assert.deepEqual(order,['resetGemini','test same-key']);assert.equal(state.geminiStatus,'connected');
+ const swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
+ assert.match(swift,/case "resetGemini":[\s\S]{0,160}await gemini\.reset\(\)/);
+ assert.match(swift,/func reset\(\) async \{[\s\S]{0,120}await scheduler\.reset\(\)/);
+});
 test('Learn more without a key adds another passage from the same Wikipedia article',async()=>{
  const card=clean(nativeCardWriter().excerptCard(volcanoArticle,nativeCardWriter().excerptChoices(volcanoArticle,'Volcano',2,5,'varied')[0],{path:['Science','Volcano'],target:5,index:0}));
  const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);

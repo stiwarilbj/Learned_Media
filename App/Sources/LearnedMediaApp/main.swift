@@ -2048,6 +2048,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             Task { await gemini.reset() }
             do { try keychain.save("gemini-api-key", data: Data(geminiKey.utf8)); respond(id: id, result: true) }
             catch { respond(id: id, error: "Gemini key could not be remembered in Keychain.") }
+        case "resetGemini":
+            // Reconnecting the same key starts afresh, so a key that Google rejected earlier can work again.
+            Task { await gemini.reset() }
+            respond(id: id, result: true)
         case "geminiRequest":
             let model = payload["model"] as? String ?? ""
             let key = payload["key"] as? String ?? geminiKey
