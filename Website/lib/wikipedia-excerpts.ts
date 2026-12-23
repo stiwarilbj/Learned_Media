@@ -35,7 +35,7 @@ function readingEase(lines: Line[], subject: string[]) {
   return 206.8 - 1.015 * words.length / lines.length - 84.6 * syllables / words.length;
 }
 
-function* originalSentences(paragraph: string) {
+export function* originalSentences(paragraph: string) {
   let pending = "";
   for (const piece of completeSentences(paragraph)) {
     const sentence = pending + piece;
@@ -141,7 +141,7 @@ const sectionHooks: [RegExp, string][] = [
   [/^(?:risks?|risk factors|dangers|safety)$/i, "what the risks are"]
 ];
 
-function excerptHook(section: string, first: string, title: string) {
+export function excerptHook(section: string, first: string, title: string) {
   // Form a question only when the subject is unambiguous. Keep the answer in the body.
   const discoveryDate = first.match(/^In \d{4}, .{3,50} discovered (the .{2,60})\.$/);
   if (discoveryDate) return "Who discovered " + discoveryDate[1] + "?";

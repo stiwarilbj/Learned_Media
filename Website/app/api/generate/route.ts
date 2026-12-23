@@ -14,6 +14,7 @@ type GenerateBody = {
   rabbitHole?: string | null;
   factAngle?: string;
   index?: number;
+  quick?: boolean;
 };
 
 /** One request writes one card. */
@@ -32,6 +33,7 @@ export async function POST(request: Request) {
       rabbitHole: body.rabbitHole,
       factAngle: normalizeFactAngle(body.factAngle),
       index: body.index,
+      quick: body.quick === true,
       signal: request.signal
     });
     return NextResponse.json(result);

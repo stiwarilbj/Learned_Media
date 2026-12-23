@@ -28,7 +28,7 @@ const { parseStructuredResponse } = require("../lib/structured-response.ts");
 const { transientRetryDelayMs } = require("../lib/retry-timing.ts");
 const { completeSentenceChunks, rememberFact, selectEvidence, evidencePassageKey, stableEvidenceId, restoreEvidenceReferences, factWritingRules, difficultyRubric, SENTENCE_LENGTH_OPTIONS, validateDraft } = require("../lib/fact-quality.ts");
 const { factSpecificityReason, FactSpecificityError, SPECIFICITY_FAILURE } = require("../lib/fact-specificity.ts");
-const { FactNoveltyIndex, factNoveltySignature, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
+const { FactNoveltyIndex, factNoveltySignature, factNoveltySignatures, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
 const { sharedWikipediaResolutionCache } = require("../lib/wikipedia.ts");
 const { TOPIC_ARTICLES, mappedTopicArticle } = require("../lib/topic-articles.ts");
 const originalFetch = globalThis.fetch;
@@ -138,8 +138,7 @@ function installNetworkMock(options = {}) {
         const sentences = sentenceSet(word, count);
         output = {
           status: "grounded", title: factBundle(word).title, hook: factBundle(word).hook, claim: factBundle(word).claim,
-          sentences, claimEvidenceIds: [passage.id],
-          evidence: sentences.map((_, sentence) => ({sentence, evidenceIds: [passage.id]}))
+          sentences
         };
         if (options.needsEvidenceSlot === words.indexOf(word) && !state.omittedSlots.has(word)) {
           state.omittedSlots.add(word);
@@ -520,8 +519,8 @@ test("a project quota limit leaves the first card on screen and sends nothing mo
 for (const [description, options] of [
   ["overload", {requestFailures:Object.fromEntries(ALLOWED_GEMINI_MODELS.map(m=>[m,503]))}],
   ["malformed JSON", {malformedModels:ALLOWED_GEMINI_MODELS}],
-  ["overload followed by invalid evidence", {requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:503},
-    transformOutput(output){if (output.evidence) output.evidence=[]; return output;}}]
+  ["overload followed by an unusable card", {requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:503},
+    transformOutput(output){if (output.sentences) output.sentences=output.sentences.slice(1); return output;}}]
 ]) test(description + " spends at most two requests on a card", async () => {
   const state=installNetworkMock(options);
   const sessionId=await connectMock(state);
@@ -546,9 +545,8 @@ test("a truncated card gets one fallback with a larger limit",async()=>{
 
 for (const [description,damage] of [
   ["wrong title type", card=>card.title=123],
-  ["unknown citation", card=>card.evidence[0].evidenceIds=["foreign"]],
   ["unsupported number", card=>card.sentences[0]+=" In 18331."],
-  ["missing claim support", card=>card.claimEvidenceIds=[]],
+  ["missing claim", card=>delete card.claim],
   ["unsupported angle", card=>card.status="angle_unavailable"],
   ["unsupported cause", card=>card.claim="The amber meteorograph caused a flood at the observatory."],
   ["missing sentence", card=>card.sentences.pop()]
@@ -1783,7 +1781,7 @@ test("validation diagnostics coalesce by operation, slot and type without retain
 
 test("total validation failure retains compact diagnostic counts", async () => {
   const state = installNetworkMock({transformOutput(output) {
-    if (output.evidence) output.evidence[0].evidenceIds = ["unknown"];
+    if (output.sentences) output.sentences[0] += " In 18331.";
     return output;
   }});
   const sessionId = await connectMock(state);
@@ -1931,27 +1929,182 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
         if(cancel) controller.abort();
       });
     };
-    t.mock.timers.enable({apis:["setTimeout"]});
+    t.mock.timers.enable({apis:["setTimeout","Date"],now:originalDateNow()});
     const pending=generateFeedFact(cardArgs(sessionId,{signal:controller.signal}));
     if(cancel){
       await assert.rejects(pending,/canceled/i);
       assert.equal(calls,1);
     } else {
-      // About 6 seconds for the first model and 3 for a second. Then the reader gets the article.
-      for(const [call,wait] of [[1,6_000],[2,3_000]]){
-        await until(()=>calls===call);
-        t.mock.timers.tick(wait);
-      }
+      // One stalled request is enough. A second model would keep the reader waiting and cost another request.
+      await until(()=>calls===1);
+      t.mock.timers.tick(8_500);
       const {card}=await pending;
       assert.equal(card.provenance.provider,"wikipedia");
-      assert.equal(calls,2);
+      assert.equal(calls,1);
       // The next card doesn't wait for slow models again.
       const next=await generateFeedFact(cardArgs(sessionId,{avoid:[rememberFact(card)]}));
       assert.equal(next.card.provenance.provider,"wikipedia");
-      assert.equal(calls,2);
+      assert.equal(calls,1);
     }
     t.mock.timers.reset();
     assert.equal(state.wikipediaQueries.length,1);
+  }
+});
+
+/** Hold Gemini's answers until the test releases them. Wikipedia answers at once. */
+function holdGemini(state) {
+  const mock=globalThis.fetch, held=[];
+  globalThis.fetch=(url,init)=>{
+    if(!String(url).includes("generativelanguage.googleapis.com"))return mock(url,init);
+    return new Promise((resolve,reject)=>{
+      init.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+      held.push({model:String(url).match(/models\/([^:]+)/)[1],prompt:JSON.parse(init.body).contents[0].parts[0].text,answer:()=>resolve(mock(url,init))});
+    });
+  };
+  return held;
+}
+
+test("quick cards appear while Gemini writes, never share its passage and cost nothing", async () => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const held=holdGemini(state);
+  const writing=generateFeedFact(cardArgs(sessionId));
+  await until(()=>held.length===1);
+  const reserved=evidenceFrom(held[0].prompt).section;
+  const quick=[];
+  for(let index=0;index<3;index++) quick.push((await generateFeedFact(cardArgs(sessionId,{quick:true,avoid:quick.map(rememberFact)}))).card);
+  assert.ok(quick.every(card=>card.provenance.provider==="wikipedia" && card.evidence[0].section!==reserved));
+  assert.equal(held.length,1);
+  held[0].answer();
+  const {card}=await writing;
+  assert.equal(card.provenance.provider,"gemini");
+  assert.equal(card.evidence[0].section,reserved);
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("a run shows a quick card first and then uses every Gemini answer, even slow ones", async () => {
+  for (const [ms,providers] of [[0,["wikipedia","gemini","gemini","gemini"]],[220,["wikipedia","wikipedia","gemini","gemini"]]]) {
+    const state=installNetworkMock({delayMs:ms});
+    const sessionId=await connectMock(state);
+    const shown=[];
+    await runCardsOneByOne({
+      count:4, patienceMs:150, signal:new AbortController().signal, topics:()=>words.slice(0,6).map(word=>({path:["Science",`${word} topic`]})),
+      write:async(topic,index,quick)=>(await generateFeedFact({...cardArgs(sessionId),topic,index,quick,avoid:shown.map(rememberFact)})).card,
+      show(card){shown.push(card);return true;}
+    });
+    assert.deepEqual(shown.map(card=>card.provenance.provider),providers);
+    assert.equal(geminiCallCount(state),providers.filter(name=>name==="gemini").length);
+    assert.equal(new Set(shown.map(card=>card.topicPath.join())).size,4,"no topic repeats");
+  }
+});
+
+test("Gemini never gets a passage that an earlier card used, and unusable passages are not sent again", async () => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const mock=globalThis.fetch, passages=[];
+  let usable=true;
+  globalThis.fetch=(url,init)=>{
+    if(!String(url).includes("generativelanguage.googleapis.com"))return mock(url,init);
+    passages.push(evidenceFrom(JSON.parse(init.body).contents[0].parts[0].text).text);
+    if(usable)return mock(url,init);
+    const text=JSON.stringify({status:"needs_evidence"});
+    return Promise.resolve(new Response(JSON.stringify({candidates:[{finishReason:"STOP",content:{parts:[{text}]}}]}),{status:200}));
+  };
+  const shown=[];
+  const next=async()=>{
+    // The feed sends its history in this compact form.
+    const {card}=await generateFeedFact(cardArgs(sessionId,{index:shown.length,avoid:factNoveltySignatures(shown.map(rememberFact))}));
+    shown.push(card);
+    return card.provenance.provider;
+  };
+  for(let count=0;count<4;count++)assert.equal(await next(),"gemini");
+  assert.equal(new Set(passages).size,4);
+  usable=false;
+  for(let count=0;count<3;count++)assert.equal(await next(),"wikipedia");
+  assert.equal(new Set(passages).size,passages.length);
+});
+
+test("a topic whose text is all used gets an unused excerpt first and Gemini only after that", async () => {
+  const text="Amber drills use a hollow bit because it brings out a complete core. Amber teams label each core so that the layers stay in order. Amber labs keep the cores cold to protect the gas inside them.";
+  const state=installNetworkMock({articleText:`== Drilling ==\n${text}`});
+  const sessionId=await connectMock(state);
+  const url="https://en.wikipedia.org/wiki/Shared_Article";
+  const used=quotes=>quotes.map((quote,index)=>rememberFact({id:`old-${index}`,title:`Old ${index}`,hook:"",body:`Old body ${index}`,claim:`Old claim ${index}`,topicPath:["History"],sources:[{url,canonicalUrl:url}],evidence:[{quote,section:"Drilling",sourceIndex:0}]}));
+  const args=avoid=>cardArgs(sessionId,{settings:{obscurity:5,sentenceLength:1,surpriseMe:false},avoid:factNoveltySignatures(used(avoid))});
+  assert.equal((await generateFeedFact(args([text]))).card.provenance.provider,"wikipedia");
+  assert.equal(geminiCallCount(state),0);
+  await generateFeedFact(args([text,...text.match(/[^.]+\./g).map(item=>item.trim())])).catch(error=>assert.match(error.message,/No new readable/));
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("a stalled model is left alone for longer each time while another one takes over", async t => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const held=holdGemini(state);
+  t.mock.timers.enable({apis:["setTimeout","Date"],now:originalDateNow()});
+  const stall=async()=>{
+    const count=held.length;
+    const pending=generateFeedFact(cardArgs(sessionId));
+    await until(()=>held.length===count+1);
+    t.mock.timers.tick(8_500);
+    assert.equal((await pending).card.provenance.provider,"wikipedia");
+  };
+  const quiet=async()=>{
+    const count=held.length;
+    await generateFeedFact(cardArgs(sessionId));
+    assert.equal(held.length,count,"no request during the pause");
+  };
+  await stall();
+  t.mock.timers.tick(19_000);
+  await quiet();
+  t.mock.timers.tick(1_000);
+  await stall();
+  assert.deepEqual(held.map(call=>call.model),ALLOWED_GEMINI_MODELS.slice(0,2));
+  t.mock.timers.tick(39_000);
+  await quiet();
+  t.mock.timers.tick(1_000);
+  const pending=generateFeedFact(cardArgs(sessionId));
+  await until(()=>held.length===3);
+  held[2].answer();
+  assert.equal((await pending).card.provenance.provider,"gemini");
+});
+
+test("a daily limit is checked once an hour at most, not every minute", async t => {
+  const [daily]=ALLOWED_GEMINI_MODELS;
+  const state=installNetworkMock({requestFailures:{[daily]:429},retryDelay:"30s",
+    quotaIds:["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]});
+  const sessionId=await connectMock(state);
+  // Noon in California, well before the quota returns.
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-07-01T19:00:00Z")});
+  const asked=()=>geminiCalls(state).filter(call=>call.model===daily).length;
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),1);
+  t.mock.timers.setTime(Date.parse("2026-07-01T19:59:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),1);
+  t.mock.timers.setTime(Date.parse("2026-07-01T20:01:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),2);
+  // Ten minutes before midnight, the wait ends when the quota does.
+  t.mock.timers.setTime(Date.parse("2026-07-02T06:50:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  t.mock.timers.setTime(Date.parse("2026-07-02T07:01:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),4);
+});
+
+test("a card with a poor heading is fixed here instead of being thrown away", async () => {
+  for (const damage of [
+    card=>{card.hook="Too short";},
+    card=>{card.hook="This heading keeps going for far more than the twelve words that fit on one card";},
+    card=>{card.hook=card.title;},
+  ]) {
+    const state=installNetworkMock({transformOutput(output){ if(output.status) damage(output); return output; }});
+    const {card}=await generateFeedFact(cardArgs(await connectMock(state)));
+    assert.equal(card.provenance.provider,"gemini");
+    assert.notEqual(card.hook,card.title);
+    assert.ok(card.hook.split(" ").length>=4 && card.hook.split(" ").length<=12, card.hook);
+    assert.equal(geminiCallCount(state),1);
   }
 });
 

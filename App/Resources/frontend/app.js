@@ -5,8 +5,6 @@
   const shared = window.LEARNED_MEDIA_SHARED;
   const DEFAULT_SETTINGS = shared.DEFAULT_SETTINGS;
   const TOPIC_CATALOG_VERSION = shared.TOPIC_CATALOG_VERSION;
-  const PRIMARY_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
-  const ALLOWED_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
   const factDownloads = window.LEARNED_MEDIA_FACT_DOWNLOADS;
   let downloadMode = "pdf-single", downloadTask = null, downloadStatus = "", downloadJobToken = 0, downloadCollection = "all";
   const TOPICS = window.LEARNED_MEDIA_TOPIC_CATALOG || [];
@@ -29,15 +27,23 @@
   const cardFollowUps = window.LEARNED_MEDIA_CARD_FOLLOW_UPS;
   const topicDetours = window.LEARNED_MEDIA_TOPIC_DETOURS;
   const factAngleOptions = window.LEARNED_MEDIA_FACT_ANGLES || [];
-  // Without Gemini, the website's excerpt writer makes the cards from articles this app downloads.
+  // The website's own code writes each card. This app downloads the articles and sends the Gemini requests.
   const WIKIPEDIA_WAIT_NOTICE_MS = 4000;
   const WIKIPEDIA_TIMEOUT_MS = 75000;
   const WIKIPEDIA_LICENSE_URL = "https://en.wikipedia.org/wiki/Wikipedia:Text_of_the_Creative_Commons_Attribution-ShareAlike_4.0_International_License";
-  const wikipediaCards = window.LEARNED_MEDIA_WIKIPEDIA_CARDS({
-    wikipediaEvidenceLink: wikipediaEvidenceLink,
-    wikipediaBusyMessage: function () { return undefined; },
-    resolveWikipediaArticle: function (title) { return loadWikipediaArticle(title); }
+  const cardWriter = window.LEARNED_MEDIA_CARD_WRITER({
+    wikipedia: {
+      wikipediaEvidenceLink: wikipediaEvidenceLink,
+      wikipediaBusyMessage: function () { return undefined; },
+      wikipediaBusyError: function () { return undefined; },
+      WikipediaBusyError: class extends Error {},
+      // Only the card writer passes a signal. Its requests belong to the current run.
+      resolveWikipediaArticle: function (title, signal) { return loadWikipediaArticle(title, signal && cardRun && cardRun.signal); },
+      resolveWikipediaSources: async function (titles) { const article = await loadWikipediaArticle(titles[0], cardRun && cardRun.signal); return article ? [article] : []; }
+    },
+    fetchGemini: fetchGemini
   });
+  const ALLOWED_GEMINI_MODELS = cardWriter.ALLOWED_GEMINI_MODELS;
   const sourceSpotlightStates = new Map();
   const sourceSpotlightRequests = new Map();
   let adaptationRequest = null;
@@ -130,8 +136,6 @@
     youtubeSearchError: "",
     connectionToken: 0,
     geminiConnectionToken: 0,
-    generationRequestToken: 0,
-    activeGenerationSentenceLength: 3,
     lastCompletedBatchSetup: null,
     repeatBatchPreview: null,
     repeatMenuOpen: false,
@@ -145,11 +149,11 @@
   let nativeCredentialOwner = null;
   let nativeKeySyncError = "";
   let nativeAccountRestored = false;
-  let nativeCheckedRestoredKey = "";
-  function checkRestoredNativeKey(key) {
-    if (!nativeAccountRestored || !key || state.key !== key || nativeCheckedRestoredKey === key) return;
-    nativeCheckedRestoredKey = key;
-    testKey();
+  /** The next card or answer checks a saved key while doing useful work, so no request is spent on a test. */
+  function useRestoredNativeKey(key) {
+    if (!nativeAccountRestored || !key || state.key !== key || state.geminiStatus !== "not-configured") return;
+    state.geminiStatus = "saved";
+    render();
   }
   const nativeCredentials = new window.LearnedMediaCredentials.AccountCredentials({
     read: function (owner, provider) { return bridge("credentialRead", { owner: owner, provider: provider }).then(function (value) { return value || undefined; }); },
@@ -159,20 +163,18 @@
     changed: function (keys) {
       const restored = !nativeKeyEditing && keys.gemini && keys.gemini !== state.key;
       if (state.key !== keys.gemini) {
-        endKeyedGeneration();
         cancelCardAdaptation();
         cancelCardGlossary();
         for (const entry of learningTasks.values()) entry.task?.cancel?.();
         learningTasks.clear();
         state.keyEditEpoch += 1;
         state.loadingCard = null; state.questionLoading = null; state.modelChecking = false;
-        nativeCheckedRestoredKey = "";
         state.key = keys.gemini; state.geminiStatus = "not-configured";
         state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; });
-        clearSessionSearchCaches(); state.geminiConnectionToken += 1; state.generationRequestToken += 1;
+        clearSessionSearchCaches(); state.geminiConnectionToken += 1;
       }
       if (state.youtubeKey !== keys.youtube) { invalidateNativeYouTubeSync(); state.youtubeKey = keys.youtube; state.youtubeStatus = "not-configured"; state.youtubeError = ""; state.connectionToken += 1; clearNativeYouTubeProgress(); }
-      bridge("useKeys", keys).then(function () { if (restored) checkRestoredNativeKey(keys.gemini); }).catch(function () {});
+      bridge("useKeys", keys).then(function () { if (restored) useRestoredNativeKey(keys.gemini); }).catch(function () {});
       if (!nativeKeyEditing) render();
     },
     status: function (status, message) {
@@ -222,9 +224,13 @@
   function normalizeMemory(item) {
     const evidence = memoryEvidence(item);
     const sourceUrls = item.sourceUrls || (item.sources || []).map(function (source) { return source.canonicalUrl || source.url; }).filter(Boolean);
-    const evidenceKeys = item.evidenceKeys || evidence.map(function (entry) {
-      return [entry.url || "", entry.section || "", entry.quote || ""].join("|").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9|]+/g, " ").trim();
-    });
+    // The card writer looks used passages up by this key, so it must match the website's.
+    const plain = function (text) { return String(text || "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+    const evidenceKeys = item.evidenceKeys ? item.evidenceKeys.map(function (key) {
+      // Facts saved by older versions have a simplified address here.
+      const parts = key.split("|"), url = sourceUrls.find(function (source) { return plain(source) === parts[0]; });
+      return url ? [url].concat(parts.slice(1)).join("|") : key;
+    }) : evidence.map(function (entry) { return [String(entry.url || "").split("#")[0], plain(entry.section), plain(entry.quote)].join("|"); });
     const evidenceSections = item.evidenceSections || evidence.map(function (entry) { return entry.section; }).filter(Boolean);
     const normalized = Object.assign({}, item, {
       fingerprint: item.fingerprint || factFingerprint(item),
@@ -242,6 +248,7 @@
   let requestID = 0;
   let generationToken = 0;
   let activeGenerationTask = null;
+  let cardRun = null;
   let generationSource = "wikipedia";
   let activeGenerationDetourId = null;
   let selectedFactAngle = "varied";
@@ -311,15 +318,6 @@
   function factAngleOption(id) { return factAngleOptions.find(function (option) { return option.id === id; }) || factAngleOptions[0] || { id: "varied", label: "Varied", description: "Keep the usual mix of distinct, specific facts.", instruction: "Use the existing varied selection of distinct, specific facts." }; }
   function clearFactAngleBatch() { activeFactBatch = null; selectedFactAngle = "varied"; state.activeGenerationSlotIds = []; }
   function endFactAngleBatch() { clearFactAngleBatch(); }
-  /** Stop a batch that depends on the key being replaced. A Wikipedia batch uses no key, so it carries on and Gemini joins once connected. */
-  function endKeyedGeneration() {
-    if (activeFactBatch && state.loading && generationSource !== "gemini") return false;
-    if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; }
-    generationToken += 1;
-    if (activeGenerationTask) activeGenerationTask.cancel?.();
-    activeGenerationTask = null; state.loading = false;
-    return true;
-  }
   function buildTopicNode(seed, parentPath, depth, rootIndex) {
     const label = String(typeof seed === "string" ? seed : titleCaseCatalogLabel(seed.label)).replace(/\s+/g, " ").trim();
     if (!label) return null;
@@ -501,12 +499,6 @@
   window.__nativeEvent = function (message) {
     if (message && message.type === "exportProgress" && message.token === downloadJobToken) { downloadStatus = message.message; render(); return; }
     if (!message) return;
-    if (message.type === "generationStatus" && message.token === state.generationRequestToken) {
-      mergeGeminiModelOutcomes(message.modelOutcomes || []);
-      if (message.status) state.geminiStatus = message.status;
-      render();
-      return;
-    }
     if (message.type === "operationStatus") {
       const owner=pending.get(message.requestId);
       if(!owner || owner.workspace!==state.workspaceId || owner.epoch!==generationToken || owner.keyEpoch!==state.keyEditEpoch)return;
@@ -514,27 +506,6 @@
       if (message.status) state.geminiStatus = message.status;
       render();
       return;
-    }
-    if (message.type === "modelCheck" && state.modelChecking && message.token === state.geminiConnectionToken) {
-      const check = message.check;
-      if (check && check.model) {
-        const next = state.modelChecks.filter(function (item) { return item.model !== check.model; });
-        next.push(check);
-        next.sort(function (left, right) { return ALLOWED_GEMINI_MODELS.indexOf(left.model) - ALLOWED_GEMINI_MODELS.indexOf(right.model); });
-        state.modelChecks = next;
-      }
-      render();
-      return;
-    }
-    if (message.type === "generationCard" && message.token === state.generationRequestToken && state.started) {
-      const raw = message.card;
-      const assignment = message.detourId && Number.isInteger(message.detourSlot) ? { id: message.detourId, slot: message.detourSlot } : undefined;
-      if (!acceptNewFact(raw, state.activeGenerationSentenceLength, assignment, message.slotId, message.slot)) return;
-      saveState();
-      render();
-      if (assignment) requestAnimationFrame(function () {
-        if (state.topicDetour && state.topicDetour.id === assignment.id) checkNativeTopicDetourProgress();
-      });
     }
   };
   function flatTopics(nodes, parentPath) { return shared.flattenTopics(nodes || state.topics, parentPath || []); }
@@ -2231,7 +2202,6 @@
     closeDifficultyMenu(false);
     generationToken += 1;
     state.connectionToken += 1;
-    state.generationRequestToken += 1;
     cancelYoutubeSearch();
     youtubeSearchAutoKey = "";
     cancelPendingSemanticSearch();
@@ -3268,10 +3238,10 @@
     gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. Cards work without a key, straight from Wikipedia. Add one for far better results: sharper facts, explanations, and Q&A." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
     gemini.appendChild(node("label", { className: "field-label", text: "Paste your API key here" }));
     const keyRow = node("div", { className: "key-input-row" });
-    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { if (endKeyedGeneration()) bridge("cancelAll", {}).catch(function () {}); cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; state.generationRequestToken += 1; editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
+    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
     const keyActions = node("div", { className: "key-actions" });
     keyActions.appendChild(node("button", { className: "primary-button small", disabled: state.geminiStatus === "testing", onClick: testKey }, svg("sparkles", 15), state.geminiStatus === "testing" ? " Connecting" : " Connect Gemini"));
-    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { if (endKeyedGeneration()) bridge("cancelAll", {}).catch(function () {}); cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; state.generationRequestToken += 1; editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
+    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
     keyRow.appendChild(keyActions);
     gemini.appendChild(keyRow);
     gemini.appendChild(node("div", { className: "security-note" }, svg("shield", 16), node("span", { text: "Your key is remembered in this Mac’s Keychain and privately synced when you sign in with Google. Remove also clears it from your account." })));
@@ -3285,7 +3255,7 @@
     if (state.modelChecks.length) {
       const modelList = node("div", { className: "model-check-list", ariaLive: "polite" });
       state.modelChecks.forEach(function (model) {
-        let detail = model.status === "unchecked" ? PRIMARY_GEMINI_MODELS.indexOf(model.model) >= 0 ? "Primary · not checked" : "Automatic fallback · tested if needed" : model.status === "working" ? (model.resolvedModel && model.resolvedModel !== model.model ? "Ready · resolves to " + model.resolvedModel : "Ready for generation") : model.error || "Unavailable";
+        let detail = model.status === "unchecked" ? ALLOWED_GEMINI_MODELS.indexOf(model.model) === 0 ? "Default · not checked" : "Automatic fallback · tested if needed" : model.status === "working" ? (model.resolvedModel && model.resolvedModel !== model.model ? "Ready · resolves to " + model.resolvedModel : "Ready for generation") : model.error || "Unavailable";
         if (model.status === "cooldown" && model.retryAt) detail += " · retry after " + new Date(model.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
         modelList.appendChild(node("div", { className: "model-check-row" }, node("span", { className: "model-status-dot " + model.status, ariaLabel: model.status }), node("div", {}, node("strong", { text: model.model }), node("small", { text: detail })), node("span", { className: "model-check-meta", text: (model.latencyMs ? model.latencyMs + " ms" : "—") + "\n" + (model.checkedAt ? new Date(model.checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Not checked") })));
       });
@@ -3697,7 +3667,7 @@
     });
   }
   function statusLabel() {
-    return { "not-configured": "Not configured", testing: "Testing", connected: "Connected", invalid: "Invalid key", "access-denied": "Access denied", "rate-limited": "Rate limited", unavailable: "Gemini unavailable" }[state.geminiStatus] || "Not configured";
+    return { "not-configured": "Not configured", testing: "Testing", saved: "Key saved", connected: "Connected", invalid: "Invalid key", "access-denied": "Access denied", "rate-limited": "Rate limited", unavailable: "Gemini unavailable" }[state.geminiStatus] || "Not configured";
   }
   async function hydrate() {
     try {
@@ -3741,7 +3711,7 @@
         await nativeCredentials.switchAccount(state.account.id);
       }
       nativeAccountRestored = true;
-      checkRestoredNativeKey(state.key);
+      useRestoredNativeKey(state.key);
       const checkpointOwner=youtubeOwnerID();
       const checkpointWorkspaceIDs=(state.workspaces||[]).map(function(record){return String(record.id||"");}).filter(Boolean).slice(0,250);
       try{
@@ -3817,7 +3787,6 @@
     if (state.loading && activeGenerationDetourId) {
       if (activeGenerationTask && typeof activeGenerationTask.cancel === "function") activeGenerationTask.cancel();
       generationToken += 1;
-      state.generationRequestToken += 1;
       activeGenerationTask = null;
       activeGenerationDetourId = null;
       state.loading = false;
@@ -3845,7 +3814,6 @@
     if (state.loading && activeGenerationDetourId === detour.id) {
       if (activeGenerationTask && typeof activeGenerationTask.cancel === "function") activeGenerationTask.cancel();
       generationToken += 1;
-      state.generationRequestToken += 1;
       activeGenerationTask = null;
       activeGenerationDetourId = null;
       state.loading = false;
@@ -3891,7 +3859,6 @@
     state.topicDetour = null;
     state.generationError = "";
     generationToken += 1;
-    state.generationRequestToken += 1;
     saveState();
     render();
     generateBatch(generationToken, 7);
@@ -3900,7 +3867,6 @@
     clearTopicDetourCompletionNotice();
     cancelCardGlossary();
     generationToken += 1;
-    state.generationRequestToken += 1;
     if (activeGenerationTask && typeof activeGenerationTask.cancel === "function") activeGenerationTask.cancel();
     activeGenerationTask = null;
     activeGenerationDetourId = null;
@@ -3938,7 +3904,6 @@
     clearTopicDetourCompletionNotice();
     cancelCardGlossary();
     generationToken += 1;
-    state.generationRequestToken += 1;
     if (activeGenerationTask && typeof activeGenerationTask.cancel === "function") activeGenerationTask.cancel();
     activeGenerationTask = null;
     activeGenerationDetourId = null;
@@ -3966,7 +3931,6 @@
     clearTopicDetourCompletionNotice();
     cancelCardGlossary();
     generationToken += 1;
-    state.generationRequestToken += 1;
     if (activeGenerationTask && typeof activeGenerationTask.cancel === "function") activeGenerationTask.cancel();
     activeGenerationTask = null;
     activeGenerationDetourId = null;
@@ -4117,10 +4081,11 @@
     clearFactAngleBatch();
     return true;
   }
-  function geminiReady() { return Boolean(state.key.trim()) && state.geminiStatus === "connected"; }
+  /** Limits and outages are temporary, so they keep the key in use. The card writer handles its own pauses. */
+  function geminiReady() { return Boolean(state.key.trim()) && ["not-configured", "testing", "invalid", "access-denied"].indexOf(state.geminiStatus) < 0; }
   function generationProgressCopy() {
     const detour = state.topicDetour && activeGenerationDetourId === state.topicDetour.id;
-    if (generationSource === "gemini") return detour ? "Gemini is building your topic detour" : "Gemini is building the next facts";
+    if (generationSource === "gemini") return detour ? "Gemini is writing the next topic card" : "Gemini is writing the next card";
     if (generationSource === "waiting") return "Wikipedia is busy. The next card starts when it’s ready";
     return detour ? "Preparing the next topic card" : "Preparing the next card";
   }
@@ -4131,108 +4096,58 @@
     });
     return Promise.race([task, expired]).finally(function () { window.clearTimeout(timer); });
   }
-  async function requestWikipediaArticle(request, isCurrent) {
+  /** Resolves with the reply Google sent, whatever its status. */
+  function fetchGemini(url, init) {
+    const model = decodeURIComponent(url.split("/models/")[1].split(":")[0]);
+    const task = bridge("geminiRequest", { model: model, key: init.headers["x-goog-api-key"], body: init.body });
+    return new Promise(function (resolve, reject) {
+      init.signal.addEventListener("abort", function () { task.cancel(); reject(new DOMException("Request canceled.", "AbortError")); }, { once: true });
+      task.then(function (reply) { resolve(new Response(reply.body, { status: reply.status, headers: { "retry-after": reply.retryAfter } })); }, reject);
+    });
+  }
+  async function requestWikipediaArticle(request, signal) {
     while (true) {
       const task = bridge("wikipediaArticle", request);
-      if (isCurrent) activeGenerationTask = task;
+      const cancel = function () { task.cancel(); };
+      if (signal) signal.addEventListener("abort", cancel, { once: true });
       try { return await withWikipediaTimeout(task); }
       catch (error) {
-        // Editing a key cancels every open request. A batch that is still running asks again.
-        if (!isCurrent || !isCurrent() || error.message !== "Request canceled.") throw error;
-      }
+        // Editing a key cancels every open request. A run that is still going asks again.
+        if (!signal || signal.aborted || error.message !== "Request canceled.") throw error;
+      } finally { if (signal) signal.removeEventListener("abort", cancel); }
     }
   }
-  async function loadWikipediaArticle(title, isCurrent) {
+  async function loadWikipediaArticle(title, signal) {
     // A request that meets Wikipedia's limit comes back empty. The app then holds
     // the next one until Wikipedia allows it. Catalog topics name their article,
     // so only a title that is still missing, such as a custom topic, is searched for.
     for (const search of [false, false, true]) {
-      if (isCurrent && !isCurrent()) return null;
-      const article = await requestWikipediaArticle({ title: title, search: search }, isCurrent);
+      if (signal && signal.aborted) return null;
+      const article = await requestWikipediaArticle({ title: title, search: search }, signal);
       if (article && article.extract) return article;
     }
     return null;
   }
-  async function writeWikipediaCard(slot, index, setup, isCurrent) {
-    const path = slot.topicPath, label = path[path.length - 1], title = wikipediaCards.articleForTopic(path);
-    let source = await loadWikipediaArticle(title, isCurrent);
-    const match = source && wikipediaCards.matchingArticle(source, path);
-    if (match && isCurrent()) source = await loadWikipediaArticle(match, isCurrent) || source;
-    if (!source) throw new Error("Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.");
-    const choices = wikipediaCards.excerptChoices(source, label, normalizeSentenceLength(setup.settings.sentenceLength), slot.difficulty, setup.factAngle);
-    // Neighboring passages can share a sentence, so skip any that quotes one already shown.
-    const quotes = function (memory) { return (memory.evidenceKeys || []).map(function (key) { return key.slice(key.lastIndexOf("|") + 1).trim(); }); };
-    const shown = new Set((state.factMemory || []).flatMap(quotes));
-    for (const choice of choices) {
-      const card = wikipediaCards.excerptCard(source, choice, { path: path, target: slot.difficulty, index: index });
-      if (!repeatedFact(card) && !quotes(memoryOf(card)).some(function (quote) { return shown.has(quote); })) return card;
-    }
-    throw new Error("No new readable Wikipedia passage for " + label + ". Try another topic.");
-  }
-  /** Fill each slot in turn and show the card before starting the next. Returns why any slot is still empty. */
-  async function writeFromWikipedia(batch, slots, detourRequest, isCurrent, accept, shouldStop) {
-    const failed = new Set();
-    let misses = 0, problem = "";
-    for (const slot of slots) {
-      while (!batch.accepted[slot.id] && isCurrent() && !shouldStop()) {
-        const key = slot.topicPath.join("\u0000");
-        if (failed.has(key)) {
-          // Another chosen topic can take this turn, unless the batch promised this one.
-          const other = batch.replay || detourRequest ? undefined : weightedTopicPaths(10).find(function (topic) { return !failed.has(topic.path.join("\u0000")); });
-          if (!other) break;
-          slot.topicPath = other.path.slice();
-          slot.difficulty = other.difficulty;
-          continue;
-        }
-        const startedAt = performance.now();
-        const notice = window.setTimeout(function () { if (isCurrent()) { generationSource = "waiting"; render(); } }, WIKIPEDIA_WAIT_NOTICE_MS);
-        generationSource = "wikipedia";
-        try {
-          const index = batch.setup.slots.indexOf(slot);
-          const card = await writeWikipediaCard(slot, index, batch.setup, isCurrent);
-          if (!isCurrent()) return "";
-          if (!accept(card, slot.id, index)) throw new Error("No new facts turned up for these topics. Try again or choose another topic.");
-          misses = 0;
-          generationSource = "wikipedia";
-          saveState();
-          render();
-          if (detourRequest) requestAnimationFrame(function () { if (state.topicDetour && state.topicDetour.id === detourRequest.id) checkNativeTopicDetourProgress(); });
-          // Let this card appear before the next request starts.
-          await new Promise(function (resolve) { window.setTimeout(resolve, 0); });
-        } catch (error) {
-          if (!isCurrent()) return "";
-          failed.add(key);
-          problem = error.message;
-          misses += 1;
-          if (misses >= 3 || performance.now() - startedAt >= 20000) return problem;
-        } finally { window.clearTimeout(notice); }
-      }
-    }
-    return problem;
-  }
-  /** Returns why Gemini left slots empty, if it did. */
-  async function writeWithGemini(batch, slots, sentenceLength, detourRequest, isCurrent, accept) {
-    const setup = batch.setup;
-    const open = slots.map(function (slot) { return { path: slot.topicPath.slice(), weight: 10, difficulty: slot.difficulty, slotId: slot.id }; });
-    const settings = Object.assign({}, setup.settings, { sentenceLength: sentenceLength });
-    const avoid = (state.factMemory || []).concat(setup.novelty || []);
-    generationSource = "gemini";
-    render();
+  async function writeCard(topic, index, quick, setup, signal) {
+    const key = geminiReady() ? state.key.trim() : "";
+    const source = key && !quick ? "gemini" : "wikipedia";
+    if (generationSource !== source) { generationSource = source; render(); }
+    const notice = source === "wikipedia" ? window.setTimeout(function () { if (!signal.aborted) { generationSource = "waiting"; render(); } }, WIKIPEDIA_WAIT_NOTICE_MS) : null;
     try {
-      const task = bridge("generate", { topics: open, rabbitHole: setup.rabbitHole, requestedCount: open.length, settings: settings, avoid: avoid, factAngle: setup.factAngle, token: state.generationRequestToken, detourId: detourRequest && detourRequest.id, detourSlots: detourRequest && open.map(function (topic) { return setup.slots.findIndex(function (slot) { return slot.id === topic.slotId; }); }) });
-      activeGenerationTask = task;
-      const result = await task;
-      if (!isCurrent()) return "";
-      mergeGeminiModelOutcomes(result.modelOutcomes);
-      if (result.modelStatus) state.geminiStatus = result.modelStatus;
-      const mappedSlots = new Map((result.slotMappings || []).map(function (mapping) { return [mapping.cardId, mapping.slotId]; }));
-      (result.cards || []).forEach(function (card, index) {
-        if (Object.values(batch.accepted).indexOf(card.id) >= 0) return;
-        accept(card, mappedSlots.get(card.id) || open[index] && open[index].slotId, index);
+      const result = await cardWriter.generateFeedFact({
+        apiKey: key, allowSavedKey: true, sessionId: "mac-app", quick: quick, index: index, signal: signal,
+        topic: { path: topic.path, difficulty: topic.difficulty }, settings: setup.settings, learningProfile: state.profile,
+        avoid: factNovelty.factNoveltySignatures(state.factMemory || []).concat(setup.novelty || []),
+        rabbitHole: setup.rabbitHole, factAngle: setup.factAngle,
+        onProgress: function (event) {
+          // A reply for a key that has since changed says nothing about the new one.
+          if (signal.aborted || state.key.trim() !== key) return;
+          if (event.type === "model") mergeGeminiModelOutcomes([event.outcome]);
+          else state.geminiStatus = event.status;
+        }
       });
-      return result.retryGuidance || "";
-    } catch (error) { return error.message || "Could not generate a new batch."; }
-    finally { generationSource = "wikipedia"; }
+      return result.card;
+    } finally { window.clearTimeout(notice); }
   }
   async function generateBatch(token, requestedCount, detourRequest, replaySetup) {
     if (state.loading) return;
@@ -4289,32 +4204,44 @@
     activeGenerationDetourId = detourRequest ? detourRequest.id : null;
     const existingCardIds = new Set(state.cards.map(function (card) { return card.id; }));
     const generationSentenceLength = normalizeSentenceLength(setup.settings.sentenceLength);
-    state.activeGenerationSentenceLength = generationSentenceLength;
     state.batchAccepted = 0;
     state.pendingSlots = requestSlots.length;
     render();
     const isCurrent = function () { return activeToken === generationToken && state.workspaceId === batch.workspaceId && (state.account && state.account.id || null) === batch.accountId && activeFactBatch === batch; };
     const openSlots = function () { return requestSlots.filter(function (slot) { return !batch.accepted[slot.id]; }); };
-    const accept = function (card, slotId, index) {
-      const slotIndex = setup.slots.findIndex(function (slot) { return slot.id === slotId; });
+    // Another chosen topic can take a slot, unless the batch promised this one.
+    const fixedTopics = batch.replay || Boolean(detourRequest);
+    const show = function (card) {
+      if (!isCurrent()) { run.abort(); return false; }
+      const open = openSlots(), key = card.topicPath.join("\u0000");
+      const slot = open.find(function (item) { return item.topicPath.join("\u0000") === key; }) || !fixedTopics && open[0];
+      if (!slot) return false;
+      const slotIndex = setup.slots.indexOf(slot);
       const detour = detourRequest && detourRequest.slotIndexes.indexOf(slotIndex) >= 0 ? { id: detourRequest.id, slot: slotIndex } : undefined;
-      return acceptNewFact(card, generationSentenceLength, detour, slotId, index);
+      if (!acceptNewFact(card, generationSentenceLength, detour, slot.id, slotIndex)) return false;
+      slot.topicPath = card.topicPath.slice();
+      slot.difficulty = card.difficulty;
+      saveState();
+      render();
+      if (detourRequest) requestAnimationFrame(function () { if (state.topicDetour && state.topicDetour.id === detourRequest.id) checkNativeTopicDetourProgress(); });
+      return true;
     };
+    const run = cardRun = new AbortController();
+    activeGenerationTask = { cancel: function () { run.abort(); } };
     try {
       let guidance = "";
-      let triedGemini = false;
-      const geminiTurn = function () { return !triedGemini && geminiReady(); };
-      // Gemini writes what it can. Wikipedia excerpts fill every other slot, one card at a time.
-      while (openSlots().length) {
-        if (geminiTurn()) {
-          triedGemini = true;
-          guidance = await writeWithGemini(batch, openSlots(), generationSentenceLength, detourRequest, isCurrent, accept);
-        } else {
-          guidance = await writeFromWikipedia(batch, openSlots(), detourRequest, isCurrent, accept, geminiTurn);
-          if (!geminiTurn()) break;
-        }
-        if (!isCurrent()) return;
-      }
+      // Write one card, show it, then start the next.
+      await cardWriter.runCardsOneByOne({
+        count: requestSlots.length,
+        patienceMs: geminiReady() ? cardWriter.CARD_PATIENCE_MS : undefined,
+        signal: run.signal,
+        topics: function () {
+          const promised = openSlots().map(function (slot) { return { path: slot.topicPath, difficulty: slot.difficulty }; });
+          return fixedTopics ? promised : promised.concat(weightedTopicPaths(10));
+        },
+        write: function (topic, index, quick) { return writeCard(topic, index, quick, setup, run.signal); },
+        show: show
+      }).catch(function (error) { guidance = error.message; });
       if (!isCurrent()) return;
       const missing = batchReplay.missingBatchSetupSlots(setup, Object.keys(batch.accepted));
       if (missing.length) {
@@ -4331,6 +4258,7 @@
       state.generationError = withAngle(error.message || "Could not generate a new batch.");
       showToast(state.generationError);
     } finally {
+      run.abort();
       if (activeToken === generationToken && state.workspaceId === batch.workspaceId && (state.account && state.account.id || null) === batch.accountId) {
         activeGenerationTask = null;
         activeGenerationDetourId = null;
@@ -4368,7 +4296,11 @@
     const connectionToken = ++state.geminiConnectionToken;
     render();
     try {
-      const result = await bridge("testGemini", { key: keyAtStart, token: connectionToken });
+      const result = await cardWriter.testGeminiKey(keyAtStart, undefined, "mac-app", function (check) {
+        if (!state.modelChecking || state.geminiConnectionToken !== connectionToken) return;
+        state.modelChecks = state.modelChecks.map(function (item) { return item.model === check.model ? check : item; });
+        render();
+      });
       if (state.key.trim() !== keyAtStart || state.geminiConnectionToken !== connectionToken) return;
       state.geminiStatus = result.status || "unavailable";
       state.modelChecks = result.models || [];
@@ -4385,7 +4317,7 @@
     }
   }
   const learningTasks=new Map();
-  async function moreFromWikipedia(card){return Object.assign(await wikipediaCards.moreFromWikipedia(card),{provider:"wikipedia"});}
+  async function moreFromWikipedia(card){return Object.assign(await cardWriter.moreFromWikipedia(card),{provider:"wikipedia"});}
   function learningIdentity(card){return [state.workspaceId,generationToken,state.keyEditEpoch,cardExplanations.cardExplanationFingerprint(card)].join(":");}
   function learningIsCurrent(card,identity){return state.cards.includes(card) && learningIdentity(card)===identity;}
   async function runCardLearning(card,action,question,requestedStructure,requestedStructureRevision,requestedInstructionPreference,requestedInstructionRevision){
@@ -4455,7 +4387,7 @@
       nativeCredentialOwner = state.account.id;
       await nativeCredentials.switchAccount(state.account.id);
       nativeAccountRestored = true;
-      checkRestoredNativeKey(state.key);
+      useRestoredNativeKey(state.key);
       state.cloudOwnerId = previousOwner && previousOwner !== result.account?.id ? "account-switch" : previousOwner;
       state.cloudSyncReady = false;
       state.syncStatus = "syncing";
