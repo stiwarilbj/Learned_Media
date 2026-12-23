@@ -547,6 +547,13 @@ test('the Mac app waits out a busy Wikipedia, and another topic replaces one wit
  const offline=nativeBatch({topics:[['Science','Volcano']],article:()=>null});await offline.run();
  assert.match(offline.state.generationError,/didn’t return an article for Volcano/);assert.equal(offline.state.loading,false);
 });
+test('a changed key cancels the open Wikipedia request, and the running batch asks again',async()=>{
+ let cancellations=3;
+ const {state,calls,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>{if(cancellations-->0)throw new Error('Request canceled.');return volcanoArticle;}});
+ await run();
+ assert.equal(state.generationError,'');assert.equal(state.cards.length,7);
+ assert.ok(calls.every(call=>call==='Volcano'),'a canceled request is repeated, not searched for');
+});
 test('the Mac app fills the cards Gemini could not write from Wikipedia',async()=>{
  const partial=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:({topics})=>({cards:[{id:'g1',body:'One. Two.',provenance:{provider:'gemini'}}],slotMappings:[{cardId:'g1',slotId:topics[0].slotId}],modelStatus:'connected'})});await partial.run();
  assert.deepEqual(partial.state.cards.map(card=>card.provenance.provider),['gemini',...Array(6).fill('wikipedia')]);

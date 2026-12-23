@@ -1,0 +1,52 @@
+# Temporary: builds and tests the Mac app for this branch, then commits it here. Removed before merging.
+name: Mac app check
+on:
+  push:
+    branches: [claude/gracious-maxwell-4f3xpt]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: Website/package-lock.json }
+      - run: npm ci
+        working-directory: Website
+      - run: set -o pipefail; npm run test:cloud-revision 2>&1 | tail -15
+        working-directory: Website
+      - run: set -o pipefail; swift test 2>&1 | tail -8
+        working-directory: App
+  app:
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: Website/package-lock.json }
+      - run: npm ci
+        working-directory: Website
+      - run: ./script/build_app.sh arm64
+        working-directory: App
+      - name: Use the app without a key
+        continue-on-error: true
+        run: |
+          mkdir -p out && swiftc -O .github/mac-check/drive.swift -o drive
+          "App/Learned Media.app/Contents/MacOS/LearnedMediaApp" > out/app.log 2>&1 &
+          APP=$!; sleep 6
+          ./drive $APP 2>&1
+          ps -p $APP; kill $APP; head -20 out/app.log
+      - name: Commit the signed app to this branch
+        run: |
+          codesign --verify --deep --strict --verbose=2 "App/Learned Media.app"
+          mkdir -p .github/mac-check/shots
+          for f in out/*.png; do sips -Z 1400 "$f" --out ".github/mac-check/shots/$(basename "$f")" >/dev/null; done
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A "App/Learned Media.app" .github/mac-check/shots
+          git commit -qm "Rebuild the Mac app"
+          git push origin HEAD:claude/gracious-maxwell-4f3xpt
+          git status --short | head

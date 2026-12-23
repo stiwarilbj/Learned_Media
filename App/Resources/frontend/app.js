@@ -4131,15 +4131,24 @@
     });
     return Promise.race([task, expired]).finally(function () { window.clearTimeout(timer); });
   }
+  async function requestWikipediaArticle(request, isCurrent) {
+    while (true) {
+      const task = bridge("wikipediaArticle", request);
+      if (isCurrent) activeGenerationTask = task;
+      try { return await withWikipediaTimeout(task); }
+      catch (error) {
+        // Editing a key cancels every open request. A batch that is still running asks again.
+        if (!isCurrent || !isCurrent() || error.message !== "Request canceled.") throw error;
+      }
+    }
+  }
   async function loadWikipediaArticle(title, isCurrent) {
     // A request that meets Wikipedia's limit comes back empty. The app then holds
     // the next one until Wikipedia allows it. Catalog topics name their article,
     // so only a title that is still missing, such as a custom topic, is searched for.
     for (const search of [false, false, true]) {
       if (isCurrent && !isCurrent()) return null;
-      const task = bridge("wikipediaArticle", { title: title, search: search });
-      if (isCurrent) activeGenerationTask = task;
-      const article = await withWikipediaTimeout(task);
+      const article = await requestWikipediaArticle({ title: title, search: search }, isCurrent);
       if (article && article.extract) return article;
     }
     return null;
