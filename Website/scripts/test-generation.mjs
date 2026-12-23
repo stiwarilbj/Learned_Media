@@ -361,6 +361,9 @@ test("ambiguous topics look up their checked article in one request", async () =
     [["Science","Computer Science","Systems Programming","Signals"], "Signal (IPC)"],
     [["Science","Computer Science","Operating Systems","Processes"], "Process (computing)"],
     [["Science","Computer Science","Data Science","pandas"], "Pandas (software)"],
+    [["Science","Computer Science","Programming Languages","Python","pip"], "Pip (package manager)"],
+    [["Science","Computer Science","Programming Languages","Python","Poetry"], "Package manager"],
+    [["Science","Computer Science","Programming Languages","Python","uv"], "Package manager"],
     [["Science","Computer Science","Concurrency and Parallelism","Locks"], "Lock (computer science)"],
     [["Science","Computer Science","Databases","Relational Database Concepts","Locks"], "Record locking"]
   ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
