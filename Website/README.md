@@ -74,7 +74,7 @@ Prompt conflicts follow an explicit content priority: the current question/task,
 
 Standalone cards and question answers use separate compact builders. Cards retain exact sentence counts, topic difficulty, and evidence IDs. Answers use only relevant card context and question evidence, with preferred length that can expand to cover every requested part; card generation settings are excluded from answer context.
 
-The browser retrieves an article through the Wikipedia cache and ranks passages locally by topic, length and difficulty. It sends one passage from one section to Gemini, with up to two adjacent paragraphs. A topic with no suitable passage costs no Gemini call.
+The browser retrieves an article through the Wikipedia cache and ranks passages locally by topic, length and difficulty. The article title is normally the topic's own label. `lib/topic-articles.ts` lists the checked article for labels that mean something else on Wikipedia, such as Computer Architecture > Buses, keyed by the branch above them. It sends one passage from one section to Gemini, with up to two adjacent paragraphs. A topic with no suitable passage costs no Gemini call.
 
 Grounding responses contain sentence indexes and evidence IDs only. Local restoration checks every reference against the current card’s allowlist, restores exact quotation/section/source data, and runs citation validation. Unknown IDs, IDs assigned only to another card, empty ID lists, and out-of-range sentence indexes reject the affected card without discarding completed cards.
 
