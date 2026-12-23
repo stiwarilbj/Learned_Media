@@ -387,9 +387,11 @@ test("generic subtopics look up the team, league, sport, war or country above th
     [["Entertainment","Sports","Basketball","NBA","Boston Celtics","Modern Era"], "Boston Celtics"],
     [["Entertainment","Sports","Basketball","WNBA","History","Modern Era"], "WNBA"],
     [["Entertainment","Sports","Soccer","Premier League","Arsenal","Invincibles Era"], "Arsenal F.C."],
+    [["Entertainment","Sports","Baseball","Major League Baseball","Texas Rangers","Modern Era"], "Texas Rangers (baseball)"],
+    [["Entertainment","Sports","Soccer","Ligue 1","Olympique De Marseille","Founding Years"], "Olympique de Marseille"],
     [["Entertainment","Sports","Cricket","Cricket National Teams","Australia","Early Test Cricket"], "Australia national cricket team"],
     [["Entertainment","Sports","Tennis","Greatest Players"], "Tennis"],
-    [["Entertainment","Sports","Baseball","Baseball History","Dead-Ball Era"], "Dead-Ball Era"],
+    [["Entertainment","Sports","Baseball","Baseball History","Dead-Ball Era"], "Dead-ball era"],
     [["History","War History","Paris Commune","Memory and Legacy"], "Paris Commune"],
     [["History","World Political History","Canada","Major Political Events","Major Wars and Political Crises"], "History of Canada"],
     [["History","World Political History","Canada","Major Political Events","Modern Government and Elections"], "Politics of Canada"],
@@ -399,6 +401,40 @@ test("generic subtopics look up the team, league, sport, war or country above th
     [["History","World Political History","Ireland","Political Institutions and Parties","Constitutional Development"], "Politics of the Republic of Ireland"],
     [["Modern Era"], "Modern Era"]
   ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("election cycles look up the first year, which every Wikipedia election article answers to", async () => {
+  for (const [path, title] of [
+    [["History","United States","U.S. Political History","Elections","Senate","Senate Election Cycle 1948–1949"], "1948 United States Senate elections"],
+    [["History","United States","U.S. Political History","Senate","Senate Elections and Representation","Senate Election Cycle 1790–1791"], "1790 United States Senate elections"],
+    [["History","United States","U.S. Political History","Elections","House","House Election Cycle 1788–1789"], "1788 United States House of Representatives elections"],
+    [["History","United States","U.S. Political History","House","House Elections and Representation","House Election Cycle 2024–2025"], "2024 United States House of Representatives elections"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("broad topics look up an article about their subject instead of searching for the label", async () => {
+  const politics = ["History","United States","U.S. Political History"];
+  for (const [path, title] of [
+    [[...politics,"Supreme Court","Supreme Court Eras","New Deal Court"], "Hughes Court"],
+    [[...politics,"Vice Presidents","George Clinton (1805–1812)","Major Initiatives and Controversies"], "George Clinton (vice president)"],
+    [["History","World Political History","Democratic Republic of the Congo","Political Institutions and Parties","Constitutional Development"], "Politics of the Democratic Republic of the Congo"],
+    [["History","East Asia","Mongol Era"], "Mongol Empire"],
+    [["History","Middle East","Mongol Era"], "Ilkhanate"],
+    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Mercia"],
+    [["Science","Computer Science","Data Structures","Trees","Binary Trees"], "Binary tree"],
+    [["Science","Natural Disasters","Floods","Flash Floods and Urban Floods","Other Flash Floods"], "Flash flood"],
+    [["Science","Extinction Events and Extinct Life","Mass Extinction Events","End-Permian Extinction"], "Permian–Triassic extinction event"],
+    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "Marv Levy"],
+    [["Entertainment","Sports","Other Sports","Rowing and Canoeing","Greatest Crews"], "Rowing (sport)"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("no catalog topic named Other relies on a search for its label", () => {
+  const {createCatalogTopics, flattenTopics} = require("../lib/topic-catalog.ts");
+  const topics = flattenTopics(createCatalogTopics()).map(({path}) => path);
+  const branches = new Set(topics.map(path => path.slice(0, -1).join(" > ")));
+  const unmapped = topics.filter(path => path.at(-1).startsWith("Other ") && !branches.has(path.join(" > ")) && !mappedTopicArticle(path));
+  assert.deepEqual(unmapped.map(path => path.join(" > ")), []);
 });
 
 test("every mapped article belongs to a current catalog topic", () => {
