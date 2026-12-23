@@ -2017,6 +2017,13 @@ test("short Wikipedia articles stay factual and disambiguation or reference list
   assert.equal(geminiCallCount(state),0);
 });
 
+test("court case names stay in one sentence", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "In Brown v. Mississippi, the court ruled that a confession obtained by torture cannot be used as evidence. The court overturned the convictions of three men.";
+  const [best] = excerptChoices({extract, title: "Hughes Court"}, "New Deal Court", 2, 5, "varied");
+  assert.deepEqual(best.lines.map(line => line.text), ["In Brown v. Mississippi, the court ruled that a confession obtained by torture can't be used as evidence.", "The court overturned the convictions of three men."]);
+});
+
 test("a saved key can answer a Wikipedia card or explain it without a connection probe", async () => {
   for (const action of ["question", "adapt"]) {
     const state = installNetworkMock();
