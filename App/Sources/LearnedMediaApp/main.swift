@@ -1437,6 +1437,14 @@ private final class WikipediaClient: @unchecked Sendable {
         }
     }
 
+    private func searchTitles(_ query: String) async -> [String] {
+        await pageCache.searchOrLoad(query) {
+            guard !Task.isCancelled, let searchURL = self.apiURL(["action": "query", "list": "search", "srsearch": query, "srnamespace": "0", "srlimit": "3"]) else { return nil }
+            guard let result: WikipediaSearchResponse = try? await self.request(searchURL) else { return nil }
+            return Array(result.query?.search?.compactMap(\.title).prefix(3) ?? [])
+        }
+    }
+
     func resolveBatch(_ lookups: [WikipediaLookup]) async -> [Int: [[String: Any]]] {
         let queriesBySlot = Dictionary(uniqueKeysWithValues: lookups.map { lookup in
             (lookup.slot, Array(NSOrderedSet(array: [lookup.title] + lookup.searchTitles).compactMap { $0 as? String }.prefix(3)))
@@ -1456,12 +1464,7 @@ private final class WikipediaClient: @unchecked Sendable {
         let fallbackSearches = await withTaskGroup(of: (String, [String]).self, returning: [String: [String]].self) { group in
             for (key, query) in uniqueFallbackQueries {
                 group.addTask {
-                    let titles = await self.pageCache.searchOrLoad(query) {
-                        guard !Task.isCancelled, let searchURL = self.apiURL(["action": "query", "list": "search", "srsearch": query, "srnamespace": "0", "srlimit": "3"]) else { return nil }
-                        guard let result: WikipediaSearchResponse = try? await self.request(searchURL) else { return nil }
-                        return Array(result.query?.search?.compactMap(\.title).prefix(3) ?? [])
-                    }
-                    return (key, titles)
+                    (key, await self.searchTitles(query))
                 }
             }
             var results: [String: [String]] = [:]
@@ -1490,8 +1493,11 @@ private final class WikipediaClient: @unchecked Sendable {
         return await resolveBatch([lookup])[0] ?? []
     }
 
-    func article(title: String) async -> [String: Any]? {
-        guard !Task.isCancelled, let page = await fetchPage(title), !Task.isCancelled,
+    /// With `searching`, the first search match stands in for a title that has no article.
+    func article(title: String, searching: Bool = false) async -> [String: Any]? {
+        var match = await fetchPage(title)
+        if match == nil, searching, !Task.isCancelled, let found = await searchTitles(title).first { match = await fetchPage(found) }
+        guard !Task.isCancelled, let page = match,
               let canonicalTitle = page.title, let url = page.fullurl, let extract = page.extract else { return nil }
         return ["title": canonicalTitle, "url": url, "canonicalUrl": url, "extract": extract]
     }
@@ -1883,8 +1889,8 @@ private final class GeminiClient {
         await wikipedia.image(for: source)
     }
 
-    func wikipediaArticle(title: String) async -> [String: Any]? {
-        await wikipedia.article(title: title)
+    func wikipediaArticle(title: String, searching: Bool) async -> [String: Any]? {
+        await wikipedia.article(title: title, searching: searching)
     }
 
     func wikipediaCoordinates(titles: [String]) async -> [[String: Any]]? {
@@ -3286,9 +3292,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             activeTasks[id] = task
         case "wikipediaArticle":
             let title = payload["title"] as? String ?? ""
+            let searching = payload["search"] as? Bool ?? false
             let task = Task { [weak self] in
                 guard let self else { return }
-                let article = await gemini.wikipediaArticle(title: title)
+                let article = await gemini.wikipediaArticle(title: title, searching: searching)
                 guard !Task.isCancelled else { return }
                 respond(id: id, result: article.map { $0 as Any } ?? NSNull())
                 activeTasks[id] = nil

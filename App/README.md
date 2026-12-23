@@ -2,7 +2,9 @@
 
 Download the repository ZIP, unzip it, open App, and double-click Learned Media.app. The app stores learning data in your normal macOS Application Support folder and remembers API keys securely in this Mac’s Keychain. Signing in with Google privately syncs Gemini and YouTube keys with the same account on the website and other devices. Sign out clears them from the active session; Remove also clears the account copy.
 
-Open Settings, paste your Gemini key, and press Connect Gemini. The AI Studio link is built into the app. No facts are shown until Gemini successfully generates them.
+Choose your topics and press Start learning. No API key is needed: the app downloads the matching Wikipedia article and rewrites a short passage in plainer English, one card at a time. **Learn more** adds another passage from the same article.
+
+For far better results, add a free Gemini key. Open Settings, paste the key, and press Connect Gemini. The AI Studio link is built into the app. Gemini then writes the cards, answers questions and explains terms. If it can’t finish a card, a Wikipedia passage takes its place.
 
 Google sign-in is included through Supabase and returns through the app’s learnedmedia:// callback. The dedicated Supabase project is ready; the remaining owner step is to add a Google Cloud OAuth client ID and secret under Authentication > Providers and allow the callback URL learnedmedia://auth/callback.
 

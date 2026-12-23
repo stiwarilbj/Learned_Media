@@ -1,0 +1,25 @@
+# Temporary: builds and tests the Mac app for this branch. Removed before merging.
+name: Mac app check
+on:
+  push:
+    branches: [claude/gracious-maxwell-4f3xpt]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: Website/package-lock.json }
+      - run: npm ci
+        working-directory: Website
+      - run: sw_vers; xcodebuild -version; swift --version; xcrun --show-sdk-version
+      - name: Swift tests
+        run: swift test 2>&1 | tail -15
+        working-directory: App
+        shell: bash
+      - name: Build
+        run: ./script/build_app.sh arm64
+        working-directory: App
