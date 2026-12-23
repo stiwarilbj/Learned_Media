@@ -845,8 +845,9 @@ function articleForTopic(path: readonly string[]): string {
     const general = leaf.match(/^General Election Cycle (\d{4})/);
     if (general) return general[1] + " United States elections";
   }
-  return leaf.replace(/^(House|Senate) Election Cycle (\d{4})(.*)$/i, (_, chamber, year, suffix) =>
-    year + suffix + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
+  // Wikipedia has no "1948–1949" article. The first year alone leads to every one of them.
+  return leaf.replace(/^(House|Senate) Election Cycle (\d{4}).*$/i, (_, chamber, year) =>
+    year + " United States " + (chamber === "House" ? "House of Representatives" : "Senate") + " elections");
 }
 
 // A disambiguation list is not evidence. Only follow a unique title supported by
