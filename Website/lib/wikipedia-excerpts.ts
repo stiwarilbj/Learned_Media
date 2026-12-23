@@ -39,7 +39,7 @@ function* originalSentences(paragraph: string) {
   let pending = "";
   for (const piece of completeSentences(paragraph)) {
     const sentence = pending + piece;
-    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St|Gen|Jr|Sr|vs|No|Mt)|\b[A-Z]|\b(?:[A-Z]\.)+[A-Z])\.$/.test(sentence)) {
+    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St|Gen|Jr|Sr|vs?|No|Mt)|\b[A-Z]|\b(?:[A-Z]\.)+[A-Z])\.$/.test(sentence)) {
       pending = sentence + " ";
       continue;
     }

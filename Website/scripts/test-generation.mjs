@@ -420,11 +420,11 @@ test("broad topics look up an article about their subject instead of searching f
     [["History","World Political History","Democratic Republic of the Congo","Political Institutions and Parties","Constitutional Development"], "Politics of the Democratic Republic of the Congo"],
     [["History","East Asia","Mongol Era"], "Mongol Empire"],
     [["History","Middle East","Mongol Era"], "Ilkhanate"],
-    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Mercia"],
+    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Penda of Mercia"],
     [["Science","Computer Science","Data Structures","Trees","Binary Trees"], "Binary tree"],
     [["Science","Natural Disasters","Floods","Flash Floods and Urban Floods","Other Flash Floods"], "Flash flood"],
     [["Science","Extinction Events and Extinct Life","Mass Extinction Events","End-Permian Extinction"], "Permian–Triassic extinction event"],
-    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "Marv Levy"],
+    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "1990 Buffalo Bills season"],
     [["Entertainment","Sports","Other Sports","Rowing and Canoeing","Greatest Crews"], "Rowing (sport)"]
   ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
 });
@@ -2015,6 +2015,13 @@ test("short Wikipedia articles stay factual and disambiguation or reference list
   const {card}=await generateFeedFact(cardArgs("short",{apiKey:""}));
   assert.equal(card.sentenceCount,1);
   assert.equal(geminiCallCount(state),0);
+});
+
+test("court case names stay in one sentence", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "In Brown v. Mississippi, the court ruled that a confession obtained by torture cannot be used as evidence. The court overturned the convictions of three men.";
+  const [best] = excerptChoices({extract, title: "Hughes Court"}, "New Deal Court", 2, 5, "varied");
+  assert.deepEqual(best.lines.map(line => line.text), ["In Brown v. Mississippi, the court ruled that a confession obtained by torture can't be used as evidence.", "The court overturned the convictions of three men."]);
 });
 
 test("a saved key can answer a Wikipedia card or explain it without a connection probe", async () => {
