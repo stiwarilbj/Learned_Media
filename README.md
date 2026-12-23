@@ -10,7 +10,7 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 ### Get started
 
-1. Choose topics and press **Start learning**. No API key is required for the website feed.
+1. Choose topics and press **Start learning**. No API key is required, on the website or in the Mac app.
 2. Open **Videos** to browse the approved creator and video catalog.
 3. To import or refresh videos, add a YouTube Data API v3 key in Settings.
 
@@ -20,7 +20,7 @@ Wikipedia limits how many requests a network can make each minute. When it asks 
 
 With a Gemini key, cards are written by Gemini from a Wikipedia passage. The website tries `gemini-3.6-flash` first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. It moves to the next model when one reaches its limit, is unavailable or takes longer than about 6 seconds, and tries at most two slow or failing models per card. If Gemini can’t finish a card within about 9 seconds, that card uses an edited excerpt from the Wikipedia article already downloaded. When Gemini was slow, the next cards use excerpts right away, and Gemini is tried again after 45 seconds. Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
-Without a working key or model, the website edits Wikipedia excerpts in your browser. This uses fixed rules, no AI model, and takes a fraction of a second. It picks consecutive sentences that are easy to read from a single paragraph. Then it removes formatting, asides, other names and overly exact dates and figures, splits long sentences, and replaces stiff phrases with everyday ones. The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
+Without a working key or model, the website and the Mac app edit Wikipedia excerpts on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It picks consecutive sentences that are easy to read from a single paragraph. Then it removes formatting, asides, other names and overly exact dates and figures, splits long sentences, and replaces stiff phrases with everyday ones. The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
 To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Only use Wikipedia for fact cards**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Reloading the page never tests a saved key automatically.
 
