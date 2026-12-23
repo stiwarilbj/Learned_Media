@@ -85,7 +85,7 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>Cards work without a key, straight from Wikipedia. Connect Gemini for tailored facts, explanations, and Q&A.</p>
+                <p>Optional. Cards work without a key, straight from Wikipedia. Add one for far better results: sharper facts, explanations, and Q&A.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
