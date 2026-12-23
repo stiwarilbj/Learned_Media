@@ -389,6 +389,7 @@ a { color: inherit; }
 .setup-key-callout-icon { grid-row: 1 / 3; width: 31px; height: 31px; display: grid; place-items: center; border-radius: 9px; color: var(--primary); background: var(--surface-blue); flex: 0 0 auto; }
 .setup-key-callout strong { color: var(--ink-strong); font-size: 13px; }
 .setup-key-callout > span { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.setup-key-callout > span b { color: var(--ink-strong); font-weight: 700; }
 .setup-key-callout .text-button { grid-column: 3; grid-row: 1 / 3; }
 .key-actions { display: flex; gap: 8px; }
 .key-actions button { white-space: nowrap; }

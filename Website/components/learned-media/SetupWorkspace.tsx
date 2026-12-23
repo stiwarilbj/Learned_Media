@@ -85,9 +85,9 @@ export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, on
 
           {!hasGeminiKey && <div className="setup-key-callout">
             <div className="setup-key-callout-icon"><Icon name="key" size={16} /></div>
-            <strong>No API key needed</strong>
-            <span>Start with Wikipedia. Add a Gemini API key for tailored facts, Q&amp;A, and deeper explanations.</span>
-            <button type="button" className="text-button" onClick={onOpenSettings}>Open Settings <Icon name="arrow" size={14} /></button>
+            <strong>No API key needed to start</strong>
+            <span>Add a free Gemini key for <b>far better results</b>: sharper facts, Q&amp;A, and deeper explanations.</span>
+            <button type="button" className="text-button" onClick={onOpenSettings}>Add a key <Icon name="arrow" size={14} /></button>
           </div>}
 
           <details className="setup-customize">
