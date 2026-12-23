@@ -103,11 +103,11 @@ export function registerEvaluation(h) {
           }
         } else {
           const requestedCount=fixture.requestedCount ?? 7;
-          const args = h.generationArgs(sessionId,{requestedCount,args:fixture.factAngle ? {factAngle:fixture.factAngle} : undefined});
-          if (fixture.topicPath) args.topicPaths=[{path:fixture.topicPath,weight:1}];
+          const args = h.cardArgs(sessionId,fixture.factAngle ? {factAngle:fixture.factAngle} : {});
           const expected = fixture.sentenceLength ?? args.settings.sentenceLength;
-          const result=await h.generateGeminiFacts({...args, settings:{...args.settings, sentenceLength:expected}, requestedCount,
-            onProgress:event=>{if(event.type==='card')published.push({slot:event.slot,card:structuredClone(event.card)});}});
+          const result=await h.writeCards(h.generateGeminiFact,{...args, settings:{...args.settings, sentenceLength:expected}, count:requestedCount,
+            topics:fixture.topicPath ? [{path:fixture.topicPath}] : undefined,
+            onShow:(card,slot)=>published.push({slot,card:structuredClone(card)})});
           Object.assign(row, measureCardCoverage(result.cards, expected));
           const fingerprints=result.cards.map(c=>c.body.toLowerCase().replace(/\s+/g,' ').trim());
           row.duplicateRate=(fingerprints.length-new Set(fingerprints).size)/fingerprints.length;
@@ -118,7 +118,7 @@ export function registerEvaluation(h) {
               if (validCitation(card,e)) row.citationValid++;
             }
           }
-          assert.equal(result.completedCount,requestedCount);
+          assert.equal(result.cards.length,requestedCount);
           if (fixture.factAngle) {
             const prompts=state.groundingPrompts;
             row.angleGuidanceValid=Number(prompts.length===requestedCount && prompts.every(prompt=>

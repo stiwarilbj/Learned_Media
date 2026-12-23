@@ -202,6 +202,10 @@ must publish once in the original order, with eight total generation calls.
 The single-card baseline replaces the bulk request counts. It measures
 deterministic replay, not live Gemini latency or reliability.
 
+The feed later moved to separate single-card calls. The fixtures and prompts
+did not change. The baseline hashes were refreshed after a replay gave
+identical results for all 23 cases.
+
 ## Per-card explanation adaptation
 
 The fixed suite now includes **simpler** and **deeper** card-adaptation cases. They exercise the real `action: "adapt"` path with the same original card and cited Wikipedia evidence. Each case verifies the requested mode instruction, shared citation contract, saved card context, restored source citation, and one logical Gemini operation.

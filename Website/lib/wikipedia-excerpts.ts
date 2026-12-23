@@ -1,109 +1,14 @@
 import type { FactAngle } from "./fact-angle";
 import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fact-quality";
 import type { FactCard, WikipediaSource } from "./types";
+import { plainSentences } from "./plain-english";
 import { resolveWikipediaArticle, wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
-export const CARD_MODEL_TIMEOUT_MS = 2_500;
+const DETAILS_MODEL_TIMEOUT_MS = 8_000;
 
-// Edit only the display copy. Citations and text fragments always use the original.
-const plainEnglish: [RegExp, string][] = [
-  [/\bdue to the fact that\b/gi, "because"],
-  [/\bin order to\b/gi, "to"],
-  [/\bfor the purpose of\b/gi, "for"],
-  [/\bthe majority of the\b/gi, "most of the"],
-  [/\bis geared towards?\b/gi, "aims at"],
-  [/\bvia the use of\b/gi, "using"],
-  [/\bwas instrumental in\b/gi, "played a key role in"],
-  [/\bis comprised of\b/gi, "is made up of"],
-  [/\bconsists primarily of\b/gi, "is mostly made up of"],
-  [/\bhas the ability to\b/gi, "can"],
-  [/\bhave the ability to\b/gi, "can"],
-  [/\bin an effort to\b/gi, "to try to"],
-  [/\bthroughout the entirety of\b/gi, "throughout"],
-  [/\bat the present time\b/gi, "now"],
-  [/\bfor the first time ever\b/gi, "for the first time"],
-  [/\bat that point in time\b/gi, "then"],
-  [/\bprior to\b/gi, "before"],
-  [/\bsubsequent to\b/gi, "after"],
-  [/\bin close proximity to\b/gi, "near"],
-  [/\bis situated in\b/gi, "is in"],
-  [/\bwas situated in\b/gi, "was in"],
-  [/\bis located in\b/gi, "is in"],
-  [/\bwas located in\b/gi, "was in"],
-  [/\bin the vicinity of\b/gi, "near"],
-  [/\bin spite of the fact that\b/gi, "although"],
-  [/\bon a daily basis\b/gi, "every day"],
-  [/\bfor a period of (?!time)/gi, "for "],
-  [/\ba total of (?=\d)/gi, ""],
-  [/\ba large number of\b/gi, "many"],
-  [/\bat the age of (?=\d)/gi, "at "],
-  [/\bduring the course of\b/gi, "during"],
-  [/\bin the event that\b/gi, "if"],
-  [/\bwith the exception of\b/gi, "except for"],
-  [/\bin excess of (?=\d)/gi, "more than "],
-  [/\bis referred to as\b/gi, "is called"],
-  [/\bare referred to as\b/gi, "are called"],
-  [/\butili[sz]ed\b/gi, "used"],
-  [/\bapproximately\b/gi, "about"],
-  [/\bnumerous\b/gi, "many"],
-  [/\bcommenced\b/gi, "began"],
-  [/\bwas established in\b/gi, "was set up in"],
-  [/\butili[sz]es\b/gi, "uses"],
-  [/\butili[sz]ing\b/gi, "using"],
-  [/\butili[sz]e\b/gi, "use"],
-  [/\bwith the aid of\b/gi, "with help from"],
-  [/\bdespite the fact that\b/gi, "even though"],
-  [/\bas a consequence of\b/gi, "because of"],
-  [/\bas a means of propulsion\b/gi, "for propulsion"],
-  [/\battempted to\b/gi, "tried to"],
-  [/\bcontinues to be\b/gi, "is still"],
-  [/\bin comparison with\b/gi, "compared with"],
-  [/\brelative to the size of\b/gi, "compared with the size of"],
-  [/\bin the absence of\b/gi, "without"],
-  [/\b(?:as a result of|on account of)\b/gi, "because of"],
-  [/\bare dependent on\b/gi, "depend on"],
-  [/\bis dependent on\b/gi, "depends on"],
-  [/\bare able to\b/gi, "can"],
-  [/\bso as to\b/gi, "to"],
-  [/\bthe vast majority of\b/gi, "most of"],
-  [/\b(?:a number of different|a variety of different)\b/gi, "several"],
-  [/\b(?:in the course of|over the course of)\b/gi, "during"],
-  [/\bsubsequently\b/gi, "later"],
-  [/\bare the principal means of\b/gi, "are the main form of"],
-  [/\bis able to\b/gi, "can"],
-  [/\ba very small number of\b/gi, "very few"],
-  [/\ba small number of\b/gi, "a few"],
-  [/\bto transmit power to\b/gi, "to send power to"],
-  [/\ba wide variety of\b/gi, "many different"],
-  [/\bis composed of and built by\b/gi, "is the work of"],
-  [/\bfor feeding, shelter and mating\b/gi, "to find food, shelter and mates"],
-  [/\bcommonly known as\b/gi, "often called"],
-  [/\bin the northern part of\b/gi, "in northern"],
-  [/\bare in operation\b/gi, "operate"],
-  [/^nevertheless, /i, "still, "],
-  [/^however, /i, "but "]
-];
-
+/** The display copy of one original sentence. */
 export function editExcerpt(quote: string) {
-  let text = quote.replace(/[\u00ad\u200b-\u200f\ufeff]/g, "")
-    .replace(/&(?:nbsp|thinsp|#160|#xA0);/gi, " ").replace(/&amp;/g, "&")
-    .replace(/\[(?:\d+(?:[–, -]+\d+)*|[a-z]|(?:nb|note|fn) \d+|citation needed|clarification needed|when\?|update)\]/gi, "")
-    .replace(/\s*\((?:[^()]*?(?:[ˈˌəɪʃ]|pronounced |listen\b|IPA:|\/[^()]+\/)[^()]*|(?:born |c\. )?\d{4}\s*[–—]\s*\d{4}|[\d,. ]+\s*(?:ft|mi|km|kg|lb|m|in|mph|km\/h|°[CF]))\)/gi, "")
-    .replace(/\s+/g, " ").replace(/\s+([,.!?])/g, "$1").trim();
-  // Avoid paraphrasing direct speech, names in quotes or attributed wording.
-  if (!/["“”‘]/.test(text) && !/(?:^| )'[^']+'/.test(text)) {
-    // Omit short aliases and redundant unit conversions, keeping the primary name and value.
-    text = text.replace(/, (?:also known as|abbreviated as) [\p{L} .’-]{2,35}, (?=(?:is|are|was|were|has|have|can) )/gu, " ")
-      .replace(/(\d) (km|m|mi|kg|lb|°[CF]) \([\d,. ]+ (?:miles?|kilometres?|meters?|metres?|feet|pounds?|kilograms?)\)/gi, "$1 $2");
-    text = text.replace(/\bto bind (the [\p{L} -]{2,25}) together\b/gu, "to hold $1 together");
-    // Only invert complete passive clauses with an explicit date and named actor.
-    const event = text.match(/^(The [^,;:.]{2,65}) was (discovered|invented|designed|built|founded|published|observed) in (\d{4}) by ((?:\p{Lu}[\p{L}’-]+ ){1,3}(?:[a-z]+ )?\p{Lu}[\p{L}’-]+(?: \p{Lu}[\p{L}’-]+){0,2})\.$/u);
-    if (event) text = "In " + event[3] + ", " + event[4] + " " + event[2] + " the " + event[1].slice(4) + ".";
-    for (const [pattern, replacement] of plainEnglish) {
-      text = text.replace(pattern, match => replacement && /^[A-Z]/.test(match) ? replacement[0].toUpperCase() + replacement.slice(1) : replacement);
-    }
-  }
-  return text;
+  return plainSentences(quote).join(" ");
 }
 
 const angles: Record<FactAngle, RegExp> = {
@@ -114,12 +19,21 @@ const angles: Record<FactAngle, RegExp> = {
   "overlooked-detail": /\b(rarely|also|only|unusual|lesser.known|contains?|includes?)\b/i
 };
 
-type Line = { text: string; quote: string };
+type Line = { text: string; quote: string; dependent: boolean };
 type Excerpt = { lines: Line[]; section: string; score: number };
-const dependent = /^(?:He|She|His|Her|They|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
+const dependent = /^(?:Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
+const pointsBack = /^(?:\S+ ){1,7}(?:this|these|those) (?!(?:day|days|year|years|century|planet)\b)/i;
 const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b/i;
 const discovery = /\b(?:can|allows?|enables?|because|instead|unlike|despite|helps?|uses?|makes?|built|invented|discovered|found that|revealed|prevents?|produces?|survives?|creates?)\b/i;
 const ignore = /^(?:references|notes|citations|sources|bibliography|external links|further reading|see also|works cited|footnotes|publications|selected works|discography|filmography|awards and nominations)\b/i;
+
+/** Flesch reading ease: about 70 is plain English, below 40 is academic. The subject's own name doesn't count. */
+function readingEase(lines: Line[], subject: string[]) {
+  const words = lines.flatMap(line => line.text.toLowerCase().match(/\p{L}+/gu) ?? []);
+  const syllables = words.reduce((sum, word) => sum + (subject.some(term => word.startsWith(term.slice(0, 6))) ? 1.5
+    : word.replace(/e$/, "").match(/[aeiouy]+/g)?.length ?? 1), 0);
+  return 206.8 - 1.015 * words.length / lines.length - 84.6 * syllables / words.length;
+}
 
 function* originalSentences(paragraph: string) {
   let pending = "";
@@ -150,55 +64,82 @@ export function excerptChoices(source: WikipediaSource, topic: string, count: nu
     const paragraph = part.trim();
     if (!paragraph || ignore.test(section) || /[{}<>|]/.test(section)) continue;
     for (const quote of originalSentences(paragraph)) {
-      const text = editExcerpt(quote);
-      const words = text.split(" ").length;
-      if (words < 5 || words > 38 || text.length > 245 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text)
-        || /[{}\[\]|<>\\]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed)\b|https?:|\.{3}|…|;.*;/.test(text)
-        || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
-        || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text))) {
+      const edited = plainSentences(quote, paragraph);
+      if (edited.some(text => {
+        const words = text.split(" ").length;
+        return words < 4 || words > 38 || text.length > 245 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text)
+          || /[{}\[\]|<>\\]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed)\b|https?:|\.{3}|…|;.*;|\b(?:[A-Z][a-z]?\d+){2,}/.test(text)
+          || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
+          || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text));
+      }) || edited.join(" ").split(" ").length < 5) {
         run = [];
         continue;
       }
-      run.push({ quote, text });
-      if (run.length > count) run.shift();
-      const size = sizes.find(n => {
-        if (n > run.length) return false;
-        const opening = run[run.length - n].text;
-        return !dependent.test(opening) && !missingContext.test(opening);
-      });
-      if (!size) continue;
-      const lines = run.slice(-size);
-      const body = lines.map(line => line.text).join(" ");
-      const terms = new Set(normalizedText(section + " " + body).split(" "));
-      const relevance = Math.max(focus.filter(term => terms.has(term)).length,
-        exclude.length ? 0 : subject.filter(term => terms.has(term)).length);
-      const complexity = lines.reduce((sum, line) => sum + Math.max(0, line.text.length - 95) / 20
-        + Math.max(0, line.text.split(" ").length - 22) * .5
-        + (line.text.match(/[,;()]/g)?.length ?? 0) * .65 + (line.text.match(/\b[a-z]{11,}\b/gi)?.length ?? 0) * .8, 0);
-      // Prefer a self-contained explanation over a timeline, a list of initials or a digression.
-      const years = body.match(/\b(?:1\d{3}|20\d\d)\b/g)?.length ?? 0;
-      const clutter = (body.match(/\b[A-Z]{3,}\b/g)?.length ?? 0) + Math.max(0, years - 1)
-        + Math.max(0, (body.match(/\d+(?:[,.]\d+)*/g)?.length ?? 0) - size);
-      const opening = lines[0].text;
-      const explains = /\b(?:because|so that|enabling|allowing|uses?|allows?|helps?|prevents?|releases?|accounts for|instead of)\b/i.test(opening);
-      const firstWords = new Set(normalizedText(opening).split(" "));
-      const score = relevance * 3 + (angles[angle].test(body) ? angle === "varied" ? 2 : 6 : 0)
-        + (section === "Introduction" ? difficulty <= 4 ? 3 : difficulty <= 6 ? 0 : -2 : 1)
-        + (lines[0].text.length < 110 ? 1 : 0)
-        + (paragraph.startsWith(lines[0].quote) ? 1 : 0)
-        + (subject.some(term => firstWords.has(term)) ? 2 : 0)
-        + (exclude.length && topic === section ? 4 : 0)
-        + (discovery.test(lines[0].text) ? 3 : discovery.test(body) ? 1 : 0)
-        - (/\b(?:marriages?|children|personal life|family|tourism)\b/i.test(section) && !focus.some(term => normalizedText(section).includes(term)) ? 3 : 0)
-        + (explains ? 2.5 : 0)
-        - (/\b(?:are those with|is defined as|are known to date)\b/i.test(body) ? 3 : 0)
-        - (/^(?:At least |About |Approximately )?[\d,]+ (?:were|are|have)\b|, [A-Z][a-z]+ [a-z]+ (?:are|were) /u.test(opening) ? 3 : 0)
-        - clutter * 1.6 - complexity / size - (count - size) * 5;
-      choices.push({ lines, section, score });
+      for (const [part, text] of edited.entries()) {
+        // Only the start of an original sentence can open a card.
+        run.push({ quote, text, dependent: part > 0 || dependent.test(quote) || dependent.test(text) || pointsBack.test(text) || missingContext.test(text) });
+        if (run.length > count) run.shift();
+        const size = sizes.find(n => {
+          if (n > run.length) return false;
+          return !run[run.length - n].dependent;
+        });
+        if (!size) continue;
+        const lines = run.slice(-size);
+        const body = lines.map(line => line.text).join(" ");
+        const terms = new Set(normalizedText(section + " " + body).split(" "));
+        const relevance = Math.max(focus.filter(term => terms.has(term)).length,
+          exclude.length ? 0 : subject.filter(term => terms.has(term)).length);
+        const complexity = lines.reduce((sum, line) => sum + Math.max(0, line.text.length - 95) / 20
+          + Math.max(0, line.text.split(" ").length - 22) * .5
+          + (line.text.match(/[,;()]/g)?.length ?? 0) * .65 + (line.text.match(/\b[a-z]{11,}\b/gi)?.length ?? 0) * .8, 0);
+        // Prefer a self-contained explanation over a timeline, a list of initials or a digression.
+        const years = body.match(/\b(?:1\d{3}|20\d\d)\b/g)?.length ?? 0;
+        const clutter = (body.match(/\b[A-Z]{3,}\b/g)?.length ?? 0) + Math.max(0, years - 1)
+          + Math.max(0, (body.match(/\d+(?:[,.]\d+)*/g)?.length ?? 0) - size);
+        const opening = lines[0].text;
+        const explains = /\b(?:because|so that|enabling|allowing|uses?|allows?|helps?|prevents?|releases?|accounts for|instead of)\b/i.test(opening);
+        const firstWords = new Set(normalizedText(opening).split(" "));
+        const score = relevance * 3 + (angles[angle].test(body) ? angle === "varied" ? 2 : 6 : 0)
+          + (section === "Introduction" ? difficulty <= 4 ? 3 : difficulty <= 6 ? 0 : -2 : 1)
+          + (lines[0].text.length < 110 ? 1 : 0)
+          + (paragraph.startsWith(lines[0].quote) ? 1 : 0)
+          + (subject.some(term => firstWords.has(term)) ? 2 : 0)
+          + (exclude.length && topic === section ? 4 : 0)
+          + (discovery.test(lines[0].text) ? 3 : discovery.test(body) ? 1 : 0)
+          - (/\b(?:marriages?|children|personal life|family|tourism)\b/i.test(section) && !focus.some(term => normalizedText(section).includes(term)) ? 3 : 0)
+          + (explains ? 2.5 : 0)
+          - (/\b(?:are those with|is defined as|are known to date)\b/i.test(body) ? 3 : 0)
+          - (/^(?:At least |About |Approximately )?[\d,]+ (?:were|are|have)\b|, [A-Z][a-z]+ [a-z]+ (?:are|were) /u.test(opening) ? 3 : 0)
+          - clutter * 1.6 - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4)
+          + (/\b(?:largest|smallest|oldest|longest|fastest|deadliest|tallest|deepest|heaviest|strongest|survived?|escaped?)\b/i.test(body) ? 1.5 : 0)
+          - complexity / size - (count - size) * 5;
+        choices.push({ lines, section, score });
+      }
     }
   }
   return choices.sort((a,b) => b.score - a.score);
 }
+
+// Plain section names say little on a card. These fit after any title.
+const sectionHooks: [RegExp, string][] = [
+  [/^(?:etymology|name|names|naming|terminology|etymology and .+)$/i, "where the name comes from"],
+  [/^(?:history|background|origins?|early history|historical background)$/i, "the story behind it"],
+  [/^(?:discovery|discovery and .+)$/i, "how it was found"],
+  [/^(?:causes?|cause and .+|aetiology|etiology)$/i, "what causes it"],
+  [/^(?:signs and symptoms|symptoms)$/i, "what it does to the body"],
+  [/^(?:diagnosis)$/i, "how doctors spot it"],
+  [/^(?:treatments?|management|treatment and .+)$/i, "how it’s treated"],
+  [/^(?:prevention)$/i, "how to prevent it"],
+  [/^(?:uses?|applications?|usage)$/i, "what it’s used for"],
+  [/^(?:distribution|habitat|range|distribution and habitat|habitat and .+)$/i, "where it lives"],
+  [/^(?:diet|feeding|food and feeding)$/i, "what’s on the menu"],
+  [/^(?:legacy|impact|influence|aftermath|significance)$/i, "the lasting mark"],
+  [/^(?:construction|building)$/i, "how it was built"],
+  [/^(?:mechanism|mechanism of action|operation|function|how it works|principles?)$/i, "how it works"],
+  [/^(?:description|characteristics|features|properties|anatomy|anatomy and .+|morphology)$/i, "a closer look"],
+  [/^(?:reaction|reactions|reception|response)$/i, "how people reacted"],
+  [/^(?:risks?|risk factors|dangers|safety)$/i, "what the risks are"]
+];
 
 function excerptHook(section: string, first: string, title: string) {
   // Form a question only when the subject is unambiguous. Keep the answer in the body.
@@ -222,12 +163,16 @@ function excerptHook(section: string, first: string, title: string) {
   if (/\bwas born\b/.test(first)) return "Where the story began";
   if (/\bwas invented in [A-Z]/.test(first)) return "Where did it all start?";
   if (/\bcan be seen from\b/.test(first)) return "How far away can you see it from?";
-  if (/\b(unlike|instead|only)\b/i.test(first)) return "What sets it apart?";
+  if (/^Unlike\b|\b(?:is|are|was|were) the only\b/.test(first)) return "What sets it apart?";
   if (/\bwas discovered in \d{4}\b/.test(first)) return "When was it discovered?";
   if (/\b(?:larvae|hatch|young|nest|offspring)\b/i.test(first) && /reproduction|life cycle/i.test(section)) return "How the life cycle begins";
   if (/^(the )?(aftermath|consequences) of /i.test(section)) return section.replace(/^(the )?(aftermath|consequences) of /i, "What followed ");
+  const topic = first.match(/^(?:The |An? )?(.{3,40}?) (is|are) /);
+  if (topic && topic[1].toLowerCase() === section.toLowerCase()) return `What ${topic[2]} ${topic[1].charAt(0).toLowerCase() + topic[1].slice(1)}?`;
+  const angle = sectionHooks.find(([pattern]) => pattern.test(section))?.[1];
+  if (angle && title.length <= 34) return title + ": " + angle;
   if (section !== "Overview" && section !== "Introduction" && section.length <= 46) return section;
-  return title + " in focus";
+  return title + " in a nutshell";
 }
 
 export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { path: readonly string[]; target: FactCard["difficulty"]; index: number }): FactCard {
@@ -241,7 +186,7 @@ export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { p
     sentenceCount: sentences.length as FactCard["sentenceCount"], claim: sentences[0], topicPath: [...slot.path],
     evidence: lines.map(({quote}, sentence) => ({sentence, quote, section, sourceIndex: 0})),
     sources: [{...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quote),
-      extract: "[Section: " + section + "]\n" + lines.map(line => line.quote).join(" ")}],
+      extract: "[Section: " + section + "]\n" + [...new Set(lines.map(line => line.quote))].join(" ")}],
     difficulty: slot.target, obscurity: slot.target,
     accent: (["blue", "lilac", "mint", "sand", "coral"] as const)[slot.index % 5],
     createdAt: generatedAt, provenance: { provider: "wikipedia", generatedAt }
@@ -267,7 +212,7 @@ export async function cardDetails(card: FactCard, signal: AbortSignal, model?: (
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal.addEventListener("abort", stop, { once: true });
-    const deadline = setTimeout(stop, CARD_MODEL_TIMEOUT_MS);
+    const deadline = setTimeout(stop, DETAILS_MODEL_TIMEOUT_MS);
     try {
       const result = await model(controller.signal);
       if (!controller.signal.aborted && result.answer.trim()) return { ...result, provider: "gemini" as const };

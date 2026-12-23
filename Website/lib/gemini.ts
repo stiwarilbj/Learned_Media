@@ -1,4 +1,4 @@
-import { CARD_MODEL_TIMEOUT_MS, excerptCard, excerptChoices } from "./wikipedia-excerpts";
+import { excerptCard, excerptChoices } from "./wikipedia-excerpts";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
@@ -8,9 +8,9 @@ import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
 import type { LearningProfile } from "./types";
 import { DIFFICULTY_LABELS, getTopicLearningProfile, normalizeDifficulty } from "./recommendations";
-import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaBusyMessage, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
+import { resolveWikipediaArticle, resolveWikipediaSources, wikipediaBusyError, wikipediaEvidenceLink, type ResolvedWikipediaSource } from "./wikipedia";
 import { hashFactKey, restoreEvidenceReferences, topicPassages, selectEvidence, validateDraft, normalizeSentenceLength, rememberFact, normalizedText, factAvoidKeys, type FactAvoidKey, type FactMemory, type GroundedDraft } from "./fact-quality";
-import { FactNoveltyIndex, preparePriorFactTopicQuery, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput, type PriorFactTopicQuery } from "./fact-novelty";
+import { FactNoveltyIndex, PriorFactClaimSelector, type FactNoveltySignature, type NoveltyInput } from "./fact-novelty";
 import type { YouTubeSearchCandidate } from "./youtube";
 import { canonicalRequestIdentity, reusableStructuredValue, requestCacheKey, SessionCache, type RequestIdentity } from "./session-cache";
 import { parseStructuredResponse, stripResponseBom } from "./structured-response";
@@ -22,16 +22,18 @@ import { createSavedCardChronology } from "./card-chronology";
 import { createSavedCardLocations } from "./card-locations";
 import { factAngleDefinition, normalizeFactAngle, type FactAngle } from "./fact-angle";
 import { ANSWER_STRUCTURE_POLICY_VERSION, QUESTION_INSTRUCTION_POLICY_VERSION, isAnswerStructure, isQuestionInstructionPreference, normalizeAnswerResponse, resolveQuestionInstructions } from "./answer-structure";
-import { validStableBatchAssignments } from "./batch-replay";
 
 const GEMINI_API_ROOT = "https://generativelanguage.googleapis.com/v1beta";
 const MODEL_CHECK_TIMEOUT_MS = 7_000;
 const GENERATION_TIMEOUT_MS = 45_000;
 const MODEL_COOLDOWN_MS = 45_000;
-const MAX_FACTS_PER_BATCH = 10;
 export const DEFAULT_CARD_GENERATION_COUNT = 7;
 const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
-const CARD_SOURCE_TIMEOUT_MS = 6_000;
+const CARD_SOURCE_TIMEOUT_MS = 12_000;
+// Flash usually needs a few seconds for a card. After that, try the next model.
+const CARD_ATTEMPT_TIMEOUT_MS = 6_000;
+// Time left for a second model when the first one stalls. After that the reader gets a Wikipedia excerpt.
+const CARD_SECOND_ATTEMPT_MS = 3_000;
 const GEMINI_RESPONSE_MIN_BYTES = 512 * 1024;
 const GEMINI_RESPONSE_FIXED_MARGIN_BYTES = 256 * 1024;
 const GEMINI_RESPONSE_BYTES_PER_TOKEN = 64;
@@ -40,12 +42,13 @@ const responseSchemaCache = new ImmutableSchemaCache(16);
 export const REQUIRED_WORKING_MODELS = 1;
 const GEMINI_CONNECTION_REQUIRED = "Connect Gemini in Settings and verify that at least one model can generate.";
 
+// Stable models with a free tier, in the order they are tried. Each has its own
+// free quota, so a limit on one still leaves the others. Flash-Lite allows the most.
 export const ALLOWED_GEMINI_MODELS = [
   "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
-  "gemini-3.1-flash-lite",
-  "gemini-2.5-flash-lite"
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite"
 ] as const;
 
 type GroundedFact = { status?: "grounded" | "needs_evidence" | "duplicate" | "angle_unavailable"; claimEvidenceIds?: string[]; title?: string; hook?: string; claim?: string; sentences?: string[]; evidence?: Array<{ sentence: number; evidenceIds?: string[] }>; followUpQuestions?: unknown; chronology?: unknown; locations?: unknown };
@@ -58,7 +61,9 @@ type ModelPool = {
   cooldowns: Map<string, number>;
   transientFailureCounts: Map<string, number>;
   projectQuotaCooldownUntil: number;
-  pauseFactsUntil: number;
+  /** Cards skip slow models until this time and use Wikipedia excerpts right away. */
+  cardsPausedUntil: number;
+  rejected: boolean;
   inFlight: Set<string>;
   inFlightResolved: Set<string>;
   requestQueue: QueuedRequest[];
@@ -89,48 +94,15 @@ type GeminiTextResponse = {
   modelVersion?: string;
 };
 
-type GenerationAssignment = Readonly<{
-  index: number;
-  slotId?: string;
-  weight: number;
-  path: readonly string[];
-  target: Difficulty;
-  priorClaimTopic: PriorFactTopicQuery;
-}>;
-
-type GenerationOperationContext = Readonly<{
-  targetCount: number;
-  sentenceCount: number;
-  assignments: readonly GenerationAssignment[];
-  selectedTopicPaths: readonly (readonly string[])[];
-  settings: Readonly<FeedSettings>;
-  rabbitHole: string | null | undefined;
-  factAngle: FactAngle;
-  angle: Readonly<ReturnType<typeof factAngleDefinition>>;
-  priorMemory: readonly FactMemory[];
-  compactNoveltySignatures: readonly FactNoveltySignature[];
-  noveltyHistory: readonly NoveltyInput[];
-  priorAvoidKeys: readonly string[];
-}>;
+type CardAssignment = Readonly<{ index: number; path: readonly string[]; target: Difficulty }>;
 
 export type GeminiProgressEvent =
   | { type: "model"; outcome: GeminiModelOutcome }
-  | { type: "status"; status: GeminiStatus }
-  | { type: "slot-start"; slot: number; requested: number }
-  | { type: "card"; slot: number; slotId?: string; card: FactCard }
-  | { type: "slot-error"; slot: number; error: string }
-  | { type: "cooldown"; until: string };
+  | { type: "status"; status: GeminiStatus };
 
-export type GeminiGenerationResult = {
-  cards: FactCard[];
-  slotMappings: Array<{ slotId: string; cardId: string }>;
+export type GeneratedCard = {
+  card: FactCard;
   modelOutcomes: GeminiModelOutcome[];
-  requestedCount: number;
-  completedCount: number;
-  partial: boolean;
-  failedJobs: number;
-  retryable: boolean;
-  retryGuidance?: string;
   validationDiagnostics: ValidationDiagnostic[];
 };
 
@@ -193,7 +165,8 @@ async function poolFor(_apiKey: string, sessionId = "default-session") {
     cooldowns: new Map(),
     transientFailureCounts: new Map(),
     projectQuotaCooldownUntil: 0,
-    pauseFactsUntil: 0,
+    cardsPausedUntil: 0,
+    rejected: false,
     inFlight: new Set(),
     inFlightResolved: new Set(),
     requestQueue: [],
@@ -483,9 +456,8 @@ async function fetchResponseText(input: RequestInfo | URL, init: RequestInit, ti
 }
 
 function serializeModelRequestBody(model: string, prompt: string, responseSchema: Record<string, unknown>, maxOutputTokens: number) {
-  // Gemini 2.5 uses a token budget. 3.8 Flash does not accept MINIMAL.
-  const thinkingConfig = model.startsWith("gemini-2.5-") ? { thinkingBudget: 0 }
-    : { thinkingLevel: model === "gemini-3.8-flash" ? "LOW" : "MINIMAL" };
+  // 3.8 Flash does not accept MINIMAL.
+  const thinkingConfig = { thinkingLevel: model === "gemini-3.8-flash" ? "LOW" : "MINIMAL" };
   return JSON.stringify({
     contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { maxOutputTokens, thinkingConfig, responseMimeType: "application/json", responseSchema }
@@ -592,14 +564,14 @@ function markModelFailure(pool: ModelPool, model: string, error: GeminiFailure) 
   return retryAt;
 }
 
-type StructuredRequestOptions = { allowSavedKey?: boolean; maxAttempts?: number; priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
+type StructuredRequestOptions = { allowSavedKey?: boolean; priority?: "interactive" | "background"; models?: readonly string[]; maxOutputTokens?: number; cacheContext?: string; identity?: RequestIdentity; streaming?: boolean; onStreamAttemptStart?: () => void; onStreamText?: (text: string) => void };
 
 async function requestStructured<T>(apiKey: string, sessionId: string, prompt: string, responseSchema: Record<string, unknown>, stage: GeminiModelOutcome["stage"], timeoutMs = GENERATION_TIMEOUT_MS, signal?: AbortSignal, onProgress?: (event: GeminiProgressEvent) => void, options: StructuredRequestOptions = {}): Promise<{ value: T; model: string; resolvedModel?: string; outcomes: GeminiModelOutcome[] }> {
   const pool = await poolFor(apiKey, sessionId);
   // A user-initiated request can validate a saved key while doing useful work.
-  const firstUse = (stage === "learning" || options.allowSavedKey) && options.priority !== "background"
-    && [...pool.checks.values()].every(check => check.status === "unchecked");
-  if (!pool.ready && !firstUse) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
+  // Limits and outages are temporary. Only a rejected key needs to be connected again.
+  const savedKey = (stage === "learning" || options.allowSavedKey) && options.priority !== "background" && !pool.rejected;
+  if (!pool.ready && !savedKey) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
   if (signal?.aborted) throw abortError();
   const priority = options.priority === "background" ? 1 : 0;
   if (stage !== "learning") {
@@ -677,12 +649,12 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
     throw error;
   }
   let outputCapacity = nextOutputCapacity(options.maxOutputTokens ?? (stage === "candidate" ? 4096 : stage === "grounding" ? 16_384 : 2048));
-  // Never sleep or cycle through the same models. Skip unavailable endpoints,
-  // but spend at most one fallback on transient failures for this request.
+  // Never sleep or cycle through the same models. An unavailable or rate-limited
+  // model answers at once, so move on. Spend at most one fallback on slow failures.
   let transientFailures = 0;
   for (const target of modelsAtStart) {
     if (signal.aborted) throw abortError();
-    if (transientFailures >= 2 || outcomes.length >= (options.maxAttempts ?? (options.priority === "background" ? 2 : Infinity))) break;
+    if (transientFailures >= 2 || options.priority === "background" && outcomes.length >= 2) break;
     const model = reserveModel(pool, target);
     if (!model) continue;
     if (outcomes.length) recordPerformance("gemini", "retries");
@@ -709,7 +681,7 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
       releaseModel(pool, model);
       if (signal.aborted) throw abortError();
       const error = classifyFailure(rawError);
-      if (error.retryable) transientFailures++;
+      if (error.retryable && !(error.status === 429 && error.quotaScope === "model")) transientFailures++;
       const modelRetryAt = markModelFailure(pool, model, error);
       const outcome: GeminiModelOutcome = { model, ...(finishReason ? { finishReason, outputLimitReached: finishReason === "MAX_TOKENS", maxOutputTokens } : {}), stage, status: error.retryable ? "cooldown" : "failed", latencyMs: Date.now() - started, error: error.message, ...(modelRetryAt ? { retryAt: new Date(modelRetryAt).toISOString() } : {}) };
       outcomes.push(outcome);
@@ -717,6 +689,7 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
       const accessStatus = terminalAccessStatus(error);
       if (accessStatus) {
         pool.ready = false;
+        pool.rejected = true;
         onProgress?.({ type: "status", status: accessStatus });
         throw new GeminiFailure(error.message, error.status, outcomes, undefined, false, undefined, error.accessIssue);
       }
@@ -737,6 +710,7 @@ async function runStructuredRequest<T>(pool: ModelPool, apiKey: string, prompt: 
   if (deniedError && outcomes.every(outcome => outcome.status === "failed")) {
     if (!options.models) {
       pool.ready = false;
+      pool.rejected = true;
       onProgress?.({ type: "status", status: "access-denied" });
     }
     throw new GeminiFailure(GEMINI_ACCESS_DENIED, 403, outcomes, undefined, false, undefined, "denied");
@@ -801,81 +775,6 @@ function normalizeAvoidKeys(avoid: Array<FactMemory | FactAvoidKey | FactNovelty
 
 function isFactNoveltySignature(value: FactMemory | FactAvoidKey | FactNoveltySignature | string): value is FactNoveltySignature {
   return typeof value === "object" && value !== null && "kind" in value && value.kind === "fact-novelty";
-}
-
-function snapshotNoveltySignature(value: FactNoveltySignature): FactNoveltySignature {
-  return Object.freeze({
-    ...value,
-    detailMarkers: Object.freeze([...value.detailMarkers]),
-    topicPath: Object.freeze([...value.topicPath]),
-    evidenceKeys: Object.freeze([...value.evidenceKeys])
-  }) as unknown as FactNoveltySignature;
-}
-
-function snapshotFactMemory(value: FactMemory): FactMemory {
-  return Object.freeze({
-    ...value,
-    topicPath: Object.freeze([...value.topicPath]),
-    sourceUrls: Object.freeze([...value.sourceUrls]),
-    ...(value.evidence ? { evidence: Object.freeze([...value.evidence]) } : {}),
-    ...(value.evidenceKeys ? { evidenceKeys: Object.freeze([...value.evidenceKeys]) } : {}),
-    ...(value.evidenceSections ? { evidenceSections: Object.freeze([...value.evidenceSections]) } : {})
-  }) as unknown as FactMemory;
-}
-
-function createGenerationOperationContext(input: {
-  topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>;
-  targetCount: number;
-  sentenceCount: number;
-  settings: FeedSettings;
-  learningProfile: LearningProfile;
-  avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>;
-  rabbitHole?: string | null;
-  factAngle: FactAngle;
-}): GenerationOperationContext {
-  const settings = Object.freeze({ ...input.settings });
-  const fallbackDifficulty = normalizeDifficulty(settings.obscurity);
-  const selectedTopicPaths = Object.freeze(input.topicPaths.map(topic => Object.freeze([...topic.path])));
-  const suppliedTopicQueries = Object.freeze(selectedTopicPaths.map(path => preparePriorFactTopicQuery(path)));
-  const targetByInput = new Map<number, Difficulty>();
-  const assignments = Object.freeze(Array.from({ length: input.targetCount }, (_, index) => {
-    const suppliedIndex = index % input.topicPaths.length;
-    const supplied = input.topicPaths[suppliedIndex];
-    const path = selectedTopicPaths[suppliedIndex];
-    let target = targetByInput.get(suppliedIndex);
-    if (target === undefined) {
-      target = supplied.difficulty ?? getTopicLearningProfile(input.learningProfile, [...path], fallbackDifficulty).targetDifficulty;
-      targetByInput.set(suppliedIndex, target);
-    }
-    if (!Number.isInteger(target) || target < 1 || target > 10) throw new RangeError("A batch slot has an unsupported difficulty target.");
-    return Object.freeze({
-      index,
-      slotId: supplied.slotId,
-      weight: supplied.weight,
-      path,
-      target,
-      priorClaimTopic: suppliedTopicQueries[suppliedIndex]
-    });
-  }));
-  const priorMemory = Object.freeze(normalizeAvoidMemory(input.avoid).map(snapshotFactMemory));
-  const compactNoveltySignatures = Object.freeze(input.avoid.filter(isFactNoveltySignature).map(snapshotNoveltySignature));
-  const noveltyHistory = Object.freeze([...priorMemory, ...compactNoveltySignatures]) as readonly NoveltyInput[];
-  const priorAvoidKeys = Object.freeze([...normalizeAvoidKeys(input.avoid)]);
-  const angle = Object.freeze({ ...factAngleDefinition(input.factAngle) });
-  return Object.freeze({
-    targetCount: input.targetCount,
-    sentenceCount: input.sentenceCount,
-    assignments,
-    selectedTopicPaths,
-    settings,
-    rabbitHole: input.rabbitHole,
-    factAngle: input.factAngle,
-    angle,
-    priorMemory,
-    compactNoveltySignatures,
-    noveltyHistory,
-    priorAvoidKeys
-  });
 }
 
 function factAvoidKeySet(fact: FactMemory) {
@@ -966,7 +865,7 @@ function matchingArticle(source: WikipediaSource, path: readonly string[]) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-async function findCardPassages(slot: GenerationAssignment, count: number, used: ReadonlySet<string>, signal: AbortSignal, useModel: boolean) {
+async function findCardPassages(slot: CardAssignment, count: number, used: ReadonlySet<string>, signal: AbortSignal, useModel: boolean) {
   const title = articleForTopic(slot.path);
   const leaf = slot.path.at(-1)!.trim();
   const passages: CardPassage[] = [];
@@ -991,7 +890,7 @@ async function findCardPassages(slot: GenerationAssignment, count: number, used:
   return { sources, passages };
 }
 
-function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage: CardPassage, sentenceCount: number, model: string): FactCard {
+function publishableCard(fact: GroundedFact, slot: CardAssignment, passage: CardPassage, sentenceCount: number, model: string): FactCard {
   if (fact.status === "angle_unavailable") throw new Error("The passage cannot support this fact angle.");
   if (fact.status === "duplicate") throw new Error("This fact repeats another fact.");
   if (fact.status !== "grounded") throw new Error("More evidence is needed.");
@@ -1021,174 +920,143 @@ function publishableCard(fact: GroundedFact, slot: GenerationAssignment, passage
   return card;
 }
 
-type FactRequest = { apiKey: string; allowSavedKey?: boolean; sessionId?: string; topicPaths: Array<{ path: string[]; weight: number; difficulty?: Difficulty; slotId?: string }>; settings: FeedSettings; learningProfile: LearningProfile; avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>; rabbitHole?: string | null; factAngle?: FactAngle; requestedCount?: number; signal?: AbortSignal; onProgress?: (event: GeminiProgressEvent) => void };
+type FactRequest = {
+  apiKey: string;
+  allowSavedKey?: boolean;
+  sessionId?: string;
+  topic: { path: string[]; difficulty?: Difficulty };
+  settings: FeedSettings;
+  learningProfile: LearningProfile;
+  avoid: Array<FactMemory | FactAvoidKey | FactNoveltySignature | string>;
+  rabbitHole?: string | null;
+  factAngle?: FactAngle;
+  /** Position in the feed. It only rotates the accent color. */
+  index?: number;
+  signal?: AbortSignal;
+  onProgress?: (event: GeminiProgressEvent) => void;
+};
 
 /** Provider-only entry point for model diagnostics and prompt evaluation. */
-export function generateGeminiFacts(request: FactRequest) {
-  return generateFacts(request, false);
+export function generateGeminiFact(request: FactRequest) {
+  return generateFact(request, false);
 }
 
-export function generateFeedFacts(request: FactRequest) {
-  return generateFacts(request, true);
+/** Write one card with Gemini, or from the same Wikipedia article when Gemini can’t. */
+export function generateFeedFact(request: FactRequest) {
+  return generateFact(request, true);
 }
 
-async function generateFacts({ apiKey, allowSavedKey = false, sessionId = "default-session", topicPaths, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, requestedCount = DEFAULT_CARD_GENERATION_COUNT, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeminiGenerationResult> {
-  const factAngle = normalizeFactAngle(requestedFactAngle);
+async function generateFact({ apiKey, allowSavedKey = false, sessionId = "default-session", topic, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, index = 0, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeneratedCard> {
   if (!allowExcerpts && !apiKey.trim()) throw new GeminiFailure("Paste your Gemini API key in Settings to generate a fresh card.", undefined, [], undefined, false);
-  if (!topicPaths.length) throw new GeminiFailure("Choose at least one topic before generating a card.", undefined, [], undefined, false);
-  const cards: FactCard[] = [];
-  const outcomes: GeminiModelOutcome[] = [];
-  if (!Number.isFinite(requestedCount)) throw new RangeError("Choose a valid number of cards.");
-  const targetCount = Math.max(1, Math.min(MAX_FACTS_PER_BATCH, Math.round(requestedCount)));
-  if (!validStableBatchAssignments(topicPaths, targetCount)) throw new RangeError("Generation slot assignments must contain one verified path, difficulty and stable ID for every requested card.");
-  const suppliedSlotIds = topicPaths.map(topic => topic.slotId).filter((id): id is string => typeof id === "string");
-  if (suppliedSlotIds.length && (suppliedSlotIds.length !== targetCount || new Set(suppliedSlotIds).size !== suppliedSlotIds.length || suppliedSlotIds.some(id => !id.trim() || id.length > 160))) {
-    throw new RangeError("Generation slot assignments must have unique stable IDs for every requested card.");
-  }
+  if (!topic?.path?.length) throw new GeminiFailure("Choose at least one topic before generating a card.", undefined, [], undefined, false);
+  const factAngle = normalizeFactAngle(requestedFactAngle);
+  const angle = factAngleDefinition(factAngle);
   const sentenceCount = normalizeSentenceLength(settings.sentenceLength);
-  const context = createGenerationOperationContext({ topicPaths, targetCount, sentenceCount, settings, learningProfile, avoid, rabbitHole, factAngle });
-  const novelty = new FactNoveltyIndex(context.noveltyHistory);
-  const prior = new PriorFactClaimSelector(context.noveltyHistory);
-  const used = new Set(context.priorAvoidKeys);
+  const target = topic.difficulty ?? getTopicLearningProfile(learningProfile, topic.path, normalizeDifficulty(settings.obscurity)).targetDifficulty;
+  if (!Number.isInteger(target) || target < 1 || target > 10) throw new RangeError("Choose a difficulty from 1 to 10.");
+  const slot: CardAssignment = { index, path: [...topic.path], target };
+  const label = slot.path.at(-1)!;
+  const history: NoveltyInput[] = [...normalizeAvoidMemory(avoid), ...avoid.filter(isFactNoveltySignature)];
+  const novelty = new FactNoveltyIndex(history);
+  const used = normalizeAvoidKeys(avoid);
+  const outcomes: GeminiModelOutcome[] = [];
   const diagnostics = new ValidationDiagnostics();
-  const slotMappings: GeminiGenerationResult["slotMappings"] = [];
   const emit = (event: GeminiProgressEvent) => {
     if (event.type === "model") outcomes.push(event.outcome);
     onProgress?.(event);
   };
+  const isNew = (draft: FactCard) => {
+    const memory = rememberFact(draft);
+    return !novelty.findDuplicate(memory)
+      && ![...factAvoidKeySet(memory)].some(key => used.has(key) && (draft.provenance?.provider === "wikipedia" || !key.startsWith("e:")));
+  };
   if (signal?.aborted) throw abortError();
   const pool = apiKey.trim() ? await poolFor(apiKey, sessionId) : undefined;
-  const firstUse = allowExcerpts && allowSavedKey && pool && [...pool.checks.values()].every(check => check.status === "unchecked");
-  let useModel = Boolean(pool && (pool.ready || firstUse) && (!allowExcerpts || pool.pauseFactsUntil <= Date.now()));
+  const useModel = Boolean(pool && (pool.ready || allowSavedKey && !pool.rejected) && !(allowExcerpts && pool.cardsPausedUntil > Date.now()));
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
-  let lastError = "";
-  let consecutiveFailures = 0;
-  let busy = false;
 
-  for (const slot of context.assignments) {
+  // Bound the entire lookup, including any redirects and search fallback.
+  const lookup = new AbortController();
+  const stopLookup = () => lookup.abort();
+  signal?.addEventListener("abort", stopLookup, { once: true });
+  const lookupTimer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
+  let passages: CardPassage[];
+  let sources: WikipediaSource[];
+  try {
+    ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal, useModel));
+  } catch (error) {
     if (signal?.aborted) throw abortError();
-    emit({ type: "slot-start", slot: slot.index, requested: targetCount });
-    // Bound the entire lookup, including any redirects and search fallback.
-    const lookup = new AbortController();
-    const stopLookup = () => lookup.abort();
-    signal?.addEventListener("abort", stopLookup, { once: true });
-    const timer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
-    let passages: CardPassage[];
-    let sources: WikipediaSource[];
+    if (!lookup.signal.aborted) throw error;
+    throw new GeminiFailure("Wikipedia took too long to load " + label + ". Check your connection and try again.");
+  } finally {
+    clearTimeout(lookupTimer);
+    signal?.removeEventListener("abort", stopLookup);
+  }
+  if (signal?.aborted) throw abortError();
+  let lastError = "Wikipedia had no suitable passage for " + label + ".";
+
+  if (useModel && passages.length) {
+    // One shared deadline includes queue time, model fallback and any correction.
+    // A user cancellation must never be converted into an excerpt.
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    signal?.addEventListener("abort", stop, { once: true });
+    const attemptTimeout = CARD_ATTEMPT_TIMEOUT_MS + Math.max(0, sentenceCount - 3) * 500;
+    const deadline = allowExcerpts ? setTimeout(() => { if (pool) pool.cardsPausedUntil = Date.now() + MODEL_COOLDOWN_MS; stop(); }, attemptTimeout + CARD_SECOND_ATTEMPT_MS) : undefined;
     try {
-      ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal, useModel));
+      const priorClaims = new PriorFactClaimSelector(history).select([slot.path], 4, 600);
+      // The feed already has the original text. Only provider diagnostics need a correction pass.
+      const limit = allowExcerpts ? 1 : 2;
+      for (let attempt = 0; attempt < limit; attempt++) {
+        // A model fallback already used the second request.
+        if (attempt && outcomes.length >= limit) break;
+        const passage = passages[attempt] ?? passages[0];
+        const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [angle.instruction], fields: [
+          { label: "Fact angle", value: angle.label },
+          { label: "Topic path", value: slot.path, reference: true },
+          { label: "Optional thread context", value: rabbitHole, reference: true },
+          { label: "Surprise mode", value: settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
+          { label: "Avoid repeating", value: priorClaims, reference: true },
+          { label: "Correction", value: attempt ? lastError : undefined },
+          { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
+        ] });
+        const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
+          attemptTimeout, controller.signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, allowSavedKey});
+        if (controller.signal.aborted) throw abortError();
+        try {
+          const card = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
+          if (!isNew(card)) throw new Error("This fact has already been shown.");
+          return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
+        } catch (error) {
+          lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
+          // A second identical passage cannot fix insufficient evidence.
+          if (result.value.status !== "grounded" && passages.length === 1) break;
+        }
+      }
     } catch (error) {
       if (signal?.aborted) throw abortError();
-      if (allowExcerpts) {
-        lastError = "Wikipedia couldn’t load " + slot.path.at(-1) + ". Retry to continue.";
-        emit({type: "slot-error", slot: slot.index, error: lastError});
-        if (++consecutiveFailures >= 2) break;
-        continue;
-      }
-      if (!lookup.signal.aborted) throw error;
-      throw new GeminiFailure("Wikipedia took too long to supply evidence. Retry to continue from this card.");
+      if (!allowExcerpts || (!controller.signal.aborted && !(error instanceof GeminiFailure))) throw error;
     } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", stopLookup);
+      clearTimeout(deadline);
+      signal?.removeEventListener("abort", stop);
     }
-    if (signal?.aborted) throw abortError();
-    lastError = "Wikipedia had no suitable passage for " + slot.path.at(-1) + ".";
-    let card: FactCard | undefined;
-    function accept(draft: FactCard) {
-      const memory = rememberFact(draft);
-      const keys = factAvoidKeySet(memory);
-      if (novelty.findDuplicate(memory) || [...keys].some(key => used.has(key) && (draft.provenance?.provider === "wikipedia" || !key.startsWith("e:")))) return false;
-      novelty.add(memory);
-      prior.add(memory);
-      keys.forEach(key => used.add(key));
-      return true;
-    }
-    if (useModel && passages.length) {
-      // One shared deadline includes queue time, model fallback and any correction.
-      // A user cancellation must never be converted into an excerpt.
-      const controller = new AbortController();
-      const stop = () => controller.abort();
-      signal?.addEventListener("abort", stop, { once: true });
-      const deadline = allowExcerpts ? setTimeout(stop, CARD_MODEL_TIMEOUT_MS) : undefined;
-      try {
-        // The feed already has the original text. Only provider diagnostics need a correction pass.
-        const limit = allowExcerpts ? 1 : 2;
-        const before = outcomes.length;
-        for (let attempt = 0; passages.length && outcomes.length - before < limit; attempt++) {
-          const passage = passages[attempt] ?? passages[0];
-          const prompt = buildFactCardPrompt({ single: true, sentenceCount, difficulties: [slot.target], rules: [context.angle.instruction], fields: [
-            { label: "Fact angle", value: context.angle.label },
-            { label: "Topic path", value: slot.path, reference: true },
-            { label: "Optional thread context", value: context.rabbitHole, reference: true },
-            { label: "Surprise mode", value: context.settings.surpriseMe ? "Choose a surprising example within the selected fact angle and assigned topic." : undefined },
-            { label: "Avoid repeating", value: prior.selectPrepared([slot.priorClaimTopic], 4, 600), reference: true },
-            { label: "Correction", value: attempt ? lastError : undefined },
-            { label: "Wikipedia evidence", value: [{id: "p1", title: passage.source.title, section: passage.section, text: passage.quote}], reference: true }
-          ] });
-          const result = await requestStructured<GroundedFact>(apiKey, sessionId, prompt, cardSchema(sentenceCount), "grounding",
-            12_000 + Math.max(0, sentenceCount - 3) * 1_000, controller.signal, emit, {maxOutputTokens: 2048 + sentenceCount * 256, allowSavedKey: Boolean(firstUse), maxAttempts: limit - (outcomes.length - before)});
-          if (controller.signal.aborted) throw abortError();
-          try {
-            const draft = publishableCard(result.value, slot, passage, sentenceCount, result.resolvedModel ?? result.model);
-            if (!accept(draft)) throw new Error("This fact has already been shown.");
-            card = draft;
-            break;
-          } catch (error) {
-            lastError = diagnostics.record("grounding", slot.index, classifyFailure(error).message);
-            // A second identical passage cannot fix insufficient evidence.
-            if (result.value.status !== "grounded" && passages.length === 1) break;
-          }
-        }
-      } catch (error) {
-        if (signal?.aborted) throw abortError();
-        if (!allowExcerpts || (!controller.signal.aborted && !(error instanceof GeminiFailure))) throw error;
-      } finally {
-        clearTimeout(deadline);
-        signal?.removeEventListener("abort", stop);
-      }
-      if (!card) {
-        useModel = false;
-        // Continue learning should not immediately repeat a slow or unusable request.
-        if (pool && allowExcerpts) pool.pauseFactsUntil = Date.now() + MODEL_COOLDOWN_MS;
-      }
-    }
-    if (signal?.aborted) throw abortError();
-    if (!card && allowExcerpts) {
-      for (const source of sources) {
-        const choices = excerptChoices(source, slot.path.at(-1)!, sentenceCount, slot.target, context.factAngle);
-        for (const choice of choices) {
-          const draft = excerptCard(source, choice, slot);
-          if (accept(draft)) { card = draft; break; }
-        }
-        if (card) break;
-      }
-      if (!card) {
-        const delay = !sources.length ? wikipediaBusyMessage() : undefined;
-        busy ||= Boolean(delay);
-        lastError = delay ?? "No new readable Wikipedia passage for " + slot.path.at(-1) + ". Try another topic.";
-      }
-    }
-    if (!card) {
-      emit({ type: "slot-error", slot: slot.index, error: lastError });
-      if (!allowExcerpts && passages.length && ++consecutiveFailures >= 2) break;
-      continue;
-    }
-    consecutiveFailures = 0;
-    cards.push(card);
-    if (slot.slotId) slotMappings.push({ slotId: slot.slotId, cardId: card.id });
-    emit({ type: "card", slot: slot.index, slotId: slot.slotId, card });
-    // Let React render and process Stop before starting another lookup.
-    if (slot.index + 1 < targetCount) await new Promise(resolve => setTimeout(resolve, 0));
   }
-  if (!cards.length) {
-    const failure = new GeminiFailure((busy && wikipediaBusyMessage()) || lastError, undefined, outcomes);
-    failure.validationDiagnostics = diagnostics.snapshot();
-    throw failure;
+  if (signal?.aborted) throw abortError();
+  if (allowExcerpts) {
+    for (const source of sources) {
+      for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle)) {
+        const card = excerptCard(source, choice, slot);
+        if (isNew(card)) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
+      }
+    }
+    const busy = sources.length ? undefined : wikipediaBusyError();
+    if (busy) throw busy;
+    lastError = sources.length ? "No new readable Wikipedia passage for " + label + ". Try another topic."
+      : "Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.";
   }
-  const partial = cards.length < targetCount;
-  return { cards, slotMappings, validationDiagnostics: diagnostics.snapshot(), modelOutcomes: outcomes,
-    requestedCount: targetCount, completedCount: cards.length, partial, failedJobs: targetCount - cards.length,
-    retryable: partial, retryGuidance: partial ? (busy && wikipediaBusyMessage()) || "Your verified cards are ready. Retry to fill only the missing cards." : undefined };
+  const failure = new GeminiFailure(lastError, undefined, outcomes);
+  failure.validationDiagnostics = diagnostics.snapshot();
+  throw failure;
 }
 
 type GlossaryLearningResponse = { glossary: SavedCardGlossary; modelOutcomes: GeminiModelOutcome[] };
@@ -1411,7 +1279,8 @@ export async function testGeminiKey(apiKey: string, signal?: AbortSignal, sessio
       return { ok: false as const, status: "rate-limited" as const, message: "Gemini is rate-limited. Retry after the displayed time.", models, eligibleModelCount: ALLOWED_GEMINI_MODELS.length, requiredWorkingModels: REQUIRED_WORKING_MODELS };
     }
     pool.projectQuotaCooldownUntil = 0;
-    pool.pauseFactsUntil = 0;
+    pool.cardsPausedUntil = 0;
+    pool.rejected = false;
     pool.models = [...ALLOWED_GEMINI_MODELS];
     pool.checks.clear();
     pool.cooldowns.clear();

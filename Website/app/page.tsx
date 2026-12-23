@@ -16,12 +16,13 @@ import { AccountCredentials } from "@/lib/account-credentials";
 import { LatestSnapshotQueue } from "@/lib/latest-snapshot-queue";
 import { rememberFact, mergeFactMemory, hasExactSentenceCount, normalizeSentenceLength, type FactMemory } from "@/lib/fact-quality";
 import { FactNoveltyIndex, factNoveltySignatures } from "@/lib/fact-novelty";
+import { runCardsOneByOne } from "@/lib/card-run";
 import { ANSWER_STRUCTURE_POLICY_VERSION, QUESTION_INSTRUCTION_POLICY_VERSION, normalizeAnswerStructure, normalizeResolvedAnswerStructure, normalizeSavedAnswerPresentation, resolveQuestionInstructions, shouldResetSubmittedAnswerStructure } from "@/lib/answer-structure";
 import type { AnswerStructure, AnswerPresentation, QuestionInstructionPreference, ResolvedAnswerStructure } from "@/lib/types";
-import type { BatchSetup, BatchSetupSlot } from "@/lib/types";
-import { cloneBatchSetupForRepeat, createBatchSetup, isBatchSetup, missingBatchSetupSlots, summarizeBatchSetup, validBatchSlotAssignments } from "@/lib/batch-replay";
+import type { BatchSetup } from "@/lib/types";
+import { isBatchSetup } from "@/lib/batch-replay";
 import { createDefaultTopics, DEFAULT_SETTINGS } from "@/lib/demo-data";
-import { ALLOWED_GEMINI_MODELS, DEFAULT_CARD_GENERATION_COUNT, generateFeedFacts, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
+import { ALLOWED_GEMINI_MODELS, DEFAULT_CARD_GENERATION_COUNT, generateFeedFact, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
 import { clearTopicSelections, collapseTopicBranches, flattenTopics, migrateTopicTree, removeTopicTree, selectedLeafCount, selectWeightedTopicPaths, selectionState, toggleTopicSelection, updateTopicTree } from "@/lib/topic-tree";
 import { findTopicById, TOPIC_CATALOG_VERSION, titleCaseTopicLabel } from "@/lib/topic-catalog";
 import { DEFAULT_DIFFICULTY, getTopicLearningProfile, migrateLegacyDifficulty, normalizeDifficulty, normalizeLearningProfile, resetTopicLearningProfiles, recordTopicFeedback } from "@/lib/recommendations";
@@ -40,14 +41,14 @@ import { APPROVED_YOUTUBE_CHANNELS, DEFAULT_YOUTUBE_RECENCY_PREFERENCES, DEFAULT
 import { createVideoSearchIndexLoader } from "@/lib/youtube-search-index-storage";
 import { shouldEnrichVideoSearch, videoSearchReason, makeLocalVideoPlan, mergeVideoSearchPlans, eligibleSemanticVideo, PreparedVideoSearchCache, searchPreparedSemanticVideosYielding, VIDEO_SEMANTIC_VERSION } from "@/lib/video-semantic";
 import { createVideoSearchPatchQueue, diffVideoSearchMetadata, reuseUnchangedVideoRecords, reuseUnchangedVideoRecordsYielding, toVideoSearchDocument } from "@/lib/video-metadata";
-import { resolveWikipediaImage, wikipediaEvidenceLink } from "@/lib/wikipedia";
+import { resolveWikipediaImage, WikipediaBusyError, wikipediaEvidenceLink } from "@/lib/wikipedia";
 import { normalizeSpotlightSources } from "@/lib/source-spotlight";
 import { cardExplanationFingerprint, getCardExplanationSelection, normalizeCardExplanations } from "@/lib/card-explanations";
 import { cardGlossaryFingerprint, normalizeCardGlossary } from "@/lib/card-glossary";
 import { createSavedCardLocations, cardLocationsFingerprint } from "@/lib/card-locations";
 import { createSavedCardChronology, normalizeSavedCardChronology } from "@/lib/card-chronology";
 import { createSavedFollowUpQuestions, normalizeSavedFollowUpQuestions } from "@/lib/card-follow-ups";
-import { factAngleDefinition, type FactAngle } from "@/lib/fact-angle";
+import type { FactAngle } from "@/lib/fact-angle";
 import { clearCardRevealProgress } from "@/lib/card-reveal";
 import { setCardToolWorkspaceCards } from "@/lib/card-tool-state-retention";
 import { publishYouTubeImportProgress, updateYouTubeImportProgress } from "@/components/learned-media/youtubeImportProgress";
@@ -66,7 +67,8 @@ const STORAGE_BACKUP_KEY = "learned-media-state-backup";
 const LEGACY_STORAGE_KEY = "learned-media-demo-state";
 const PENDING_WORKSPACE_JOURNAL_KEY = "learned-media-pending-workspace-v1";
 const THEME_MIGRATION_KEY = "learned-media-light-theme-v1";
-const WIKIPEDIA_CARDS_KEY = "learned-media-wikipedia-cards-v1";
+// The first version saved its old default, so it cannot show what the reader chose.
+const WIKIPEDIA_CARDS_KEY = "learned-media-wikipedia-cards-v2";
 const REVEAL_GRADUALLY_PREFERENCE_KEY = "learned-media-reveal-gradually-v1";
 const TEN_LEVEL_DIFFICULTY_MIGRATION_KEY = "learned-media-ten-level-difficulty-v1";
 const PERSISTENCE_VERSION = 3;
@@ -95,7 +97,6 @@ type YouTubeWorkspaceActivity = YouTubeActivityState;
 type AppWorkspaceRecord = WorkspaceRecord<PersistedState>;
 type AppWorkspaceStore = WorkspaceStore<PersistedState>;
 type CardSearchWorkerReply = { type: "ready"; revision: number } | { type: "eligibility-stale"; requestId: number; revision: number; eligibilityScope: string; eligibilityRevision: number } | { type: "results"; requestId: number; revision: number; query: string; eligibilityScope: string; eligibilityRevision: number; viewKey: string; ids: string[] };
-type ActiveFactBatch = { workspaceId: string; accountId: string | null; key: string; setup: BatchSetup; accepted: Record<string, string>; replay: boolean };
 type YouTubeSearchWorkerReply = { type: "ready"; revision: number } | { type: "rebuild"; revision: number } | { type: "stale"; requestId: number; revision: number } | { type: "invalid"; requestId: number; reason: "invalid-request" } | { type: "results"; requestId: number; revision: number; query: string; viewKey?: string; candidates: Array<{ coverage?: YouTubeSearchCandidate["coverage"]; videoId: string; score: number; matchedFields: string[]; supportingText: string[] }> };
 type YouTubeWorkerSearchRequest = { query: string; plan: VideoSearchPlan; topic: YouTubeTopic | "All"; channelId?: string; limit: number; excludedIds?: string[]; expanded?: boolean; viewKey?: string };
 type ConfirmationRequest = {
@@ -507,23 +508,8 @@ export default function HomePage() {
     selectedFactAngleRef.current = angle;
     setSelectedFactAngleState(angle);
   }, []);
-  const [activeFactBatch, setActiveFactBatchState] = useState<ActiveFactBatch | null>(null);
-  const activeFactBatchRef = useRef<ActiveFactBatch | null>(null);
-  const updateActiveFactBatch = useCallback((batch: ActiveFactBatch | null) => {
-    activeFactBatchRef.current = batch;
-    setActiveFactBatchState(batch);
-  }, []);
-  const [lastCompletedBatchSetup, setLastCompletedBatchSetupState] = useState<BatchSetup | null>(null);
+  // The Mac app can still repeat a saved batch. Keep its setup through saves and syncs.
   const lastCompletedBatchSetupRef = useRef<BatchSetup | null>(null);
-  const updateLastCompletedBatchSetup = useCallback((setup: BatchSetup | null) => {
-    lastCompletedBatchSetupRef.current = setup;
-    setLastCompletedBatchSetupState(setup);
-  }, []);
-  const [repeatBatchPreview, setRepeatBatchPreview] = useState<BatchSetup | null>(null);
-  const clearFactAngleBatch = useCallback(() => {
-    updateActiveFactBatch(null);
-    setSelectedFactAngle("varied");
-  }, [setSelectedFactAngle, updateActiveFactBatch]);
   const [cards, setCards] = useState<FactCard[]>([]);
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
@@ -541,19 +527,23 @@ export default function HomePage() {
     setLearningProfileState(next);
   }, []);
   const [feedHasMore, setFeedHasMore] = useState(true);
-  const [pendingSlots, setPendingSlots] = useState(DEFAULT_CARD_GENERATION_COUNT);
   const [feedStarted, setFeedStarted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [wikipediaWaitMs, setWikipediaWaitMs] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [semanticSearch, setSemanticSearch] = useState<{ query: string; terms: string[]; plan?: TopicQueryPlan }>({ query: "", terms: [] });
   const [customTopic, setCustomTopic] = useState("");
-  const [rabbitHole, setRabbitHole] = useState<string | null>(null);
+  const [rabbitHole, setRabbitHoleState] = useState<string | null>(null);
+  const rabbitHoleRef = useRef<string | null>(null);
+  const setRabbitHole = useCallback((topic: string | null) => {
+    rabbitHoleRef.current = topic;
+    setRabbitHoleState(topic);
+  }, []);
   const [topicDetour, setTopicDetourState] = useState<TopicDetour | null>(null);
   const [topicDetourStatusNotice, setTopicDetourStatusNotice] = useState<string | null>(null);
   const topicDetourRef = useRef<TopicDetour | null>(null);
   const topicDetourNoticeTimer = useRef<number | null>(null);
-  const activeGenerationDetourId = useRef<string | null>(null);
-  const startFeedRef = useRef<((rabbitHoleOverride?: string | null, requestedCount?: number, detourRequest?: { id: string; topicPath: string[]; slotIndexes: number[] }, replaySetup?: BatchSetup) => Promise<void>) | null>(null);
+  const startFeedRef = useRef<(() => Promise<void>) | null>(null);
   const updateTopicDetour = useCallback((next: TopicDetour | null) => {
     if (next && topicDetourNoticeTimer.current !== null) {
       window.clearTimeout(topicDetourNoticeTimer.current);
@@ -590,11 +580,10 @@ export default function HomePage() {
     const owner = { workspaceId, accountId: account?.id ?? null };
     const previous = factAngleOwnerRef.current;
     if (previous && (previous.workspaceId !== owner.workspaceId || previous.accountId !== owner.accountId)) {
-      clearFactAngleBatch();
-      setRepeatBatchPreview(null);
+      setSelectedFactAngle("varied");
     }
     factAngleOwnerRef.current = owner;
-  }, [account?.id, clearFactAngleBatch, workspaceId]);
+  }, [account?.id, setSelectedFactAngle, workspaceId]);
   const [syncStatus, setSyncStatus] = useState<"signed-out" | "syncing" | "synced" | "offline" | "error">("signed-out");
   const [syncError, setSyncError] = useState("");
   const [modelChecks, setModelChecks] = useState<GeminiModelCheck[]>(() => ALLOWED_GEMINI_MODELS.map((model) => ({ model, status: "unchecked" })));
@@ -625,7 +614,7 @@ export default function HomePage() {
   const [youtubeSearchReasons, setYoutubeSearchReasons] = useState<Record<string, RankedVideoSearchResult>>({});
   const [youtubeError, setYoutubeError] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  const [wikipediaCards, setWikipediaCards] = useState(true);
+  const [wikipediaCards, setWikipediaCards] = useState(false);
   const setWikipediaPreference = useCallback((enabled: boolean) => {
     setWikipediaCards(enabled);
     try { window.localStorage.setItem(WIKIPEDIA_CARDS_KEY, String(enabled)); }
@@ -887,7 +876,6 @@ export default function HomePage() {
   const cancelGeneration = useCallback(() => {
     generationAbortController.current?.abort();
     generationAbortController.current = null;
-    activeGenerationDetourId.current = null;
     setLoading(false);
   }, []);
 
@@ -895,7 +883,6 @@ export default function HomePage() {
     youtubePlaybackFlushRef.current?.();
     generationAbortController.current?.abort();
     generationAbortController.current = null;
-    activeGenerationDetourId.current = null;
     updateTopicDetour(null);
     connectionAbortController.current?.abort();
     learningAbortController.current?.abort();
@@ -927,12 +914,12 @@ export default function HomePage() {
     requestGeneration.current += 1;
     workspaceEpochRef.current += 1;
     setLoading(false);
-    clearFactAngleBatch();
+    setSelectedFactAngle("varied");
     setLearnLoading(null);
     setQuestionLoading(null);
     setAdaptationLoading(null);
     setYoutubeSmartSearchLoading(false);
-  }, [clearFactAngleBatch, updateTopicDetour]);
+  }, [setSelectedFactAngle, updateTopicDetour]);
 
   const scheduleCloudSave = useCallback(() => {
     const currentStore = workspaceStoreRef.current;
@@ -974,7 +961,7 @@ export default function HomePage() {
             topicCatalogReset.current += 1; topicCatalogRevision.current += 1;
             setYoutubeWorkspace(value => applyYouTubeActivity(value, target.state.youtubeActivity));
             setLearningProfile(target.state.learningProfile); setFeedStarted(target.state.feedStarted);
-            updateLastCompletedBatchSetup(target.state.lastCompletedBatchSetup ?? null);
+            lastCompletedBatchSetupRef.current = target.state.lastCompletedBatchSetup ?? null;
             persistedStateRef.current = target.state;
             setWorkspaceName(target.name); workspaceNameRef.current = target.name;
           }
@@ -1057,10 +1044,8 @@ export default function HomePage() {
     setQuestionDrafts({});
     setLearningProfile(targetState.learningProfile);
     setFeedStarted(targetState.feedStarted);
-    updateLastCompletedBatchSetup(targetState.lastCompletedBatchSetup ?? null);
-    setRepeatBatchPreview(null);
+    lastCompletedBatchSetupRef.current = targetState.lastCompletedBatchSetup ?? null;
     setFeedHasMore(true);
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
     setQuery("");
     setCustomTopic("");
     setRabbitHole(null);
@@ -1070,7 +1055,7 @@ export default function HomePage() {
     setYoutubeWorkspace((current) => applyYouTubeActivity(current, target.state.youtubeActivity));
     persistedStateRef.current = targetState;
     await writeWorkspaceStore(workspaceStoreRef.current).catch(() => setToast("The workspace changed, but the active workspace could not be saved."));
-  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow, updateLastCompletedBatchSetup]);
+  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow]);
 
   const createWorkspace = useCallback(async () => {
     if (!workspaceStoreRef.current) return;
@@ -1097,16 +1082,14 @@ export default function HomePage() {
     setQuestionDrafts({});
     setLearningProfile({});
     setFeedStarted(false);
-    updateLastCompletedBatchSetup(null);
-    setRepeatBatchPreview(null);
+    lastCompletedBatchSetupRef.current = null;
     setFeedHasMore(true);
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
     setQuery("");
     setView("feed");
     setYoutubeWorkspace((current) => ({ ...current, savedIds: [], history: [], playbackPositions: {}, searchText: "", selectedTopic: "All", activeTab: "discover", selectedChannelId: undefined, selectedVideoId: undefined, discoverIds: [], channelOrder: "newest" }));
     await writeWorkspaceStore(workspaceStoreRef.current).catch(() => setToast("The new workspace could not be saved. A local recovery copy was kept."));
     setToast(`${record.name} created.`);
-  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow, theme, updateLastCompletedBatchSetup]);
+  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow, theme]);
 
   const renameWorkspace = useCallback((targetId: string, requestedName: string) => {
     const target = workspaceStoreRef.current?.records.find((record) => record.id === targetId);
@@ -1176,10 +1159,8 @@ export default function HomePage() {
       setQuestionDrafts({});
       setLearningProfile(replacement.state.learningProfile ?? {});
       setFeedStarted(Boolean(replacement.state.feedStarted && replacementCards.length));
-      updateLastCompletedBatchSetup(replacement.state.lastCompletedBatchSetup ?? null);
-      setRepeatBatchPreview(null);
+      lastCompletedBatchSetupRef.current = replacement.state.lastCompletedBatchSetup ?? null;
       setFeedHasMore(true);
-      setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
       setQuery("");
       setCustomTopic("");
       setRabbitHole(null);
@@ -1192,7 +1173,7 @@ export default function HomePage() {
     setWorkspaceSummaries(store.records.map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt })));
     await writeWorkspaceStore(store).catch(() => setToast("The workspace was removed locally, but the new order could not be saved."));
     setToast(`${target.name} deleted.`);
-  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow, updateLastCompletedBatchSetup]);
+  }, [cancelWorkspaceRequests, makeCurrentSnapshot, resetCustomTopicReservations, saveWorkspaceRecordNow]);
 
   const requestDeleteWorkspace = useCallback((targetId: string) => {
     const store = workspaceStoreRef.current;
@@ -1286,8 +1267,8 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
     const restore = async () => {
-      try { setWikipediaCards(window.localStorage.getItem(WIKIPEDIA_CARDS_KEY) !== "false"); }
-      catch { setWikipediaCards(true); }
+      try { setWikipediaCards(window.localStorage.getItem(WIKIPEDIA_CARDS_KEY) === "true"); }
+      catch { setWikipediaCards(false); }
       try { setRevealGradually(window.localStorage.getItem(REVEAL_GRADUALLY_PREFERENCE_KEY) === "true"); }
       catch { setRevealGradually(false); }
       const shouldMigrate = typeof window !== "undefined" && window.localStorage.getItem(TEN_LEVEL_DIFFICULTY_MIGRATION_KEY) !== "1";
@@ -1339,7 +1320,7 @@ export default function HomePage() {
       setQuestionDrafts({});
       setLearningProfile(restored.learningProfile);
       setFeedStarted(restored.feedStarted);
-      updateLastCompletedBatchSetup(restored.lastCompletedBatchSetup ?? null);
+      lastCompletedBatchSetupRef.current = restored.lastCompletedBatchSetup ?? null;
       const sharedTheme = store.theme ?? restored.theme;
       store.theme = sharedTheme;
       setTheme(sharedTheme);
@@ -1354,11 +1335,11 @@ export default function HomePage() {
     void restore();
     setSupabaseConfigured(Boolean(CLOUD_URL && CLOUD_PUBLIC_KEY));
     return () => { active = false; };
-  }, [resetCustomTopicReservations, updateLastCompletedBatchSetup]);
+  }, [resetCustomTopicReservations]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === WIKIPEDIA_CARDS_KEY) setWikipediaCards(event.newValue !== "false");
+      if (event.key === WIKIPEDIA_CARDS_KEY) setWikipediaCards(event.newValue === "true");
       if (event.key !== REVEAL_GRADUALLY_PREFERENCE_KEY) return;
       clearCardRevealProgress();
       setRevealGradually(event.newValue === "true");
@@ -1381,11 +1362,7 @@ export default function HomePage() {
           connectionAbortController.current?.abort();
           generationAbortController.current?.abort();
           generationAbortController.current = null;
-          activeGenerationDetourId.current = null;
-          if (activeFactBatchRef.current) {
-            clearFactAngleBatch();
-            updateTopicDetour(null);
-          }
+          if (topicDetourRef.current?.phase !== "reading") updateTopicDetour(null);
           learningAbortController.current?.abort();
           questionAbortController.current?.abort();
           adaptationAbortController.current?.controller.abort();
@@ -1520,8 +1497,7 @@ export default function HomePage() {
         setQuestionDrafts({});
         setLearningProfile(targetState.learningProfile);
         setFeedStarted(targetState.feedStarted);
-        updateLastCompletedBatchSetup(targetState.lastCompletedBatchSetup ?? null);
-        setRepeatBatchPreview(null);
+        lastCompletedBatchSetupRef.current = targetState.lastCompletedBatchSetup ?? null;
         setTheme(mergedStore.theme ?? "light");
         persistedStateRef.current = targetState;
         await writeWorkspaceStore(mergedStore);
@@ -1560,11 +1536,11 @@ export default function HomePage() {
     };
     window.addEventListener("online", retry); window.addEventListener("focus", retry);
     return () => { active = false; listener.subscription.unsubscribe(); cloudAbortController.current?.abort(); window.removeEventListener("online", retry); window.removeEventListener("focus", retry); };
-  }, [cancelWorkspaceRequests, hydrated, keysHydrated, resetCustomTopicReservations, scheduleCloudSave, updateLastCompletedBatchSetup]);
+  }, [cancelWorkspaceRequests, hydrated, keysHydrated, resetCustomTopicReservations, scheduleCloudSave]);
 
   useEffect(() => {
     if (!hydrated) return;
-    const state: PersistedState = { persistenceVersion: PERSISTENCE_VERSION, topicCatalogVersion: TOPIC_CATALOG_VERSION, topics, settings, cards, learningProfile, feedStarted, theme, youtubeActivity: youtubeActivityOf(youtubeWorkspaceRef.current), lastCompletedBatchSetup: lastCompletedBatchSetup ?? undefined };
+    const state: PersistedState = { persistenceVersion: PERSISTENCE_VERSION, topicCatalogVersion: TOPIC_CATALOG_VERSION, topics, settings, cards, learningProfile, feedStarted, theme, youtubeActivity: youtubeActivityOf(youtubeWorkspaceRef.current), lastCompletedBatchSetup: lastCompletedBatchSetupRef.current ?? undefined };
     persistedStateRef.current = state;
     const currentStore = workspaceStoreRef.current;
     if (currentStore) {
@@ -1585,7 +1561,7 @@ export default function HomePage() {
         }).catch(() => setToast("Your workspace could not be saved. A local recovery copy was kept."));
       }, 300);
     }
-  }, [cards, feedStarted, hydrated, learningProfile, lastCompletedBatchSetup, scheduleCloudSave, settings, theme, topics]);
+  }, [cards, feedStarted, hydrated, learningProfile, scheduleCloudSave, settings, theme, topics]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -2182,354 +2158,116 @@ export default function HomePage() {
     setToast(`${topic.label} removed from your topic tree.`);
   }, [topics]);
 
-  const startFeed = useCallback(async (rabbitHoleOverride?: string | null, requestedCount = pendingSlots, detourRequest?: { id: string; topicPath: string[]; slotIndexes: number[] }, replaySetup?: BatchSetup) => {
+  // Each card reads the latest choices, so a change applies to the next card.
+  // Temporary limits and connection checks keep the key in use. The model pool handles its own cooldowns.
+  const canUseGemini = geminiStatus !== "not-configured" && geminiStatus !== "invalid" && geminiStatus !== "access-denied";
+  const feedInputsRef = useRef({ topics, settings, apiKey: "" });
+  feedInputsRef.current = { topics, settings, apiKey: authRestored && !wikipediaCards && canUseGemini ? apiKey.trim() : "" };
+
+  const writeFact = useCallback(async (path: string[], index: number, rabbitHoleTopic: string | null, signal: AbortSignal) => {
+    const { settings: cardSettings, apiKey: modelKey } = feedInputsRef.current;
+    const request = {
+      topic: { path, difficulty: getTopicLearningProfile(learningProfileRef.current, path, normalizeDifficulty(cardSettings.obscurity)).targetDifficulty },
+      settings: cardSettings,
+      learningProfile: learningProfileRef.current,
+      avoid: factNoveltySignatures(factMemoryRef.current),
+      rabbitHole: rabbitHoleTopic,
+      factAngle: selectedFactAngleRef.current,
+      index
+    };
+    if (isGitHubPagesRuntime()) {
+      const { card } = await generateFeedFact({ ...request, apiKey: modelKey, allowSavedKey: true, sessionId: sessionIdRef.current, signal, onProgress: event => {
+        if (signal.aborted) return;
+        if (event.type === "model") setModelChecks(current => mergeGeminiModelOutcome(current, event.outcome));
+        else setGeminiStatus(event.status);
+      } });
+      return { card: normalizeFact(card, index), sentenceLength: cardSettings.sentenceLength };
+    }
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-gemini-api-key": modelKey, "x-learned-media-session": sessionIdRef.current },
+      body: JSON.stringify(request),
+      signal
+    });
+    const payload = await response.json().catch(() => ({})) as { card?: FactCard; modelOutcomes?: GeminiModelOutcome[]; modelStatus?: GeminiStatus; error?: string; retryAfterMs?: number };
+    if (!signal.aborted) recordGeminiOutcomes(payload.modelOutcomes ?? [], payload.modelStatus);
+    if (payload.retryAfterMs) throw new WikipediaBusyError(payload.retryAfterMs);
+    if (!response.ok || !payload.card) throw new Error(payload.error ?? "Could not load a new fact. Check your connection and try again.");
+    return { card: normalizeFact(payload.card, index), sentenceLength: cardSettings.sentenceLength };
+  }, [recordGeminiOutcomes]);
+
+  const startFeed = useCallback(async () => {
     if (generationAbortController.current) return;
-    const existing = activeFactBatchRef.current;
-    if (!detourRequest && !replaySetup && !existing && !selectedCount) {
+    const currentDetour = topicDetourRef.current;
+    const detour = currentDetour && missingTopicDetourSlots(currentDetour).length ? currentDetour : null;
+    if (!detour && !selectedLeafCount(feedInputsRef.current.topics)) {
       setToast("Choose at least one topic before generating more facts.");
       return;
     }
-    // A saved key is only used on demand. Loading the app never spends a connection probe.
-    const modelKey = authRestored && !wikipediaCards && (geminiStatus === "connected" || geminiStatus === "saved") ? apiKey.trim() : "";
-    const accountId = account?.id ?? null;
-    const batchKey = detourRequest ? `detour:${detourRequest.id}` : "feed";
-    let activeBatch = activeFactBatchRef.current;
-    let batchSetup: BatchSetup;
-    let replay = false;
-    if (activeBatch && activeBatch.workspaceId === workspaceIdRef.current && activeBatch.accountId === accountId && activeBatch.key === batchKey) {
-      batchSetup = activeBatch.setup;
-      replay = activeBatch.replay;
-    } else if (activeBatch) {
-      setToast("Finish or end the current batch before starting another one.");
-      return;
-    } else if (replaySetup) {
-      replay = true;
-      const replayId = `repeat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      batchSetup = cloneBatchSetupForRepeat(replaySetup, replayId);
-      activeBatch = { workspaceId: workspaceIdRef.current, accountId, key: batchKey, setup: batchSetup, accepted: {}, replay };
-      updateActiveFactBatch(activeBatch);
-      setSelectedFactAngle("varied");
-    } else {
-      const factAngle = selectedFactAngleRef.current;
-      const activeRabbitHole = detourRequest ? null : rabbitHoleOverride !== undefined ? rabbitHoleOverride : rabbitHole;
-      const count = Math.max(1, Math.min(10, Math.round(requestedCount || DEFAULT_CARD_GENERATION_COUNT)));
-      if (detourRequest && (detourRequest.slotIndexes.length !== 3 || new Set(detourRequest.slotIndexes).size !== 3 || detourRequest.slotIndexes.some((slot) => !Number.isInteger(slot) || slot < 0 || slot >= 3))) {
-        setToast("This topic detour could not be restored safely. Please start it again.");
-        return;
-      }
-      const assignedTopics = detourRequest
-        ? detourRequest.slotIndexes.map(() => ({ path: [...detourRequest.topicPath], weight: 10, difficulty: getTopicLearningProfile(learningProfile, detourRequest.topicPath, normalizeDifficulty(settings.obscurity)).targetDifficulty }))
-        : selectWeightedTopicPaths(topics, count).map(topic => ({ ...topic, difficulty: getTopicLearningProfile(learningProfile, topic.path, normalizeDifficulty(settings.obscurity)).targetDifficulty }));
-      if (!assignedTopics.length) { setToast("Choose at least one topic before generating more facts."); return; }
-      batchSetup = createBatchSetup({ id: `${batchKey}-${Date.now()}`, slots: assignedTopics.map(({ path, difficulty }) => ({ topicPath: path, difficulty: normalizeDifficulty(difficulty, normalizeDifficulty(settings.obscurity)) })), settings: { ...settings }, factAngle, rabbitHole: activeRabbitHole });
-      activeBatch = { workspaceId: workspaceIdRef.current, accountId, key: batchKey, setup: batchSetup, accepted: {}, replay: false };
-      updateActiveFactBatch(activeBatch);
-      setSelectedFactAngle("varied");
-    }
-    if (replaySetup) setRepeatBatchPreview(null);
-    const batchAngle = batchSetup.factAngle;
-    const angleError = (message: string) => `${factAngleDefinition(batchAngle).label} · ${message}`;
     const controller = new AbortController();
-    const requestId = requestGeneration.current;
-    const imageWorkspaceId = workspaceIdRef.current;
     generationAbortController.current = controller;
-    activeGenerationDetourId.current = detourRequest?.id ?? null;
-    if (detourRequest && topicDetourRef.current?.id === detourRequest.id) updateTopicDetour({ ...topicDetourRef.current, phase: "generating" });
+    setWikipediaWaitMs(null);
+    if (detour) updateTopicDetour({ ...detour, phase: "generating" });
     setView("feed");
     setFeedStarted(true);
+    setFeedHasMore(true);
     setLoading(true);
     setToast("");
     setGenerationError("");
-    const detourSlots = detourRequest?.slotIndexes ?? [];
-    const completedSlotIds = new Set(Object.keys(activeBatch?.accepted ?? {}));
-    const remainingBatchSlots = missingBatchSetupSlots(batchSetup, completedSlotIds);
-    const requestedBatchSlots = detourRequest ? detourSlots.map((slot) => batchSetup.slots[slot]).filter((slot): slot is BatchSetupSlot => Boolean(slot) && !completedSlotIds.has(slot.id)) : remainingBatchSlots;
-    if (!requestedBatchSlots.length) { updateActiveFactBatch(null); setLoading(false); return; }
-    const count = requestedBatchSlots.length;
-    const batchSettings = { ...batchSetup.settings };
-    const activeRabbitHole = batchSetup.rabbitHole;
-    const assignedTopics = requestedBatchSlots.map((slot) => ({ path: [...slot.topicPath], weight: 10, difficulty: slot.difficulty, slotId: slot.id }));
-    if (!validBatchSlotAssignments(batchSetup, assignedTopics)) {
-      setGenerationError(angleError("The saved batch assignments could not be verified. End this batch and start again."));
-      setFeedHasMore(false);
-      setLoading(false);
-      generationAbortController.current = null;
-      updateActiveFactBatch(null);
-      return;
-    }
-    const repeatNovelty = batchSetup.novelty ?? [];
-    const repeatNoveltyIndex = replay && repeatNovelty.length ? new FactNoveltyIndex(repeatNovelty) : null;
-    const signatureById = new Map(factNoveltySignatures(factMemoryRef.current).map(signature => [signature.id, signature] as const));
-    const avoidForRequest = [...signatureById.values(), ...repeatNovelty.filter(signature => !signatureById.has(signature.id))];
-    const receivedIds = new Set<string>();
-    const receivedCards = new Map<string, FactCard>();
-    const acceptGeneratedCard = (card: FactCard, eventSlot?: number, eventSlotId?: string) => {
-      if (controller.signal.aborted || requestGeneration.current !== requestId) return false;
-      const active = activeFactBatchRef.current;
-      if (!active || active.workspaceId !== imageWorkspaceId || active.accountId !== accountId || active.key !== batchKey) return false;
-      const localSlotIndex = Number.isInteger(eventSlot) ? eventSlot! : requestedBatchSlots.findIndex(slot => !active.accepted[slot.id]);
-      const slot = eventSlotId ? requestedBatchSlots.find(item => item.id === eventSlotId) : requestedBatchSlots[localSlotIndex];
-      if (!slot || active.accepted[slot.id] || receivedIds.has(card.id)) return false;
-      let detourAcceptance: { id: string; slot: number } | undefined;
-      if (detourRequest) {
-        const activeDetour = topicDetourRef.current;
-        if (!activeDetour || activeDetour.id !== detourRequest.id) return false;
-        const originalSlotIndex = batchSetup.slots.findIndex(item => item.id === slot.id);
-        if (originalSlotIndex < 0 || !detourSlots.includes(originalSlotIndex) || activeDetour.slotCardIds[originalSlotIndex] != null) return false;
-        detourAcceptance = { id: detourRequest.id, slot: originalSlotIndex };
-      }
-      const acceptedCard = replay ? { ...card, displayModeOverride: batchSettings.displayMode } : card;
-      if (repeatNoveltyIndex?.findDuplicate(rememberFact(acceptedCard))) return false;
-      if (!acceptFact(acceptedCard, detourAcceptance, batchSettings.sentenceLength)) return false;
-      receivedIds.add(acceptedCard.id);
-      receivedCards.set(acceptedCard.id, acceptedCard);
-      updateActiveFactBatch({ ...active, accepted: { ...active.accepted, [slot.id]: acceptedCard.id } });
-      return true;
-    };
-    const finishBatchWhenComplete = () => {
-      const current = activeFactBatchRef.current;
-      if (!current || current.workspaceId !== imageWorkspaceId || current.accountId !== accountId || current.key !== batchKey
-        || missingBatchSetupSlots(current.setup, Object.keys(current.accepted)).length) return false;
-      const acceptedIds = new Set(Object.values(current.accepted));
-      const novelty = factNoveltySignatures(factMemoryRef.current).filter(signature => acceptedIds.has(signature.id)).slice(0, 10);
-      updateLastCompletedBatchSetup({ ...current.setup, novelty });
-      updateActiveFactBatch(null);
-      return true;
-    };
-    let finalPayload: { cards?: Partial<FactCard>[]; slotMappings?: Array<{ slotId: string; cardId: string }>; partial?: boolean; retryGuidance?: string } | undefined;
-    let streamError = "";
     try {
-      if (isGitHubPagesRuntime()) {
-        const result = await generateFeedFacts({
-          apiKey: modelKey,
-          allowSavedKey: true,
-          sessionId: sessionIdRef.current,
-          topicPaths: assignedTopics,
-          requestedCount: count,
-          settings: batchSettings,
-          learningProfile,
-          rabbitHole: activeRabbitHole,
-          factAngle: batchAngle,
-          avoid: avoidForRequest,
-          signal: controller.signal,
-          onProgress: (event) => {
-            if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-            if (event.type === "model") {
-              setModelChecks((current) => mergeGeminiModelOutcome(current, event.outcome));
-              if (event.outcome.status === "success") setGeminiStatus("connected");
-              return;
-            }
-            if (event.type === "status") {
-              setGeminiStatus(event.status);
-              return;
-            }
-            if (event.type !== "card") return;
-            const card = normalizeFact(event.card, receivedIds.size);
-            acceptGeneratedCard(card, event.slot, event.slotId);
-          }
-        });
-        if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-        const slotByCardId = new Map((result.slotMappings ?? []).map(mapping => [mapping.cardId, mapping.slotId] as const));
-        result.cards.forEach((card, index) => { const normalized = normalizeFact(card, index); if (!receivedIds.has(normalized.id)) acceptGeneratedCard(normalized, index, slotByCardId.get(normalized.id)); });
-        if (detourRequest) {
-          const missing = topicDetourRef.current?.id === detourRequest.id ? missingTopicDetourSlots(topicDetourRef.current) : [];
-          setFeedHasMore(missing.length === 0);
-          setPendingSlots(missing.length || DEFAULT_CARD_GENERATION_COUNT);
-          setGenerationError(missing.length ? angleError(result.retryGuidance ?? "Some topic cards could not be verified. Retry to fill the remaining facts.") : "");
-          if (!missing.length) finishBatchWhenComplete();
-          return;
-        }
-        if (!receivedIds.size) {
-          setFeedHasMore(false);
-          setPendingSlots(count);
-          setGenerationError(angleError("No new sourced cards were available. Retry when you are ready."));
-          setToast("No new complete facts arrived. Retry when you are ready.");
-        } else if (missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length) {
-          setFeedHasMore(false);
-          setPendingSlots(Math.max(1, missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length));
-          setGenerationError(angleError(result.retryGuidance ?? "Some fact slots failed. Retry to fill the remaining cards."));
-          setToast(receivedIds.size + " facts arrived. Retry to fill the remaining slots.");
-        } else {
-          setFeedHasMore(true);
-          setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
-          setGenerationError("");
-          finishBatchWhenComplete();
-        }
-        return;
-      }
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson", "x-gemini-api-key": modelKey, "x-learned-media-session": sessionIdRef.current },
-        body: JSON.stringify({ topics: assignedTopics, requestedCount: count, settings: batchSettings, learningProfile, rabbitHole: activeRabbitHole, factAngle: batchAngle, avoid: avoidForRequest }),
-        signal: controller.signal
+      await runCardsOneByOne({
+        count: detour ? missingTopicDetourSlots(detour).length : DEFAULT_CARD_GENERATION_COUNT,
+        signal: controller.signal,
+        topics: limit => detour ? [{ path: detour.topicPath }] : selectWeightedTopicPaths(feedInputsRef.current.topics, limit),
+        write: (topic, position) => writeFact(topic.path, position, detour ? null : rabbitHoleRef.current, controller.signal),
+        show: ({ card, sentenceLength }) => {
+          const activeDetour = topicDetourRef.current;
+          if (!detour) return acceptFact(card, undefined, sentenceLength);
+          return activeDetour?.id === detour.id && acceptFact(card, { id: detour.id, slot: missingTopicDetourSlots(activeDetour)[0] }, sentenceLength);
+        },
+        // Three more cards on one topic go ahead of the rest of the feed.
+        pause: () => !detour && topicDetourRef.current?.phase === "queued",
+        // A pause of a second or two needs no message of its own.
+        onWait: ms => { if (!controller.signal.aborted) setWikipediaWaitMs(ms && ms > 3_000 ? ms : null); }
       });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(payload.error ?? "Could not load new facts. Check your connection and try again.");
-      }
-      await readNdjson(response, (message) => {
-        if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-        if (message.type === "progress") {
-          const event = message.event as { type?: string; slot?: number; slotId?: string; card?: Partial<FactCard>; outcome?: GeminiModelOutcome; status?: GeminiStatus };
-          if (event.type === "model" && event.outcome) {
-            setModelChecks((current) => mergeGeminiModelOutcome(current, event.outcome!));
-            if (event.outcome.status === "success") setGeminiStatus("connected");
-          }
-          if (event.type === "status" && event.status) setGeminiStatus(event.status);
-          if (event.type === "card" && event.card?.id && event.card.title && event.card.body && event.card.hook && event.card.topicPath?.length && event.card.sources?.length) {
-            const card = normalizeFact(event.card, receivedIds.size);
-            acceptGeneratedCard(card, event.slot, event.slotId);
-          }
-        } else if (message.type === "complete") {
-          finalPayload = message as typeof finalPayload;
-          const modelOutcomes = (message.modelOutcomes as GeminiModelOutcome[] | undefined) ?? [];
-          if (modelOutcomes.length) {
-            setModelChecks((current) => modelOutcomes.reduce(mergeGeminiModelOutcome, current));
-            if (modelOutcomes.some((outcome) => outcome.status === "success")) setGeminiStatus("connected");
-          }
-        } else if (message.type === "error") {
-          streamError = String(message.error ?? "Could not finish loading facts.");
-        }
-      });
-      if (controller.signal.aborted || requestGeneration.current !== requestId) return;
-      if (streamError) throw new Error(streamError);
-      const generated = (finalPayload?.cards ?? []).filter((card) => Boolean(card.id && card.title?.trim() && card.body?.trim() && card.hook?.trim() && card.topicPath?.length && card.sources?.length)).map((card, index) => normalizeFact(card, index));
-      const slotByCardId = new Map((finalPayload?.slotMappings ?? []).map(mapping => [mapping.cardId, mapping.slotId] as const));
-      generated.forEach((card, index) => { if (!receivedIds.has(card.id)) acceptGeneratedCard(card, index, slotByCardId.get(card.id)); });
-      if (detourRequest) {
-        const missing = topicDetourRef.current?.id === detourRequest.id ? missingTopicDetourSlots(topicDetourRef.current) : [];
-        setFeedHasMore(missing.length === 0);
-        setPendingSlots(missing.length || DEFAULT_CARD_GENERATION_COUNT);
-        setGenerationError(missing.length ? angleError(finalPayload?.retryGuidance ?? "Some topic cards could not be verified. Retry to fill the remaining facts.") : "");
-        if (!missing.length) finishBatchWhenComplete();
-        return;
-      }
-      if (!receivedIds.size) {
-        setFeedHasMore(false);
-        setPendingSlots(count);
-        setGenerationError(angleError("No new sourced cards were available. Retry when you are ready."));
-        setToast("No new complete facts arrived. Retry when you are ready.");
-      } else if (missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length) {
-        setFeedHasMore(false);
-        setPendingSlots(Math.max(1, missingBatchSetupSlots(batchSetup, Object.keys(activeFactBatchRef.current?.accepted ?? {})).length));
-        setGenerationError(angleError(finalPayload?.retryGuidance ?? "Some fact slots failed. Retry to fill the remaining cards."));
-        setToast(receivedIds.size + " facts arrived. Retry to fill the remaining slots.");
-      } else {
-        setFeedHasMore(true);
-        setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
-        setGenerationError("");
-        finishBatchWhenComplete();
-      }
     } catch (error) {
-      if (controller.signal.aborted || requestGeneration.current !== requestId) return;
+      if (controller.signal.aborted) return;
       setFeedHasMore(false);
-      setPendingSlots(detourRequest && topicDetourRef.current?.id === detourRequest.id ? Math.max(1, missingTopicDetourSlots(topicDetourRef.current).length) : Math.max(1, count - receivedIds.size));
-      const message = error instanceof Error ? error.message : "Could not load new facts. Check your connection and try again.";
-      setGenerationError(angleError(message));
-      setToast(angleError(message));
+      setGenerationError(error instanceof Error ? error.message : "Could not load new facts. Check your connection and try again.");
     } finally {
       if (generationAbortController.current === controller) {
         generationAbortController.current = null;
-        activeGenerationDetourId.current = null;
         setLoading(false);
-        const queued = topicDetourRef.current;
-        if (!controller.signal.aborted && !activeFactBatchRef.current && !detourRequest && queued?.phase === "queued" && queued.workspaceId === workspaceIdRef.current) {
-          const slots = missingTopicDetourSlots(queued);
-          const request = { id: queued.id, topicPath: [...queued.topicPath], slotIndexes: slots };
-          updateTopicDetour({ ...queued, phase: "generating" });
-          queueMicrotask(() => {
-            if (topicDetourRef.current?.id === request.id && !generationAbortController.current) void startFeedRef.current?.(null, request.slotIndexes.length, request);
-          });
-        }
+        if (topicDetourRef.current?.phase === "queued") void startFeedRef.current?.();
       }
     }
-  }, [account?.id, apiKey, authRestored, geminiStatus, wikipediaCards, learningProfile, pendingSlots, rabbitHole, selectedCount, setSelectedFactAngle, settings, topics, updateActiveFactBatch, updateLastCompletedBatchSetup, updateTopicDetour]);
+  }, [acceptFact, updateTopicDetour, writeFact]);
   startFeedRef.current = startFeed;
 
-  const prepareRepeatBatch = useCallback(() => {
-    if (!lastCompletedBatchSetup || activeFactBatchRef.current || topicDetourRef.current || generationAbortController.current) return;
-    setRepeatBatchPreview({ ...lastCompletedBatchSetup, slots: lastCompletedBatchSetup.slots.map(slot => ({ ...slot, topicPath: [...slot.topicPath] })), settings: { ...lastCompletedBatchSetup.settings }, novelty: [...(lastCompletedBatchSetup.novelty ?? [])] });
-  }, [lastCompletedBatchSetup]);
-  const confirmRepeatBatch = useCallback((setup: BatchSetup) => {
-    void startFeedRef.current?.(setup.rabbitHole, setup.slots.length, undefined, setup);
-  }, []);
+  const stopFeed = useCallback(() => {
+    cancelGeneration();
+    if (topicDetourRef.current?.phase !== "reading") updateTopicDetour(null);
+    setFeedHasMore(true);
+    setGenerationError("");
+  }, [cancelGeneration, updateTopicDetour]);
 
   const startTopicDetour = useCallback((sourceCardId: string) => {
     const source = cardsRef.current.find(card => card.id === sourceCardId);
     if (!source?.topicPath.length) return;
-    const next = createTopicDetour(workspaceIdRef.current, source.id, source.topicPath);
-    if (generationAbortController.current && activeGenerationDetourId.current) {
-      requestGeneration.current += 1;
-      generationAbortController.current.abort();
-      generationAbortController.current = null;
-      activeGenerationDetourId.current = null;
-      setLoading(false);
-      updateActiveFactBatch(null);
-    } else if (activeFactBatchRef.current?.key.startsWith("detour:")) {
-      updateActiveFactBatch(null);
-    }
-    const current = { ...next, phase: activeFactBatchRef.current || generationAbortController.current ? "queued" as const : "generating" as const };
-    updateTopicDetour(current);
+    if (topicDetourRef.current?.phase === "generating") cancelGeneration();
+    updateTopicDetour(createTopicDetour(workspaceIdRef.current, source.id, source.topicPath));
     setRabbitHole(null);
     setView("feed");
-    if (generationAbortController.current || activeFactBatchRef.current) return;
-    const request = { id: next.id, topicPath: [...next.topicPath], slotIndexes: [0, 1, 2] };
-    void startFeedRef.current?.(null, 3, request);
-  }, [updateActiveFactBatch, updateTopicDetour]);
+    // While a feed card is being written, the running feed starts this next.
+    void startFeedRef.current?.();
+  }, [cancelGeneration, setRabbitHole, updateTopicDetour]);
 
   const endTopicDetour = useCallback(() => {
-    const current = topicDetourRef.current;
-    if (!current) return;
-    if (generationAbortController.current && activeGenerationDetourId.current === current.id) {
-      requestGeneration.current += 1;
-      generationAbortController.current.abort();
-      generationAbortController.current = null;
-      activeGenerationDetourId.current = null;
-      setLoading(false);
-      if (activeFactBatchRef.current?.key === `detour:${current.id}`) updateActiveFactBatch(null);
-    } else if (activeFactBatchRef.current?.key === `detour:${current.id}`) {
-      updateActiveFactBatch(null);
-    }
+    if (topicDetourRef.current?.phase === "generating") cancelGeneration();
     updateTopicDetour(null);
     setFeedHasMore(true);
     setGenerationError("");
-  }, [updateActiveFactBatch, updateTopicDetour]);
-
-  const endFactBatch = useCallback(() => {
-    if (generationAbortController.current) {
-      generationAbortController.current.abort();
-      generationAbortController.current = null;
-      activeGenerationDetourId.current = null;
-      setLoading(false);
-    }
-    const active = activeFactBatchRef.current;
-    if (!active) return;
-    updateActiveFactBatch(null);
-    setSelectedFactAngle("varied");
-    setGenerationError("");
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
-    setFeedHasMore(true);
-    if (active.key.startsWith("detour:") && topicDetourRef.current?.id === active.key.slice("detour:".length)) updateTopicDetour(null);
-    const queued = topicDetourRef.current;
-    if (queued?.phase === "queued" && queued.workspaceId === workspaceIdRef.current) {
-      const request = { id: queued.id, topicPath: [...queued.topicPath], slotIndexes: missingTopicDetourSlots(queued) };
-      updateTopicDetour({ ...queued, phase: "generating" });
-      queueMicrotask(() => {
-        if (topicDetourRef.current?.id === request.id && !generationAbortController.current) void startFeedRef.current?.(null, request.slotIndexes.length, request);
-      });
-    }
-  }, [setSelectedFactAngle, updateActiveFactBatch, updateTopicDetour]);
-
-  // Switching sources during a running feed should not spend more quota.
-  // Stop at the last accepted card, just like the feed's Stop button.
-  const wasUsingWikipedia = useRef(true);
-  useEffect(() => {
-    if (wikipediaCards && !wasUsingWikipedia.current && generationAbortController.current && (geminiStatus === "connected" || geminiStatus === "saved")) {
-      endFactBatch();
-      setToast("Gemini stopped. Continue learning for Wikipedia cards.");
-    }
-    wasUsingWikipedia.current = wikipediaCards;
-  }, [wikipediaCards, geminiStatus, endFactBatch]);
+  }, [cancelGeneration, updateTopicDetour]);
 
   const handleTopicDetourProgress = useCallback((cardId: string, progress: TopicDetourProgress) => {
     const current = topicDetourRef.current;
@@ -2550,33 +2288,6 @@ export default function HomePage() {
     if (result.detour !== current) updateTopicDetour(result.detour);
   }, [updateTopicDetour]);
 
-  const retryGeneration = useCallback(() => {
-    const current = topicDetourRef.current;
-    // A queued detour must not steal Retry from a partially completed feed batch.
-    if (activeFactBatchRef.current?.key === "feed" || !current || current.phase === "queued") {
-      void startFeed(null, pendingSlots);
-      return;
-    }
-    const slotIndexes = missingTopicDetourSlots(current);
-    if (!slotIndexes.length) return;
-    const request = { id: current.id, topicPath: [...current.topicPath], slotIndexes };
-    updateTopicDetour({ ...current, phase: "generating" });
-    void startFeedRef.current?.(null, slotIndexes.length, request);
-  }, [pendingSlots, startFeed, updateTopicDetour]);
-
-  const loadMoreGeneration = useCallback(() => {
-    const current = topicDetourRef.current;
-    if (current) {
-      const slotIndexes = missingTopicDetourSlots(current);
-      if (!slotIndexes.length) return;
-      const request = { id: current.id, topicPath: [...current.topicPath], slotIndexes };
-      updateTopicDetour({ ...current, phase: "generating" });
-      void startFeedRef.current?.(null, slotIndexes.length, request);
-      return;
-    }
-    void startFeed(null, DEFAULT_CARD_GENERATION_COUNT);
-  }, [startFeed, updateTopicDetour]);
-
   const resetFeed = useCallback(() => {
     clearTopicDetourStatusNotice();
     archiveFacts(cards);
@@ -2592,7 +2303,6 @@ export default function HomePage() {
     const blankTopics = clearTopicSelections(topics);
     setFeedStarted(false);
     setFeedHasMore(true);
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
     setCards([]);
     setQuestionDrafts({});
     setLoading(false);
@@ -2603,10 +2313,9 @@ export default function HomePage() {
     setAdaptationLoading(null);
     setLearningErrors({});
     setGenerationError("");
-    clearFactAngleBatch();
+    setSelectedFactAngle("varied");
     setTopics(blankTopics);
     setView("feed");
-    setRepeatBatchPreview(null);
     if (hydrated) {
       writeWorkspaceState({ persistenceVersion: PERSISTENCE_VERSION, topics: blankTopics, settings, cards: [], learningProfile, feedStarted: false, theme, lastCompletedBatchSetup: lastCompletedBatchSetupRef.current ?? undefined });
     }
@@ -2615,13 +2324,12 @@ export default function HomePage() {
       window.scrollTo({ top: 0, behavior: "smooth" });
       mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
     });
-  }, [cancelGeneration, clearFactAngleBatch, clearTopicDetourStatusNotice, hydrated, learningProfile, settings, theme, topics, updateTopicDetour]);
+  }, [cancelGeneration, setSelectedFactAngle, clearTopicDetourStatusNotice, hydrated, learningProfile, settings, theme, topics, updateTopicDetour]);
 
   const resetTopics = useCallback(() => {
     const blankTopics = clearTopicSelections(topics);
     setTopics(blankTopics);
     setFeedHasMore(true);
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
     setRabbitHole(null);
     setGenerationError("");
     setToast("Topics reset. Choose a topic to start again.");
@@ -2631,7 +2339,7 @@ export default function HomePage() {
     const card = cards.find((item) => item.id === id);
     if (!card || card.learnMore || learnLoading) return;
     const cacheKey = learningResponseCacheKey(sessionIdRef.current, apiKey.trim(), "learn", card);
-    const useModel = !wikipediaCards && card.provenance?.provider !== "wikipedia" && apiKey.trim() && geminiStatus === "connected";
+    const useModel = !wikipediaCards && card.provenance?.provider !== "wikipedia" && apiKey.trim() && canUseGemini;
     const cached = useModel && learningResponseCache.current.get(cacheKey);
     if (cached) {
       setCards(current => current.map(item => item.id === id ? { ...item, learnMore: cached.answer, learnMoreSources: cached.citations, learnMoreProvider: "gemini" } : item));
@@ -2674,12 +2382,12 @@ export default function HomePage() {
         if (requestGeneration.current === requestId) setLearnLoading(null);
       }
     }
-  }, [apiKey, geminiStatus, wikipediaCards, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [apiKey, canUseGemini, wikipediaCards, cards, learnLoading, recordGeminiFailure, recordGeminiOutcomes]);
 
   const askQuestion = useCallback(async (id: string, question: string, detailed: boolean, selectedStructure: AnswerStructure = "automatic", submittedStructureRevision = 0, instructionPreference: QuestionInstructionPreference = "written", submittedInstructionRevision = 0) => {
     const card = cards.find((item) => item.id === id);
     if (!card || questionLoading) return;
-    if (!apiKey.trim() || (geminiStatus !== "connected" && geminiStatus !== "saved")) {
+    if (!apiKey.trim() || !canUseGemini) {
       setLearningErrors(current => ({ ...current, [id]: "Questions need a connected Gemini key. Use Learn more for another Wikipedia excerpt." }));
       return;
     }
@@ -2755,7 +2463,7 @@ export default function HomePage() {
         if (requestGeneration.current === requestId) setQuestionLoading(null);
       }
     }
-  }, [apiKey, geminiStatus, cards, questionLoading, recordGeminiFailure, recordGeminiOutcomes]);
+  }, [apiKey, canUseGemini, cards, questionLoading, recordGeminiFailure, recordGeminiOutcomes]);
 
   const adaptCardExplanation = useCallback(async (id: string, mode?: "simpler" | "deeper") => {
     const active = adaptationAbortController.current;
@@ -2916,7 +2624,7 @@ export default function HomePage() {
       const nextTopic = card?.topicPath.at(-1) ?? "a nearby idea";
       setRabbitHole(nextTopic);
       setToast(`Rabbit hole mode is following ${nextTopic}.`);
-      void startFeed(nextTopic);
+      void startFeed();
       return;
     }
     if (action === "heard" || action === "unknown") {
@@ -2949,7 +2657,7 @@ export default function HomePage() {
   const performResetAllPreferences = useCallback(() => {
     clearTopicDetourStatusNotice();
     cancelGeneration();
-    clearFactAngleBatch();
+    setSelectedFactAngle("varied");
     requestGeneration.current += 1;
     setTopics(createDefaultTopics());
     topicCatalogReset.current += 1;
@@ -2958,7 +2666,6 @@ export default function HomePage() {
     setCards([]);
     setQuestionDrafts({});
     setFeedHasMore(true);
-    setPendingSlots(DEFAULT_CARD_GENERATION_COUNT);
     setLearningProfile({});
     setLearnLoading(null);
     setQuestionLoading(null);
@@ -2976,11 +2683,11 @@ export default function HomePage() {
     setGenerationError("");
     setTheme("light");
     setRevealGraduallyPreference(false);
-    setWikipediaPreference(true);
+    setWikipediaPreference(false);
     window.dispatchEvent(new Event("learned-media-reset-downloads"));
     setView("feed");
     setToast("Preferences restored to the starting mix.");
-  }, [cancelGeneration, clearFactAngleBatch, clearTopicDetourStatusNotice, setRevealGraduallyPreference, setWikipediaPreference, updateTopicDetour]);
+  }, [cancelGeneration, setSelectedFactAngle, clearTopicDetourStatusNotice, setRevealGraduallyPreference, setWikipediaPreference, updateTopicDetour]);
 
   const resetAllPreferences = useCallback(() => {
     setConfirmation({
@@ -2994,7 +2701,7 @@ export default function HomePage() {
   const performDeleteLearningData = useCallback(() => {
     clearTopicDetourStatusNotice();
     cancelGeneration();
-    clearFactAngleBatch();
+    setSelectedFactAngle("varied");
     requestGeneration.current += 1;
     setCards([]);
     setQuestionDrafts({});
@@ -3008,7 +2715,7 @@ export default function HomePage() {
     setRabbitHole(null);
     updateTopicDetour(null);
     setToast("Learning data cleared. Your topic library and Gemini key were kept.");
-  }, [cancelGeneration, clearFactAngleBatch, clearTopicDetourStatusNotice, updateTopicDetour]);
+  }, [cancelGeneration, setSelectedFactAngle, clearTopicDetourStatusNotice, updateTopicDetour]);
 
   const deleteLearningData = useCallback(() => {
     setConfirmation({
@@ -3028,11 +2735,7 @@ export default function HomePage() {
     connectionAbortController.current?.abort();
     generationAbortController.current?.abort();
     generationAbortController.current = null;
-    activeGenerationDetourId.current = null;
-    if (activeFactBatchRef.current) {
-      updateTopicDetour(null);
-      clearFactAngleBatch();
-    }
+    if (topicDetourRef.current?.phase !== "reading") updateTopicDetour(null);
     learningAbortController.current?.abort();
     questionAbortController.current?.abort();
     adaptationAbortController.current?.controller.abort();
@@ -3055,7 +2758,7 @@ export default function HomePage() {
     setQuestionLoading(null);
     setAdaptationLoading(null);
     setGenerationError("");
-  }, [clearFactAngleBatch, updateTopicDetour]);
+  }, [updateTopicDetour]);
 
   const testConnection = useCallback(async () => {
     const keyAtStart = apiKeyRef.current.trim();
@@ -3777,7 +3480,7 @@ export default function HomePage() {
     if (view === "saved" || view === "likes" || view === "history") return <CollectionView kind={view} workspaceId={workspaceId} cards={collectionCards} displayMode={settings.displayMode} revealGradually={revealGradually} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onThreeMore={startTopicDetour} />;
     if (view === "settings") return <SettingsView wikipediaCards={wikipediaCards} onWikipediaCardsChange={setWikipediaPreference} apiKey={apiKey} onApiKeyChange={handleApiKeyChange} status={geminiStatus} feedback={toast} modelChecks={modelChecks} modelChecking={modelChecking} onTestConnection={testConnection} onRemoveKey={() => { handleApiKeyChange(""); setToast("Remembered key removed."); }} theme={theme} onThemeChange={setTheme} revealGradually={revealGradually} onRevealGraduallyChange={setRevealGraduallyPreference} onResetAll={resetAllPreferences} onDeleteLearningData={deleteLearningData} onGoogleSignIn={handleGoogleSignIn} onGoogleSignOut={handleGoogleSignOut} account={account} syncStatus={syncStatus === "synced" && keySyncStatus === "syncing" ? "syncing" : syncStatus === "synced" && keySyncStatus === "error" ? "error" : syncStatus} syncError={[syncError, keySyncError].filter(Boolean).join(" ")} youtubeKey={youtubeKey} youtubeStatus={youtubeStatus} youtubeLastSyncAt={youtubeWorkspace.lastSyncAt} prioritizeRecentByChannel={youtubeWorkspace.prioritizeRecentByChannel} onYoutubeKeyChange={handleYouTubeKeyChange} onYoutubeRecentBiasChange={setYouTubeRecentBias} onConnectYoutube={() => void connectYouTube()} onRefreshYoutube={() => void connectYouTube(true)} onRemoveYoutubeKey={removeYouTubeKey} onPauseYoutubeImport={pauseYouTubeImport} onResumeYoutubeImport={() => void connectYouTube()} onRetryYoutubeImport={() => void connectYouTube()} workspaceName={workspaceName} cards={cards} />;
     if (!feedStarted) return <SetupWorkspace topics={topics} query={query} catalogRevision={catalogRevision} searchIndex={topicTreeSearchIndex} onQueryChange={setQuery} settings={settings} factAngle={selectedFactAngle} onFactAngleChange={setSelectedFactAngle} customTopic={customTopic} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} onSettingsChange={updateSettings} onResetTopics={resetTopics} onStart={() => void startFeed()} onOpenSettings={() => setView("settings")} hasGeminiKey={!keysHydrated || Boolean(apiKey.trim())} />;
-    return <FeedView workspaceId={workspaceId} cards={filteredCards} showReset={cards.length > 0 || loading} query={query} catalogRevision={catalogRevision} topicSearchIndex={topicTreeSearchIndex} settings={settings} factAngle={activeFactBatch?.setup.factAngle ?? selectedFactAngle} factAngleLocked={Boolean(activeFactBatch)} lastCompletedBatchSetup={lastCompletedBatchSetup} repeatBatchPreview={repeatBatchPreview} repeatDisabledReason={loading || activeFactBatch || topicDetour ? "Finish or end the current batch or topic detour before repeating." : undefined} onPrepareRepeat={prepareRepeatBatch} onCancelRepeat={() => setRepeatBatchPreview(null)} onConfirmRepeat={confirmRepeatBatch} revealGradually={revealGradually} topics={topics} customTopic={customTopic} loading={loading} canLoadMore={feedHasMore && selectedCount > 0} generationError={generationError} rabbitHole={rabbitHole} topicDetour={topicDetour} topicDetourStatusNotice={topicDetourStatusNotice} toast={toast} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onReset={resetFeed} onRetry={retryGeneration} onEndFactBatch={endFactBatch} onLoadMore={loadMoreGeneration} onThreeMore={startTopicDetour} onEndTopicDetour={endTopicDetour} onTopicDetourProgress={handleTopicDetourProgress} onSettingsChange={updateSettings} onFactAngleChange={setSelectedFactAngle} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} />;
+    return <FeedView workspaceId={workspaceId} cards={filteredCards} showReset={cards.length > 0 || loading} query={query} catalogRevision={catalogRevision} topicSearchIndex={topicTreeSearchIndex} settings={settings} factAngle={selectedFactAngle} revealGradually={revealGradually} topics={topics} customTopic={customTopic} loading={loading} wikipediaWaitMs={wikipediaWaitMs} canLoadMore={feedHasMore && selectedCount > 0} generationError={generationError} rabbitHole={rabbitHole} topicDetour={topicDetour} topicDetourStatusNotice={topicDetourStatusNotice} toast={toast} learnLoading={learnLoading} questionLoading={questionLoading} questionDrafts={questionDrafts} learningErrors={learningErrors} adaptationLoading={adaptationLoading} glossaryLoading={glossaryLoading} hasGeminiKey={Boolean(apiKey.trim())} onAction={handleCardAction} onImagePriorityChange={updateCardImagePriority} onLearnMore={learnMore} onAskQuestion={askQuestion} onQuestionDraft={updateQuestionDraft} onQuestionDetailed={updateQuestionDetailPreference} onQuestionStructure={updateQuestionStructure} onQuestionInstructionPreference={updateQuestionInstructionPreference} onAdaptExplanation={adaptCardExplanation} onExplainTerms={explainCardTerms} onCancelGlossary={cancelCardGlossary} onLocationsResolved={saveCardLocations} onOpenSettings={() => setView("settings")} onReset={resetFeed} onContinue={() => void startFeed()} onStop={stopFeed} onThreeMore={startTopicDetour} onEndTopicDetour={endTopicDetour} onTopicDetourProgress={handleTopicDetourProgress} onSettingsChange={updateSettings} onFactAngleChange={setSelectedFactAngle} onCustomTopicChange={setCustomTopic} onAddCustomTopic={addCustomTopic} onToggleTopic={handleToggleTopic} onExpandTopic={handleExpandTopic} onCollapseTopics={handleCollapseTopics} onWeightTopic={handleWeightTopic} onRemoveCustomTopic={removeCustomTopic} />;
   };
 
   const topicSuggestions = localTopicSuggestions;

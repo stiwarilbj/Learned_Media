@@ -15,12 +15,12 @@ To build the GitHub Pages version locally, run `npm run build:github-pages`. It 
 
 ## Use
 
-1. Open **Settings**, paste a Gemini API key, and press **Connect Gemini**
-2. Select topics and press **Start learning**
-3. Use **Learn more** or ask questions on generated fact cards
+1. Select topics and press **Start learning**. Without a key, cards come from Wikipedia
+2. For cards written by Gemini and for questions, open **Settings**, paste a Gemini API key, and press **Connect Gemini**
+3. Use **Learn more** or ask questions on fact cards
 4. Open **Videos**, add a YouTube Data API v3 key in Settings, and import the approved creator library
 
-No demo facts are included. Facts appear only after Gemini successfully generates them. Keys are remembered in encrypted browser storage and sync privately with your signed-in Google account; the Settings page links directly to [Google AI Studio](https://aistudio.google.com/app/apikey).
+No demo facts are included. Every card comes from a Wikipedia article. Keys are remembered in encrypted browser storage and sync privately with your signed-in Google account; the Settings page links directly to [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 On GitHub Pages, Gemini and Wikipedia requests run directly in your browser. API keys are sent to Google for provider requests and to the account-private credential table for sync. They are excluded from workspace snapshots and never committed to GitHub.
 
@@ -66,7 +66,7 @@ Run `npm run test:prompts` for the [fixed prompt failure set](scripts/prompt-eva
 
 Question answers pass the exact current query first, separately from supporting card context and prior conversation. Question-specific instructions require a direct first-sentence answer, coverage of every requested part, and omission of irrelevant card details. Supplemental evidence can support the answer while remaining distinct from evidence for the card's claim.
 
-The website plans seven topics by default. It generates one card per request and publishes each verified card before starting the next. Stop cancels outstanding work and keeps displayed cards. A failed card gets at most one fallback or correction. Retrying includes only missing cards.
+The feed writes one card at a time (`lib/card-run.ts`). Each request covers one topic, and a card is on screen before the next request starts. Nothing is planned or requested ahead, so topic, setting and key changes apply to the next card. A topic that fails is skipped. The run pauses after three failures in a row, about 20 seconds without a card, or when no other topic is left. Stop cancels the current card and keeps displayed cards. **Three more from this topic** starts after the card being written. Run `npm run test:card-run` for this loop.
 
 Card prompts include only the assigned difficulty levels and requested sentence structure. Length limits match validation (exact sentence count, at least eight words and 35–600 characters per sentence). Inactive surprise mode and presentation-only display settings are omitted; difficulty constraints are shared with the native app.
 

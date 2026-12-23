@@ -1,8 +1,8 @@
 {
   "version": 1,
   "mode": "deterministic-replay",
-  "suiteHash": "50a3b9ccba912010cc62d287bce34694e616abf497610e8b33b8cea41a63edce",
-  "promptHash": "5e5ee0f004c5a3c613ca2b977c6e5b8c0ef8a3deb446935f714ad0ceffe512be",
+  "suiteHash": "f5fc88c6b49d29188dddf722a8715b43536b2e7c903c0f65210f8e38366102c7",
+  "promptHash": "a959e0a171d1f336a4e5d2fe24d18fd6bf2a0beee2d144f530ee8d0682636d13",
   "cases": [
     {
       "id": "direct-question",
