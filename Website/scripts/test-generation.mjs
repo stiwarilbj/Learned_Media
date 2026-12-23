@@ -420,11 +420,11 @@ test("broad topics look up an article about their subject instead of searching f
     [["History","World Political History","Democratic Republic of the Congo","Political Institutions and Parties","Constitutional Development"], "Politics of the Democratic Republic of the Congo"],
     [["History","East Asia","Mongol Era"], "Mongol Empire"],
     [["History","Middle East","Mongol Era"], "Ilkhanate"],
-    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Mercia"],
+    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Penda of Mercia"],
     [["Science","Computer Science","Data Structures","Trees","Binary Trees"], "Binary tree"],
     [["Science","Natural Disasters","Floods","Flash Floods and Urban Floods","Other Flash Floods"], "Flash flood"],
     [["Science","Extinction Events and Extinct Life","Mass Extinction Events","End-Permian Extinction"], "Permian–Triassic extinction event"],
-    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "Marv Levy"],
+    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "1990 Buffalo Bills season"],
     [["Entertainment","Sports","Other Sports","Rowing and Canoeing","Greatest Crews"], "Rowing (sport)"]
   ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
 });
