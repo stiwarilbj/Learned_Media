@@ -373,11 +373,12 @@ a { color: inherit; }
 .api-key-guide-copy p { color: var(--muted); font-size: 10px; line-height: 1.45; margin: 0; }
 .api-key-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 10px; color: var(--primary); background: var(--surface); font-size: 10px; font-weight: 850; white-space: nowrap; }
 .api-key-link:hover { border-color: var(--primary); background: var(--surface-blue); }
-.setup-key-callout { display: flex; align-items: center; gap: 10px; margin: 20px 0; padding: 12px 13px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface-soft); }
+.setup-key-callout { display: flex; align-items: center; gap: 10px; text-align: left; margin: 20px 0; padding: 12px 13px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface-soft); }
 .setup-key-callout-icon { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 9px; color: var(--primary); background: var(--surface-blue); flex: 0 0 auto; }
 .setup-key-callout > div:nth-child(2) { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .setup-key-callout strong { color: var(--ink-strong); font-size: 11px; }
-.setup-key-callout span { color: var(--muted); font-size: 10px; line-height: 1.45; }
+.setup-key-callout p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.setup-key-callout p b { color: var(--ink-strong); font-weight: 700; }
 .setup-key-callout .text-button { flex: 0 0 auto; }
 .key-actions { display: flex; gap: 8px; }
 .key-actions button { white-space: nowrap; }
@@ -1461,7 +1462,6 @@ body { background: var(--page-gradient); }
   .setup-key-callout { grid-template-columns: minmax(0, 1fr); text-align: left; }
   .setup-key-callout-icon { display: none; }
   .setup-key-callout > div:nth-child(2) { width: 100%; }
-  .setup-key-callout span { display: block; max-width: 100%; overflow: hidden; text-overflow: clip; font-size: clamp(8.75px, 2.5vw, 10px); white-space: nowrap; }
   .setup-key-callout .text-button { grid-column: 1; }
   .length-options, .feed-length-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
