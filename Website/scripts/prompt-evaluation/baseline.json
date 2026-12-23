@@ -2,7 +2,7 @@
   "version": 1,
   "mode": "deterministic-replay",
   "suiteHash": "8f3e6c5409bc1b4dc9b0cee09c43f3ebcf29c5fe2ad83a3da7dc289ee90e13e0",
-  "promptHash": "8d6e2f857fede58fdb36c529c077261b9895a7ca4de4b6823d0f0ee09ec92092",
+  "promptHash": "f922841be45388f6dc518cdfe53c0ce1cc35e53fef8ca41e079031daebf099bd",
   "cases": [
     {
       "id": "direct-question",

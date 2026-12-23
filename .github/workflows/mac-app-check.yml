@@ -6,20 +6,34 @@ on:
 permissions:
   contents: read
 jobs:
-  mac:
+  tests:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: set -o pipefail; swift test 2>&1 | tail -15
+        working-directory: App
+  app:
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: Website/package-lock.json }
       - run: npm ci
         working-directory: Website
-      - run: sw_vers; xcodebuild -version; swift --version; xcrun --show-sdk-version
-      - name: Swift tests
-        run: swift test 2>&1 | tail -15
+      - run: ./script/build_app.sh arm64
         working-directory: App
-        shell: bash
-      - name: Build
-        run: ./script/build_app.sh arm64
-        working-directory: App
+      - name: Use the app without a key
+        continue-on-error: true
+        run: |
+          mkdir -p out && codesign -dv "App/Learned Media.app" 2>&1 | tee out/drive.txt
+          swiftc -O .github/mac-check/drive.swift -o drive
+          "App/Learned Media.app/Contents/MacOS/LearnedMediaApp" > out/app.log 2>&1 &
+          APP=$!; sleep 6; ps -p $APP && echo "running" | tee -a out/drive.txt
+          ./drive $APP 2>&1 | tee -a out/drive.txt
+          screencapture -x out/5-end.png || true
+          ps -p $APP | tee -a out/drive.txt; kill $APP
+      - run: tar -czf out/app.tgz -C App "Learned Media.app"
+      - uses: actions/upload-artifact@v4
+        with: { name: mac-app, path: out }

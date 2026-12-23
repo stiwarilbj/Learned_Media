@@ -159,15 +159,13 @@
     changed: function (keys) {
       const restored = !nativeKeyEditing && keys.gemini && keys.gemini !== state.key;
       if (state.key !== keys.gemini) {
-        if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; }
+        endKeyedGeneration();
         cancelCardAdaptation();
         cancelCardGlossary();
         for (const entry of learningTasks.values()) entry.task?.cancel?.();
         learningTasks.clear();
-        state.keyEditEpoch += 1; generationToken += 1;
+        state.keyEditEpoch += 1;
         state.loadingCard = null; state.questionLoading = null; state.modelChecking = false;
-        if (activeGenerationTask) activeGenerationTask.cancel?.();
-        activeGenerationTask = null; state.loading = false;
         nativeCheckedRestoredKey = "";
         state.key = keys.gemini; state.geminiStatus = "not-configured";
         state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; });
@@ -313,6 +311,15 @@
   function factAngleOption(id) { return factAngleOptions.find(function (option) { return option.id === id; }) || factAngleOptions[0] || { id: "varied", label: "Varied", description: "Keep the usual mix of distinct, specific facts.", instruction: "Use the existing varied selection of distinct, specific facts." }; }
   function clearFactAngleBatch() { activeFactBatch = null; selectedFactAngle = "varied"; state.activeGenerationSlotIds = []; }
   function endFactAngleBatch() { clearFactAngleBatch(); }
+  /** Stop a batch that depends on the key being replaced. A Wikipedia batch uses no key, so it carries on and Gemini joins once connected. */
+  function endKeyedGeneration() {
+    if (activeFactBatch && state.loading && generationSource !== "gemini") return false;
+    if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; }
+    generationToken += 1;
+    if (activeGenerationTask) activeGenerationTask.cancel?.();
+    activeGenerationTask = null; state.loading = false;
+    return true;
+  }
   function buildTopicNode(seed, parentPath, depth, rootIndex) {
     const label = String(typeof seed === "string" ? seed : titleCaseCatalogLabel(seed.label)).replace(/\s+/g, " ").trim();
     if (!label) return null;
@@ -3261,10 +3268,10 @@
     gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. Cards work without a key, straight from Wikipedia. Add one for far better results: sharper facts, explanations, and Q&A." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
     gemini.appendChild(node("label", { className: "field-label", text: "Paste your API key here" }));
     const keyRow = node("div", { className: "key-input-row" });
-    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.geminiConnectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
+    keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { if (endKeyedGeneration()) bridge("cancelAll", {}).catch(function () {}); cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; state.generationRequestToken += 1; editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
     const keyActions = node("div", { className: "key-actions" });
     keyActions.appendChild(node("button", { className: "primary-button small", disabled: state.geminiStatus === "testing", onClick: testKey }, svg("sparkles", 15), state.geminiStatus === "testing" ? " Connecting" : " Connect Gemini"));
-    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { if (activeFactBatch) { clearFactAngleBatch(); state.topicDetour = null; } cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; generationToken += 1; state.geminiConnectionToken += 1; state.generationRequestToken += 1; bridge("cancelAll", {}).catch(function () {}); editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
+    keyActions.appendChild(node("button", { className: "ghost-button", onClick: function () { if (endKeyedGeneration()) bridge("cancelAll", {}).catch(function () {}); cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.key = ""; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; state.generationRequestToken += 1; editNativeCredential("gemini", ""); showToast("Remembered key removed."); } }, "Remove"));
     keyRow.appendChild(keyActions);
     gemini.appendChild(keyRow);
     gemini.appendChild(node("div", { className: "security-note" }, svg("shield", 16), node("span", { text: "Your key is remembered in this Mac’s Keychain and privately synced when you sign in with Google. Remove also clears it from your account." })));
@@ -4192,9 +4199,9 @@
     return problem;
   }
   /** Returns why Gemini left slots empty, if it did. */
-  async function writeWithGemini(batch, assignedTopics, sentenceLength, detourRequest, isCurrent, accept) {
+  async function writeWithGemini(batch, slots, sentenceLength, detourRequest, isCurrent, accept) {
     const setup = batch.setup;
-    const open = assignedTopics.filter(function (topic) { return !batch.accepted[topic.slotId]; });
+    const open = slots.map(function (slot) { return { path: slot.topicPath.slice(), weight: 10, difficulty: slot.difficulty, slotId: slot.id }; });
     const settings = Object.assign({}, setup.settings, { sentenceLength: sentenceLength });
     const avoid = (state.factMemory || []).concat(setup.novelty || []);
     generationSource = "gemini";
@@ -4289,7 +4296,7 @@
       while (openSlots().length) {
         if (geminiTurn()) {
           triedGemini = true;
-          guidance = await writeWithGemini(batch, assignedTopics, generationSentenceLength, detourRequest, isCurrent, accept);
+          guidance = await writeWithGemini(batch, openSlots(), generationSentenceLength, detourRequest, isCurrent, accept);
         } else {
           guidance = await writeFromWikipedia(batch, openSlots(), detourRequest, isCurrent, accept, geminiTurn);
           if (!geminiTurn()) break;

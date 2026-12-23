@@ -393,7 +393,7 @@ for(const order of [['learn','question'],['question','learn']])test('native lear
  const card={id:'card',body:'Original fact',questionDetailed:true,questionHistory:[]},requests=new Map(),cache=new Map();
  const state={workspaceId:'workspace',keyEditEpoch:0,key:'fixture',cards:[card],errorByCard:{}};
  const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);
- const context={state,generationToken:0,Map,Boolean,window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructures:new Map(),questionStructureRevisions:new Map(),questionInstructionPreferences:new Map(),questionInstructionRevisions:new Map(),questionDrafts:new Map(),questionDraftKey:c=>state.workspaceId+'\0'+c.id,answerOptionsOpenKey:'',cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:(_key,x)=>JSON.stringify(x),learningResponseCache:cache,render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(action,payload){assert.equal(action,'learn');return new Promise(resolve=>requests.set(payload.action,resolve));}};
+ const context={state,generationToken:0,geminiReady:()=>true,Map,Boolean,window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructures:new Map(),questionStructureRevisions:new Map(),questionInstructionPreferences:new Map(),questionInstructionRevisions:new Map(),questionDrafts:new Map(),questionDraftKey:c=>state.workspaceId+'\0'+c.id,answerOptionsOpenKey:'',cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:(_key,x)=>JSON.stringify(x),learningResponseCache:cache,render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(action,payload){assert.equal(action,'learn');return new Promise(resolve=>requests.set(payload.action,resolve));}};
  runInNewContext(native.slice(native.indexOf('  const learningTasks=new Map();'),native.indexOf('  function toggleCard('))+';api={runCardLearning};',context);
  const jobs={learn:context.api.runCardLearning(card,'learn'),question:context.api.runCardLearning(card,'question','Why?')};
  card.questionDetailed=false;
@@ -497,4 +497,67 @@ test('native searches arriving during restart wait for the rebuilt catalog and c
  workers[1].onmessage({data:{requestId:2,revision:context.youtubeIndexRevision,candidates:[{videoId:'video',score:7}]}});
  assert.equal((await second)[0].video,video);assert.equal(context.youtubeWorkerPending.size,0);
  context.youtubeSemanticWorker.terminate();
+});
+
+const volcanoArticle={title:'Volcano',url:'https://en.wikipedia.org/wiki/Volcano',canonicalUrl:'https://en.wikipedia.org/wiki/Volcano',extract:Array.from({length:9},(_,i)=>`\n== Part ${i+1} ==\nVolcano ${['Etna','Fuji','Hekla','Pelee','Rainier','Taal','Mayon','Merapi','Colima'][i]} sends out ash because hot gas pushes the melted rock upward. People built ${['walls','roads','towers','bridges','shelters','canals','tunnels','schools','harbors'][i]} near this place after the first eruption.`).join('\n')};
+function nativeWikipediaCards(resolveWikipediaArticle){
+ const bundle={performance,window:{}};
+ for(const file of ['session-cache.js','wikipedia-cards.js'])runInNewContext(readFileSync(new URL('../../App/Resources/frontend/'+file,import.meta.url),'utf8'),Object.assign(bundle,{LEARNED_MEDIA_DIAGNOSTICS:{recordPerformance(){},performanceDiagnostics:{}}}));
+ return bundle.LEARNED_MEDIA_WIKIPEDIA_CARDS({wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,wikipediaBusyMessage(){},resolveWikipediaArticle});
+}
+/** Runs the app's own batch code with its native side and screen replaced. */
+function nativeBatch({topics,article,gemini}){
+ const calls=[],frames=[],replay={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/batch-replay.js',import.meta.url),'utf8'),replay);
+ const state={key:gemini?'fixture':'',geminiStatus:gemini?'connected':'not-configured',workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false},factMemory:[],generationRequestToken:0,rabbitHole:null,started:true};
+ const context={state,performance,Set,Map,Promise,Error,Object,Array,setTimeout,window:{setTimeout,clearTimeout},requestAnimationFrame(){},generationToken:0,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
+  batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,wikipediaCards:nativeWikipediaCards(async title=>article(title)),selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
+  factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,repeatedFact:card=>state.cards.some(item=>item.body===card.body),mergeGeminiModelOutcomes(){},completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
+  render(){frames.push({cards:state.cards.length,loading:state.loading});},
+  acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);return true;},
+  bridge(action,payload){calls.push(action==='wikipediaArticle'?payload.title+(payload.search?' (search)':''):action);const task=Promise.resolve().then(()=>action==='generate'?gemini(payload):article(payload.title,payload.search));task.cancel=()=>{};return task;}};
+ runInNewContext(native.slice(native.indexOf('  function geminiReady()'),native.indexOf('  function mergeGeminiModelOutcomes('))+';api={generateBatch};',context);
+ return {state,calls,frames,run:()=>context.api.generateBatch(0,7)};
+}
+test('the Mac app writes the same Wikipedia cards as the website',()=>{
+ const shared=nativeWikipediaCards(),lookup=require('../lib/topic-lookup.ts'),excerpts=require('../lib/wikipedia-excerpts.ts');
+ const paths=[];(function visit(nodes,above){for(const node of nodes){const path=[...above,node.label];if(node.children?.length)visit(node.children,path);else paths.push(path);}})(catalog.createCatalogTopics(),[]);
+ assert.ok(paths.length>14000);
+ for(const path of paths)assert.equal(shared.articleForTopic(path),lookup.articleForTopic(path));
+ assert.deepEqual(clean(shared.excerptChoices(volcanoArticle,'Volcano',2,5,'varied')),clean(excerpts.excerptChoices(volcanoArticle,'Volcano',2,5,'varied')));
+});
+test('the Mac app starts without a key and shows each Wikipedia card before the next',async()=>{
+ const {state,calls,frames,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle});
+ await run();
+ assert.equal(state.generationError,'');assert.equal(state.cards.length,7);assert.equal(state.loading,false);
+ assert.ok(state.cards.every(card=>card.provenance.provider==='wikipedia'));
+ assert.equal(calls.includes('generate'),false);
+ for(let count=1;count<=7;count++)assert.ok(frames.some(frame=>frame.cards===count),count+' cards were on screen at some point');
+ assert.doesNotMatch(native,/Connect Gemini first|before generating facts|before creating three topic cards/);
+ assert.match(native,/No API key needed to start/);
+});
+test('the Mac app waits out a busy Wikipedia, and another topic replaces one without an article',async()=>{
+ let first=true;
+ const busy=nativeBatch({topics:[['Science','Volcano']],article:()=>first?(first=false,null):volcanoArticle});await busy.run();
+ assert.equal(busy.state.cards.length,7);assert.deepEqual(busy.calls.slice(0,2),['Volcano','Volcano']);
+ const missing=nativeBatch({topics:[['Mine','Nothing here'],['Science','Volcano']],article:title=>title==='Volcano'?volcanoArticle:null});await missing.run();
+ assert.equal(missing.state.cards.length,7);assert.ok(missing.state.cards.every(card=>card.topicPath[1]==='Volcano'));
+ assert.equal(missing.calls.filter(call=>call.startsWith('Nothing here')).length,3,'a topic that failed is not asked for again');
+ const offline=nativeBatch({topics:[['Science','Volcano']],article:()=>null});await offline.run();
+ assert.match(offline.state.generationError,/didn’t return an article for Volcano/);assert.equal(offline.state.loading,false);
+});
+test('the Mac app fills the cards Gemini could not write from Wikipedia',async()=>{
+ const partial=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:({topics})=>({cards:[{id:'g1',body:'One. Two.',provenance:{provider:'gemini'}}],slotMappings:[{cardId:'g1',slotId:topics[0].slotId}],modelStatus:'connected'})});await partial.run();
+ assert.deepEqual(partial.state.cards.map(card=>card.provenance.provider),['gemini',...Array(6).fill('wikipedia')]);
+ const failed=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>{throw new Error('Over the limit.');}});await failed.run();
+ assert.equal(failed.state.cards.length,7);assert.equal(failed.state.generationError,'');assert.equal(failed.calls.filter(call=>call==='generate').length,1);
+});
+test('Learn more without a key adds another passage from the same Wikipedia article',async()=>{
+ const card=clean(nativeWikipediaCards().excerptCard(volcanoArticle,nativeWikipediaCards().excerptChoices(volcanoArticle,'Volcano',2,5,'varied')[0],{path:['Science','Volcano'],target:5,index:0}));
+ const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);
+ const state={workspaceId:'w',keyEditEpoch:0,key:'',cards:[card],errorByCard:{}};
+ const context={state,generationToken:0,geminiReady:()=>false,wikipediaCards:nativeWikipediaCards(async()=>volcanoArticle),window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructureRevisions:new Map(),questionInstructionRevisions:new Map(),questionDraftKey:c=>c.id,cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:()=>'k',learningResponseCache:new Map(),render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(){throw new Error('Gemini must not be asked');}};
+ runInNewContext(native.slice(native.indexOf('  const learningTasks=new Map();'),native.indexOf('  function toggleCard('))+';api={learnMore,askQuestion};',context);
+ await context.api.learnMore(card.id);
+ assert.equal(state.errorByCard[card.id+':learn'],'');assert.equal(card.learnMoreProvider,'wikipedia');assert.ok(card.learnMore.length>40);assert.ok(!card.body.includes(card.learnMore));
+ context.api.askQuestion(card.id,'Why?');assert.match(state.errorByCard[card.id],/need a connected Gemini key/);
 });
