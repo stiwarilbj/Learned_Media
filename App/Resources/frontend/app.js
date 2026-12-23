@@ -4151,9 +4151,12 @@
     if (match && isCurrent()) source = await loadWikipediaArticle(match, isCurrent) || source;
     if (!source) throw new Error("Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.");
     const choices = wikipediaCards.excerptChoices(source, label, normalizeSentenceLength(setup.settings.sentenceLength), slot.difficulty, setup.factAngle);
+    // Neighboring passages can share a sentence, so skip any that quotes one already shown.
+    const quotes = function (memory) { return (memory.evidenceKeys || []).map(function (key) { return key.slice(key.lastIndexOf("|") + 1).trim(); }); };
+    const shown = new Set((state.factMemory || []).flatMap(quotes));
     for (const choice of choices) {
       const card = wikipediaCards.excerptCard(source, choice, { path: path, target: slot.difficulty, index: index });
-      if (!repeatedFact(card)) return card;
+      if (!repeatedFact(card) && !quotes(memoryOf(card)).some(function (quote) { return shown.has(quote); })) return card;
     }
     throw new Error("No new readable Wikipedia passage for " + label + ". Try another topic.");
   }

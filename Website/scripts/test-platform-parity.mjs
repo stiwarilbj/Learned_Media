@@ -499,7 +499,7 @@ test('native searches arriving during restart wait for the rebuilt catalog and c
  context.youtubeSemanticWorker.terminate();
 });
 
-const volcanoArticle={title:'Volcano',url:'https://en.wikipedia.org/wiki/Volcano',canonicalUrl:'https://en.wikipedia.org/wiki/Volcano',extract:Array.from({length:9},(_,i)=>`\n== Part ${i+1} ==\nVolcano ${['Etna','Fuji','Hekla','Pelee','Rainier','Taal','Mayon','Merapi','Colima'][i]} sends out ash because hot gas pushes the melted rock upward. People built ${['walls','roads','towers','bridges','shelters','canals','tunnels','schools','harbors'][i]} near this place after the first eruption.`).join('\n')};
+const volcanoArticle={title:'Volcano',url:'https://en.wikipedia.org/wiki/Volcano',canonicalUrl:'https://en.wikipedia.org/wiki/Volcano',extract:Array.from({length:4},(_,i)=>`\n== Part ${i+1} ==\nVolcano ${['Etna','Fuji','Hekla','Pelee'][i]} sends out ash because hot gas pushes the melted rock upward. People built ${['walls','roads','towers','bridges'][i]} near this place after the first eruption.`).join('\n')+'\nVolcano watchers use drones because the slopes are too hot to cross. Volcano maps help towns plan safe routes for buses. Volcano drills prevent panic when the sirens sound at night. Volcano dust helps farmers because it feeds the soil. Volcano tours use small groups to protect the paths. Volcano museums help visitors picture the first eruption.'};
 function nativeWikipediaCards(resolveWikipediaArticle){
  const bundle={performance,window:{}};
  for(const file of ['session-cache.js','wikipedia-cards.js'])runInNewContext(readFileSync(new URL('../../App/Resources/frontend/'+file,import.meta.url),'utf8'),Object.assign(bundle,{LEARNED_MEDIA_DIAGNOSTICS:{recordPerformance(){},performanceDiagnostics:{}}}));
@@ -511,9 +511,9 @@ function nativeBatch({topics,article,gemini}){
  const state={key:gemini?'fixture':'',geminiStatus:gemini?'connected':'not-configured',workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false},factMemory:[],generationRequestToken:0,rabbitHole:null,started:true};
  const context={state,performance,Set,Map,Promise,Error,Object,Array,setTimeout,window:{setTimeout,clearTimeout},requestAnimationFrame(){},generationToken:0,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
   batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,wikipediaCards:nativeWikipediaCards(async title=>article(title)),selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
-  factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,repeatedFact:card=>state.cards.some(item=>item.body===card.body),mergeGeminiModelOutcomes(){},completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
+  factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,repeatedFact:card=>state.cards.some(item=>item.body===card.body),memoryOf:card=>({evidenceKeys:card.evidence.map(item=>'https://en.wikipedia.org/wiki/Volcano|'+item.section+'|'+item.quote.toLowerCase())}),mergeGeminiModelOutcomes(){},completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
   render(){frames.push({cards:state.cards.length,loading:state.loading});},
-  acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);return true;},
+  acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);state.factMemory.push(context.memoryOf(card));return true;},
   bridge(action,payload){calls.push(action==='wikipediaArticle'?payload.title+(payload.search?' (search)':''):action);const task=Promise.resolve().then(()=>action==='generate'?gemini(payload):article(payload.title,payload.search));task.cancel=()=>{};return task;}};
  runInNewContext(native.slice(native.indexOf('  function geminiReady()'),native.indexOf('  function mergeGeminiModelOutcomes('))+';api={generateBatch};',context);
  return {state,calls,frames,run:()=>context.api.generateBatch(0,7)};
@@ -531,6 +531,8 @@ test('the Mac app starts without a key and shows each Wikipedia card before the 
  assert.equal(state.generationError,'');assert.equal(state.cards.length,7);assert.equal(state.loading,false);
  assert.ok(state.cards.every(card=>card.provenance.provider==='wikipedia'));
  assert.equal(calls.includes('generate'),false);
+ const quotes=state.cards.flatMap(card=>card.evidence.map(item=>item.quote));
+ assert.equal(new Set(quotes).size,quotes.length,'no sentence appears on two cards');
  for(let count=1;count<=7;count++)assert.ok(frames.some(frame=>frame.cards===count),count+' cards were on screen at some point');
  assert.doesNotMatch(native,/Connect Gemini first|before generating facts|before creating three topic cards/);
  assert.match(native,/No API key needed to start/);

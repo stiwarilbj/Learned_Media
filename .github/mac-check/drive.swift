@@ -30,6 +30,11 @@ while Date().timeIntervalSince(began) < 60 {
     if find("AXButton", "Generate 7 more", wait: 0) != nil { break }
     Thread.sleep(forTimeInterval: 0.2)
 }
-shoot("out/4-feed.png")
-var lines: [String] = []; _ = walk(app) { _, r, t in if r == "AXStaticText" && t.count > 40 { lines.append(t) }; return false }
-print(lines.prefix(30).joined(separator: "\n")); print(cards > 0 ? "PASS" : "FAIL no cards"); exit(cards > 0 ? 0 : 1)
+Thread.sleep(forTimeInterval: 1.5); shoot("out/4-feed.png")
+var lines: [String] = []
+cards = 0; _ = walk(app) { _, r, t in if r == "AXStaticText" { if t.contains("Adapted from Wikipedia") { cards += 1 }; if t.count > 40 { lines.append(t) } }; return false }
+print("cards with a Wikipedia credit:", cards); print(lines.prefix(30).joined(separator: "\n"))
+let body = lines.filter { $0.hasSuffix(".") }; print("repeated sentences:", body.count - Set(body).count)
+var more = false
+if let button = find("AXButton", "Learn more", wait: 5) { print("pressed: Learn more", AXUIElementPerformAction(button, "AXPress" as CFString).rawValue); more = find("AXStaticText", "More from Wikipedia", wait: 15) != nil; shoot("out/5-learn-more.png") }
+print("Learn more worked:", more); print(cards > 0 && more ? "PASS" : "FAIL"); exit(cards > 0 && more ? 0 : 1)
