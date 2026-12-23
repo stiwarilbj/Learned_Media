@@ -84,7 +84,7 @@ export function normalizeStructuredValue(value: unknown, schema: Schema, field =
       if (!root && (schema.required as string[] | undefined)?.some(key => clean[key] === undefined)) return undefined;
       // The provider schema also permits needs_evidence, so grounded content is checked conditionally here.
       if (clean.status === "grounded" && "sentences" in ((schema.properties ?? {}) as Schema) &&
-          ["title", "hook", "claim", "sentences", "evidence", "claimEvidenceIds"].some(key => clean[key] === undefined || Array.isArray(clean[key]) && (clean[key] as unknown[]).length === 0)) return undefined;
+          ["title", "hook", "claim", "sentences", "evidence", "claimEvidenceIds"].some(key => key in properties && (clean[key] === undefined || Array.isArray(clean[key]) && (clean[key] as unknown[]).length === 0))) return undefined;
       return clean;
     }
     case "ARRAY": {

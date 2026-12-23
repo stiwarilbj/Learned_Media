@@ -22,7 +22,7 @@ import type { AnswerStructure, AnswerPresentation, QuestionInstructionPreference
 import type { BatchSetup } from "@/lib/types";
 import { isBatchSetup } from "@/lib/batch-replay";
 import { createDefaultTopics, DEFAULT_SETTINGS } from "@/lib/demo-data";
-import { ALLOWED_GEMINI_MODELS, DEFAULT_CARD_GENERATION_COUNT, generateFeedFact, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
+import { ALLOWED_GEMINI_MODELS, CARD_PATIENCE_MS, DEFAULT_CARD_GENERATION_COUNT, generateFeedFact, generateLearningResponse, geminiFailureDetails, interpretNaturalSearch, interpretVideoSearch, rankVideoSearchCandidates, testGeminiKey, type RankedVideoSearchResult, type VideoSearchPlan } from "@/lib/gemini";
 import { clearTopicSelections, collapseTopicBranches, flattenTopics, migrateTopicTree, removeTopicTree, selectedLeafCount, selectWeightedTopicPaths, selectionState, toggleTopicSelection, updateTopicTree } from "@/lib/topic-tree";
 import { findTopicById, TOPIC_CATALOG_VERSION, titleCaseTopicLabel } from "@/lib/topic-catalog";
 import { DEFAULT_DIFFICULTY, getTopicLearningProfile, migrateLegacyDifficulty, normalizeDifficulty, normalizeLearningProfile, resetTopicLearningProfiles, recordTopicFeedback } from "@/lib/recommendations";
@@ -2164,7 +2164,7 @@ export default function HomePage() {
   const feedInputsRef = useRef({ topics, settings, apiKey: "" });
   feedInputsRef.current = { topics, settings, apiKey: authRestored && !wikipediaCards && canUseGemini ? apiKey.trim() : "" };
 
-  const writeFact = useCallback(async (path: string[], index: number, rabbitHoleTopic: string | null, signal: AbortSignal) => {
+  const writeFact = useCallback(async (path: string[], index: number, rabbitHoleTopic: string | null, quick: boolean, signal: AbortSignal) => {
     const { settings: cardSettings, apiKey: modelKey } = feedInputsRef.current;
     const request = {
       topic: { path, difficulty: getTopicLearningProfile(learningProfileRef.current, path, normalizeDifficulty(cardSettings.obscurity)).targetDifficulty },
@@ -2173,7 +2173,8 @@ export default function HomePage() {
       avoid: factNoveltySignatures(factMemoryRef.current),
       rabbitHole: rabbitHoleTopic,
       factAngle: selectedFactAngleRef.current,
-      index
+      index,
+      quick
     };
     if (isGitHubPagesRuntime()) {
       const { card } = await generateFeedFact({ ...request, apiKey: modelKey, allowSavedKey: true, sessionId: sessionIdRef.current, signal, onProgress: event => {
@@ -2217,9 +2218,10 @@ export default function HomePage() {
     try {
       await runCardsOneByOne({
         count: detour ? missingTopicDetourSlots(detour).length : DEFAULT_CARD_GENERATION_COUNT,
+        patienceMs: feedInputsRef.current.apiKey ? CARD_PATIENCE_MS : undefined,
         signal: controller.signal,
         topics: limit => detour ? [{ path: detour.topicPath }] : selectWeightedTopicPaths(feedInputsRef.current.topics, limit),
-        write: (topic, position) => writeFact(topic.path, position, detour ? null : rabbitHoleRef.current, controller.signal),
+        write: (topic, position, quick) => writeFact(topic.path, position, detour ? null : rabbitHoleRef.current, quick, controller.signal),
         show: ({ card, sentenceLength }) => {
           const activeDetour = topicDetourRef.current;
           if (!detour) return acceptFact(card, undefined, sentenceLength);
@@ -2237,6 +2239,8 @@ export default function HomePage() {
     } finally {
       if (generationAbortController.current === controller) {
         generationAbortController.current = null;
+        // A run that ends early can leave a card behind that nobody is waiting for.
+        controller.abort();
         setLoading(false);
         if (topicDetourRef.current?.phase === "queued") void startFeedRef.current?.();
       }

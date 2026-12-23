@@ -18,11 +18,19 @@ Cards appear one at a time. The website writes a card, shows it, then starts the
 
 Wikipedia limits how many requests a network can make each minute. When it asks for a pause, the feed says so, waits up to about a minute and carries on. After that, press **Try again**. This also applies to Gemini cards, because each one starts from a Wikipedia passage.
 
-With a Gemini key, cards are written by Gemini from a Wikipedia passage. The website tries `gemini-3.6-flash` first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. It moves to the next model when one reaches its limit, is unavailable or takes longer than about 6 seconds, and tries at most two slow or failing models per card. If Gemini can’t finish a card within about 9 seconds, that card uses an edited excerpt from the Wikipedia article already downloaded. When Gemini was slow, the next cards use excerpts right away, and Gemini is tried again after 45 seconds. Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
+With a Gemini key, Gemini writes cards from a Wikipedia passage on both the website and the Mac app. One card takes one request:
+
+- The first card of a run is an edited Wikipedia excerpt, so reading starts right away.
+- If a Gemini card takes longer than 4 seconds, an excerpt about your next topic appears first. The Gemini card follows when it’s done, so its request isn’t wasted.
+- `gemini-3.6-flash` goes first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. The next model is tried only when one quickly reports a limit or an outage. A card that takes about 9 seconds is abandoned after that one request. An excerpt takes its place, and Gemini rests for 20 seconds. The rest gets longer each time this repeats.
+- A model that reaches its daily limit is left alone for up to an hour at a time, while the others carry on.
+- A passage that an earlier card used isn’t sent again while the article has unused text.
+
+Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
 Without a working key or model, the website and the Mac app edit Wikipedia excerpts on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It picks consecutive sentences that are easy to read from a single paragraph. Then it removes formatting, asides, other names and overly exact dates and figures, splits long sentences, and replaces stiff phrases with everyday ones. The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
-To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Only use Wikipedia for fact cards**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Reloading the page never tests a saved key automatically.
+To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Only use Wikipedia for fact cards**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
 
 ### Run locally
 

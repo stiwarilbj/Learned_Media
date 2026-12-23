@@ -105,8 +105,8 @@ export function buildPrompt(operation: PromptOperation, rules: string[] = [], fi
   const dateRules = datedEvidence ? instructions.evidenceDates : [];
   const acronymRules = datedEvidence ? instructions.acronymWriting : [];
   const task = operation === "singleCard" ? [
-    'Write one card about the assigned topic using only passage p1. Choose a specific detail different from the prior facts. Return status "grounded", title, hook, claim, sentences, claimEvidenceIds and evidence.',
-    'The passage must directly establish the claim and every sentence. Set claimEvidenceIds to ["p1"]. For each sentence include {"sentence":0,"evidenceIds":["p1"]} using its zero-based index. Preserve numbers and avoid unsupported causes.',
+    'Write one card about the assigned topic using only passage p1. Choose a specific detail different from the prior facts. Return status "grounded", title, hook, claim and sentences.',
+    'The passage must directly establish the claim and every sentence. Preserve numbers and avoid unsupported causes.',
     'If the passage is unrelated or insufficient, return only status "needs_evidence". For a repeat use "duplicate". For an unsupported angle use "angle_unavailable".',
     'Optional extras include two short followUpQuestions, chronology.events with exact dates, and up to two named locations. Omit uncertain extras.'
   ] : instructions[operation];

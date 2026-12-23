@@ -4,7 +4,7 @@ Download the repository ZIP, unzip it, open App, and double-click Learned Media.
 
 Choose your topics and press Start learning. No API key is needed: the app downloads the matching Wikipedia article and rewrites a short passage in plainer English, one card at a time. **Learn more** adds another passage from the same article.
 
-For far better results, add a free Gemini key. Open Settings, paste the key, and press Connect Gemini. The AI Studio link is built into the app. Gemini then writes the cards, answers questions and explains terms. If it can’t finish a card, a Wikipedia passage takes its place.
+For far better results, add a free Gemini key. Open Settings, paste the key, and press Connect Gemini. The AI Studio link is built into the app. Gemini then writes the cards, answers questions and explains terms. Each card takes one request. The first card of a run is always a Wikipedia passage, so you can start reading right away. If Gemini is slow or can’t finish a card, a Wikipedia passage takes its place. Opening the app doesn’t use any of your Gemini limit.
 
 Google sign-in is included through Supabase and returns through the app’s learnedmedia:// callback. The dedicated Supabase project is ready; the remaining owner step is to add a Google Cloud OAuth client ID and secret under Authentication > Providers and allow the callback URL learnedmedia://auth/callback.
 

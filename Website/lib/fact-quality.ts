@@ -5,6 +5,7 @@ import { difficultyRequiresInnerSection } from "./recommendations";
 export { difficultyRubric } from "./recommendations";
 import promptInstructions from "./prompt-instructions.json";
 import { SessionCache } from "./session-cache";
+import { hashFactKey } from "./fact-novelty";
 export { isRepeatedFact } from "./fact-novelty";
 import type { FactCard, WikipediaSource } from "./types";
 
@@ -107,12 +108,6 @@ export function factFingerprint(fact: Pick<FactMemory, "title" | "body"> & { cla
 
 export function claimFingerprint(fact: Pick<FactMemory, "title"> & { claim?: string }) {
   return normalizedText(fact.claim ?? fact.title);
-}
-
-export function hashFactKey(value: string) {
-  let hash = 2166136261;
-  for (const character of value) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 export function factAvoidKeys(memories: FactMemory[]): FactAvoidKey[] {

@@ -500,26 +500,42 @@ test('native searches arriving during restart wait for the rebuilt catalog and c
 });
 
 const volcanoArticle={title:'Volcano',url:'https://en.wikipedia.org/wiki/Volcano',canonicalUrl:'https://en.wikipedia.org/wiki/Volcano',extract:Array.from({length:4},(_,i)=>`\n== Part ${i+1} ==\nVolcano ${['Etna','Fuji','Hekla','Pelee'][i]} sends out ash because hot gas pushes the melted rock upward. People built ${['walls','roads','towers','bridges'][i]} near this place after the first eruption.`).join('\n')+'\nVolcano watchers use drones because the slopes are too hot to cross. Volcano maps help towns plan safe routes for buses. Volcano drills prevent panic when the sirens sound at night. Volcano dust helps farmers because it feeds the soil. Volcano tours use small groups to protect the paths. Volcano museums help visitors picture the first eruption.'};
-function nativeWikipediaCards(resolveWikipediaArticle){
- const bundle={performance,window:{}};
- for(const file of ['session-cache.js','wikipedia-cards.js'])runInNewContext(readFileSync(new URL('../../App/Resources/frontend/'+file,import.meta.url),'utf8'),Object.assign(bundle,{LEARNED_MEDIA_DIAGNOSTICS:{recordPerformance(){},performanceDiagnostics:{}}}));
- return bundle.LEARNED_MEDIA_WIKIPEDIA_CARDS({wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,wikipediaBusyMessage(){},resolveWikipediaArticle});
+const cardWriterFiles=['session-cache.js','card-writer.js'].map(file=>readFileSync(new URL('../../App/Resources/frontend/'+file,import.meta.url),'utf8'));
+/** Loads the app's bundled card writer. Everything it needs from the page is listed here. */
+function nativeCardWriterFactory(){
+ const window={},bundle={performance,window,setTimeout,clearTimeout,AbortController,DOMException,Response,TextEncoder,TextDecoder,URL,crypto,fetch(){throw new Error('The app must send requests through its native side.');},LEARNED_MEDIA_DIAGNOSTICS:{recordPerformance(){},performanceDiagnostics:{}}};
+ for(const file of cardWriterFiles)runInNewContext(file,bundle);
+ return bundle.LEARNED_MEDIA_CARD_WRITER;
+}
+function nativeCardWriter(resolveWikipediaArticle){
+ return nativeCardWriterFactory()({wikipedia:{wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,wikipediaBusyMessage(){},resolveWikipediaArticle}});
+}
+const nativeCardWriterAdapter=native.slice(native.indexOf('  const cardWriter = window.LEARNED_MEDIA_CARD_WRITER('),native.indexOf('  const ALLOWED_GEMINI_MODELS ='));
+/** Answers one request as Gemini would, with the sentences of the passage that it was sent. */
+function geminiReply({model,body}){
+ const quote=JSON.parse(JSON.parse(body).contents[0].parts[0].text.split('Wikipedia evidence: ')[1]).data[0].text;
+ const sentences=quote.match(/[^.]+\./g).slice(0,2).map(text=>text.trim());
+ const card={status:'grounded',title:'Volcano',hook:'How a volcano shapes the towns nearby',claim:sentences[0],sentences};
+ return {status:200,retryAfter:'',body:JSON.stringify({modelVersion:model,candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(card)}]}}]})};
 }
 /** Runs the app's own batch code with its native side and screen replaced. */
 function nativeBatch({topics,article,gemini}){
- const calls=[],frames=[],replay={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/batch-replay.js',import.meta.url),'utf8'),replay);
- const state={key:gemini?'fixture':'',geminiStatus:gemini?'connected':'not-configured',workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false},factMemory:[],generationRequestToken:0,rabbitHole:null,started:true};
- const context={state,performance,Set,Map,Promise,Error,Object,Array,setTimeout,window:{setTimeout,clearTimeout},requestAnimationFrame(){},generationToken:0,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
-  batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,wikipediaCards:nativeWikipediaCards(async title=>article(title)),selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
-  factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,repeatedFact:card=>state.cards.some(item=>item.body===card.body),memoryOf:card=>({evidenceKeys:card.evidence.map(item=>'https://en.wikipedia.org/wiki/Volcano|'+item.section+'|'+item.quote.toLowerCase())}),mergeGeminiModelOutcomes(){},completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
+ const calls=[],frames=[],requests=[],replay={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/batch-replay.js',import.meta.url),'utf8'),replay);
+ const novelty={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/fact-novelty.js',import.meta.url),'utf8'),novelty);
+ const state={key:gemini?'fixture-'+Math.random():'',geminiStatus:gemini?'saved':'not-configured',modelChecks:[],workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false},factMemory:[],rabbitHole:null,started:true};
+ const context={state,performance,Set,Map,Promise,Error,Object,Array,Response,DOMException,AbortController,setTimeout,window:{setTimeout,clearTimeout,LEARNED_MEDIA_CARD_WRITER:nativeCardWriterFactory()},requestAnimationFrame(){},generationToken:0,cardRun:null,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
+  batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,factNovelty:novelty.LEARNED_MEDIA_FACT_NOVELTY,wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
+  factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
+  ALLOWED_GEMINI_MODELS:require('../lib/gemini.ts').ALLOWED_GEMINI_MODELS,factFingerprint:card=>card.id,claimMemoryFingerprint:card=>card.claim,
   render(){frames.push({cards:state.cards.length,loading:state.loading});},
-  acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);state.factMemory.push(context.memoryOf(card));return true;},
-  bridge(action,payload){calls.push(action==='wikipediaArticle'?payload.title+(payload.search?' (search)':''):action);const task=Promise.resolve().then(()=>action==='generate'?gemini(payload):article(payload.title,payload.search));task.cancel=()=>{};return task;}};
- runInNewContext(native.slice(native.indexOf('  function geminiReady()'),native.indexOf('  function mergeGeminiModelOutcomes('))+';api={generateBatch};',context);
- return {state,calls,frames,run:()=>context.api.generateBatch(0,7)};
+  acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);state.factMemory.push(context.normalizeMemory(card));return true;},
+  bridge(action,payload){calls.push(action==='wikipediaArticle'?payload.title+(payload.search?' (search)':''):action);if(action==='geminiRequest')requests.push(payload);let cancel;
+   const task=Promise.race([new Promise((_,reject)=>{cancel=()=>reject(new Error('Request canceled.'));}),Promise.resolve().then(()=>action==='geminiRequest'?gemini(payload):article(payload.title,payload.search))]);task.cancel=()=>{calls.push('cancel '+action);cancel();};return task;}};
+ runInNewContext(native.slice(native.indexOf('  function memoryEvidence('),native.indexOf('  const app ='))+nativeCardWriterAdapter+native.slice(native.indexOf('  /** Limits and outages'),native.indexOf('  async function testKey('))+';api={generateBatch};normalizeMemory=normalizeMemory;',context);
+ return {state,calls,frames,requests,run:()=>context.api.generateBatch(0,7)};
 }
 test('the Mac app writes the same Wikipedia cards as the website',()=>{
- const shared=nativeWikipediaCards(),lookup=require('../lib/topic-lookup.ts'),excerpts=require('../lib/wikipedia-excerpts.ts');
+ const shared=nativeCardWriter(),lookup=require('../lib/topic-lookup.ts'),excerpts=require('../lib/wikipedia-excerpts.ts');
  const paths=[];(function visit(nodes,above){for(const node of nodes){const path=[...above,node.label];if(node.children?.length)visit(node.children,path);else paths.push(path);}})(catalog.createCatalogTopics(),[]);
  assert.ok(paths.length>14000);
  for(const path of paths)assert.equal(shared.articleForTopic(path),lookup.articleForTopic(path));
@@ -530,7 +546,7 @@ test('the Mac app starts without a key and shows each Wikipedia card before the 
  await run();
  assert.equal(state.generationError,'');assert.equal(state.cards.length,7);assert.equal(state.loading,false);
  assert.ok(state.cards.every(card=>card.provenance.provider==='wikipedia'));
- assert.equal(calls.includes('generate'),false);
+ assert.equal(calls.includes('geminiRequest'),false);
  const quotes=state.cards.flatMap(card=>card.evidence.map(item=>item.quote));
  assert.equal(new Set(quotes).size,quotes.length,'no sentence appears on two cards');
  for(let count=1;count<=7;count++)assert.ok(frames.some(frame=>frame.cards===count),count+' cards were on screen at some point');
@@ -554,17 +570,51 @@ test('a changed key cancels the open Wikipedia request, and the running batch as
  assert.equal(state.generationError,'');assert.equal(state.cards.length,7);
  assert.ok(calls.every(call=>call==='Volcano'),'a canceled request is repeated, not searched for');
 });
+test('the Mac app asks Gemini for one card at a time and uses every answer',async()=>{
+ let open=0;const {state,requests,frames,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:async request=>{assert.equal(open++,0,'one request at a time');await new Promise(resolve=>setTimeout(resolve,5));open--;return geminiReply(request);}});
+ await run();
+ assert.equal(state.generationError,'');assert.equal(state.cards.length,7);assert.equal(state.geminiStatus,'connected');
+ // The first card is an instant excerpt, so the reader never waits for Gemini to start.
+ assert.equal(state.cards[0].provenance.provider,'wikipedia');
+ const written=state.cards.filter(card=>card.provenance.provider==='gemini').length;
+ assert.ok(written>=3);assert.equal(requests.length,written,'no request is wasted');
+ const passages=requests.map(request=>JSON.parse(request.body).contents[0].parts[0].text.split('Wikipedia evidence: ')[1]);
+ assert.equal(new Set(passages).size,passages.length,'no passage is sent twice');
+ assert.equal(requests[0].model,'gemini-3.6-flash');
+ for(let count=1;count<=7;count++)assert.ok(frames.some(frame=>frame.cards===count),count+' cards were on screen at some point');
+});
 test('the Mac app fills the cards Gemini could not write from Wikipedia',async()=>{
- const partial=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:({topics})=>({cards:[{id:'g1',body:'One. Two.',provenance:{provider:'gemini'}}],slotMappings:[{cardId:'g1',slotId:topics[0].slotId}],modelStatus:'connected'})});await partial.run();
- assert.deepEqual(partial.state.cards.map(card=>card.provenance.provider),['gemini',...Array(6).fill('wikipedia')]);
- const failed=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>{throw new Error('Over the limit.');}});await failed.run();
- assert.equal(failed.state.cards.length,7);assert.equal(failed.state.generationError,'');assert.equal(failed.calls.filter(call=>call==='generate').length,1);
+ const busy=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>({status:503,retryAfter:'',body:'{"error":{"message":"busy"}}'})});await busy.run();
+ assert.equal(busy.state.cards.length,7);assert.equal(busy.state.generationError,'');assert.equal(busy.requests.length,4,'each model is asked once');
+ const rejected=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>({status:400,retryAfter:'',body:'{"error":{"message":"API key not valid. Please pass a valid API key."}}'})});await rejected.run();
+ assert.equal(rejected.state.cards.length,7);assert.equal(rejected.requests.length,1);assert.equal(rejected.state.geminiStatus,'invalid');
+});
+test('a restored key costs no request until the first card, and old facts keep their used passages',()=>{
+ assert.match(native,/function useRestoredNativeKey\(key\) \{[\s\S]{0,220}state\.geminiStatus = "saved";/);
+ assert.equal(native.match(/\btestKey\(/g).length,2,'only the Connect button and Enter test a key');
+ const context={factFingerprint:()=>'f',claimMemoryFingerprint:()=>'c'};
+ runInNewContext(native.slice(native.indexOf('  function memoryEvidence('),native.indexOf('  const app ='))+';api={normalizeMemory};',context);
+ const card={id:'a',title:'T',body:'B',sources:[{url:'https://en.wikipedia.org/wiki/Test#x',canonicalUrl:'https://en.wikipedia.org/wiki/Test'}],evidence:[{sourceIndex:0,quote:'Café walls, built in 1900.',section:'Early life'}]};
+ const expected=clean(require('../lib/fact-quality.ts').rememberFact(card).evidenceKeys);
+ const memory=context.api.normalizeMemory(card);assert.deepEqual(clean(memory.evidenceKeys),expected);
+ assert.deepEqual(clean(context.api.normalizeMemory({...memory,evidenceKeys:['https en wikipedia org wiki test|early life|cafe walls built in 1900']}).evidenceKeys),expected);
+});
+test('connecting the same key again clears an earlier rejection on both sides',async()=>{
+ const order=[],state={key:'same-key',geminiStatus:'invalid',modelChecks:[],geminiConnectionToken:0,modelChecking:false};
+ const context={state,Date,ALLOWED_GEMINI_MODELS:['gemini-3.6-flash'],render(){},showToast(){},clearSessionSearchCaches(){},mergeGeminiModelOutcomes(){},bridge:async action=>{order.push(action);return true;},cardWriter:{testGeminiKey:async key=>{order.push('test '+key);return {status:'connected',models:[],message:'ok'};}}};
+ const start=native.indexOf('  async function testKey(');
+ runInNewContext(native.slice(start,native.indexOf('\n  }\n',start)+5)+';api={testKey};',context);
+ await context.api.testKey();
+ assert.deepEqual(order,['resetGemini','test same-key']);assert.equal(state.geminiStatus,'connected');
+ const swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
+ assert.match(swift,/case "resetGemini":[\s\S]{0,160}await gemini\.reset\(\)/);
+ assert.match(swift,/func reset\(\) async \{[\s\S]{0,120}await scheduler\.reset\(\)/);
 });
 test('Learn more without a key adds another passage from the same Wikipedia article',async()=>{
- const card=clean(nativeWikipediaCards().excerptCard(volcanoArticle,nativeWikipediaCards().excerptChoices(volcanoArticle,'Volcano',2,5,'varied')[0],{path:['Science','Volcano'],target:5,index:0}));
+ const card=clean(nativeCardWriter().excerptCard(volcanoArticle,nativeCardWriter().excerptChoices(volcanoArticle,'Volcano',2,5,'varied')[0],{path:['Science','Volcano'],target:5,index:0}));
  const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);
  const state={workspaceId:'w',keyEditEpoch:0,key:'',cards:[card],errorByCard:{}};
- const context={state,generationToken:0,geminiReady:()=>false,wikipediaCards:nativeWikipediaCards(async()=>volcanoArticle),window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructureRevisions:new Map(),questionInstructionRevisions:new Map(),questionDraftKey:c=>c.id,cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:()=>'k',learningResponseCache:new Map(),render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(){throw new Error('Gemini must not be asked');}};
+ const context={state,generationToken:0,geminiReady:()=>false,cardWriter:nativeCardWriter(async()=>volcanoArticle),window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructureRevisions:new Map(),questionInstructionRevisions:new Map(),questionDraftKey:c=>c.id,cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:()=>'k',learningResponseCache:new Map(),render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(){throw new Error('Gemini must not be asked');}};
  runInNewContext(native.slice(native.indexOf('  const learningTasks=new Map();'),native.indexOf('  function toggleCard('))+';api={learnMore,askQuestion};',context);
  await context.api.learnMore(card.id);
  assert.equal(state.errorByCard[card.id+':learn'],'');assert.equal(card.learnMoreProvider,'wikipedia');assert.ok(card.learnMore.length>40);assert.ok(!card.body.includes(card.learnMore));

@@ -18,7 +18,7 @@
 		</data>
 		<key>Resources/frontend/app.js</key>
 		<data>
-		/qptmttT7zFImXDcvaooAUXIr3U=
+		oWrTKoKS9S4O63wcPaFq69qzPQQ=
 		</data>
 		<key>Resources/frontend/background-work.js</key>
 		<data>
@@ -68,6 +68,10 @@
 		<data>
 		5e7z8CyFsBmqPpwFjXSr7o1M5Tc=
 		</data>
+		<key>Resources/frontend/card-writer.js</key>
+		<data>
+		8yp/moXuHzXsqC3+mypb+JNz7Fc=
+		</data>
 		<key>Resources/frontend/companies-catalog.js</key>
 		<data>
 		KxkEoFjmTKbgundr68TkBSXV6Zk=
@@ -98,7 +102,7 @@
 		</data>
 		<key>Resources/frontend/fact-novelty.js</key>
 		<data>
-		OrLj/Z3ROqbpz4/MnexzefTz2aE=
+		k+Lo1X47FNThYJ3Bb33wnDk7qNM=
 		</data>
 		<key>Resources/frontend/fact-specificity.js</key>
 		<data>
@@ -118,7 +122,7 @@
 		</data>
 		<key>Resources/frontend/index.html</key>
 		<data>
-		lYCYsCM+gdG0F820mbRR8w9ZQoI=
+		2s1/i35BZL1FN2K/iivHO45RGi4=
 		</data>
 		<key>Resources/frontend/latest-snapshot-queue.js</key>
 		<data>
@@ -146,7 +150,7 @@
 		</data>
 		<key>Resources/frontend/release.json</key>
 		<data>
-		8ElwYQ8b4a3/lbor/vqpn/KiOoc=
+		BK03rPnnD4xxZclvRzXqP7MyL8Y=
 		</data>
 		<key>Resources/frontend/session-cache.js</key>
 		<data>
@@ -203,10 +207,6 @@
 		<key>Resources/frontend/war-history-catalog.js</key>
 		<data>
 		R0Rf0SIHPKEz/c4HPeuSP0amers=
-		</data>
-		<key>Resources/frontend/wikipedia-cards.js</key>
-		<data>
-		yOb1rt1zd4dVOifPykO65H0uraA=
 		</data>
 		<key>Resources/frontend/windowed-list.js</key>
 		<data>
@@ -268,7 +268,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			bpoFdFL+WfGcsfAu+Hah66p2g16hHhGOzh67fKCUFXg=
+			I7MFqv2GS/pOoD924GOY4vREs9Bqt/AUxOEjQu8AySg=
 			</data>
 		</dict>
 		<key>Resources/frontend/background-work.js</key>
@@ -355,6 +355,13 @@
 			hBFFcilayprFni2fhPCcS3EyV1JTfXIESJCXrUxFOYA=
 			</data>
 		</dict>
+		<key>Resources/frontend/card-writer.js</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			B8cO1LOhG7AosxlOWE7kVJHjRt3E5oxqsOpfCK3nIvQ=
+			</data>
+		</dict>
 		<key>Resources/frontend/companies-catalog.js</key>
 		<dict>
 			<key>hash2</key>
@@ -408,7 +415,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			ZDoFq1Anrc282ZEe5NDaocie5WoeIu02pi4o4V1uxuM=
+			WH8/EXDM0mIa+Fd0WhVXc+dc6p0fn7687UAyfJAuh/U=
 			</data>
 		</dict>
 		<key>Resources/frontend/fact-specificity.js</key>
@@ -443,7 +450,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			cCopmNP4ws7P4BsSOgfejip4OSyPzfPfwM/N8l7uTPU=
+			0RLMjnt21zzWSD0BDNUAk+pqTIZKnfBLryfqWyBWWdk=
 			</data>
 		</dict>
 		<key>Resources/frontend/latest-snapshot-queue.js</key>
@@ -492,7 +499,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			KPNPoM0q7DmZbw4hMZVhFgUijgg2it3F7vNlj/+7+Co=
+			nHYBkqPyuEF15apU831BvRj7/9H7IZXkCBdQ9Fls0Jo=
 			</data>
 		</dict>
 		<key>Resources/frontend/session-cache.js</key>
@@ -591,13 +598,6 @@
 			<key>hash2</key>
 			<data>
 			8inwrHAkWsVd9K4cq8hax4I2CmR1j9o4RZ+AAiqEXD4=
-			</data>
-		</dict>
-		<key>Resources/frontend/wikipedia-cards.js</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			r/TH3U4YGfBgh2ovbiHvOxC8QU3NiiJx6aIACDF0md0=
 			</data>
 		</dict>
 		<key>Resources/frontend/windowed-list.js</key>

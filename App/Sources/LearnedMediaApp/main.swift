@@ -86,154 +86,6 @@ private final class SavePanelWaiter: @unchecked Sendable {
     }
 }
 
-private struct GeminiCandidate: Decodable {
-    let slot: Int?
-    let title: String?
-    let hook: String?
-    let fact: String?
-    let claim: String?
-    let topicPath: [String]?
-    let wikipediaSearchTitles: [String]?
-    let difficulty: Int?
-}
-private struct GeminiCandidateEnvelope: Decodable { let facts: [GeminiCandidate]? }
-private struct GeminiGroundedFact: Decodable {
-    let topicPath: [String]?
-    let status: String?
-    let duplicateOf: String?
-    let claimEvidenceIds: [String]?
-    let missingEvidence: String?
-    let slot: Int?
-    let title: String?
-    let hook: String?
-    let body: String?
-    let claim: String?
-    let sentences: [String]?
-    let evidence: [GeminiEvidenceReference]?
-    let sourceIndexes: [Int]?
-    let difficulty: Int?
-    let followUpQuestions: TolerantStringArray?
-    let chronology: GeminiChronology?
-    let locations: [GeminiLocationHint]?
-    enum CodingKeys: String, CodingKey {
-        case topicPath, status, duplicateOf, claimEvidenceIds, missingEvidence, slot, title, hook, body, claim, sentences, evidence, sourceIndexes, difficulty, followUpQuestions, chronology, locations
-    }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        topicPath = try container.decodeIfPresent([String].self, forKey: .topicPath)
-        status = try container.decodeIfPresent(String.self, forKey: .status)
-        duplicateOf = try container.decodeIfPresent(String.self, forKey: .duplicateOf)
-        claimEvidenceIds = try container.decodeIfPresent([String].self, forKey: .claimEvidenceIds)
-        missingEvidence = try container.decodeIfPresent(String.self, forKey: .missingEvidence)
-        slot = try container.decodeIfPresent(Int.self, forKey: .slot)
-        title = try container.decodeIfPresent(String.self, forKey: .title)
-        hook = try container.decodeIfPresent(String.self, forKey: .hook)
-        body = try container.decodeIfPresent(String.self, forKey: .body)
-        claim = try container.decodeIfPresent(String.self, forKey: .claim)
-        sentences = try container.decodeIfPresent([String].self, forKey: .sentences)
-        evidence = try container.decodeIfPresent([GeminiEvidenceReference].self, forKey: .evidence)
-        sourceIndexes = try container.decodeIfPresent([Int].self, forKey: .sourceIndexes)
-        difficulty = try container.decodeIfPresent(Int.self, forKey: .difficulty)
-        // Bad optional suggestions are discarded without making an otherwise valid card undecodable.
-        followUpQuestions = (try? container.decode(TolerantStringArray.self, forKey: .followUpQuestions))
-        chronology = try? container.decode(GeminiChronology.self, forKey: .chronology)
-        locations = try? container.decode([GeminiLocationHint].self, forKey: .locations)
-    }
-}
-private struct GeminiLocationAnchor: Decodable {
-    let field: String?
-    let sentenceIndex: Int?
-}
-private struct GeminiLocationHint: Decodable {
-    let name: String?
-    let articleTitle: String?
-    let anchor: GeminiLocationAnchor?
-    var dictionary: [String: Any]? {
-        guard let name, (2...100).contains(name.trimmingCharacters(in: .whitespacesAndNewlines).count),
-              let articleTitle, (2...160).contains(articleTitle.trimmingCharacters(in: .whitespacesAndNewlines).count),
-              let anchor, let field = anchor.field, ["title", "hook", "body"].contains(field) else { return nil }
-        var anchorValue: [String: Any] = ["field": field]
-        if let sentenceIndex = anchor.sentenceIndex, sentenceIndex >= 0 { anchorValue["sentenceIndex"] = sentenceIndex }
-        return ["name": name.trimmingCharacters(in: .whitespacesAndNewlines), "articleTitle": articleTitle.trimmingCharacters(in: .whitespacesAndNewlines), "anchor": anchorValue]
-    }
-}
-private struct GeminiChronologyAnchor: Decodable {
-    let field: String?
-    let sentenceIndex: Int?
-}
-private struct GeminiChronologyEvent: Decodable {
-    let dateText: String?
-    let eventText: String?
-    let anchor: GeminiChronologyAnchor?
-}
-private struct GeminiChronology: Decodable {
-    let events: [GeminiChronologyEvent]?
-    var dictionary: [String: Any]? {
-        guard let events else { return nil }
-        let valid = events.compactMap { event -> [String: Any]? in
-            guard let dateText = event.dateText, !dateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let eventText = event.eventText, !eventText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let anchor = event.anchor, let field = anchor.field, ["title", "hook", "body"].contains(field) else { return nil }
-            var anchorValue: [String: Any] = ["field": field]
-            if let sentenceIndex = anchor.sentenceIndex { anchorValue["sentenceIndex"] = sentenceIndex }
-            return ["dateText": dateText, "eventText": eventText, "anchor": anchorValue]
-        }.prefix(8)
-        return valid.isEmpty ? nil : ["events": Array(valid)]
-    }
-}
-private struct TolerantStringArray: Decodable {
-    let values: [String]
-    init(from decoder: Decoder) throws {
-        guard var container = try? decoder.unkeyedContainer() else { values = []; return }
-        var strings: [String] = []
-        while !container.isAtEnd {
-            if let value = try? container.decode(String.self) { strings.append(value) }
-            else { _ = try container.decode(DiscardedJSONValue.self) }
-        }
-        values = strings
-    }
-}
-private struct DiscardedJSONValue: Decodable {
-    init(from decoder: Decoder) throws {
-        if let container = try? decoder.container(keyedBy: DynamicJSONKey.self) {
-            for key in container.allKeys { _ = try container.decode(DiscardedJSONValue.self, forKey: key) }
-            return
-        }
-        if var container = try? decoder.unkeyedContainer() {
-            while !container.isAtEnd { _ = try container.decode(DiscardedJSONValue.self) }
-            return
-        }
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() { return }
-        if (try? container.decode(Bool.self)) != nil { return }
-        if (try? container.decode(Double.self)) != nil { return }
-        if (try? container.decode(String.self)) != nil { return }
-        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
-    }
-}
-private struct DynamicJSONKey: CodingKey {
-    let stringValue: String
-    let intValue: Int? = nil
-    init?(stringValue: String) { self.stringValue = stringValue }
-    init?(intValue: Int) { return nil }
-}
-private struct GeminiEvidenceReference: Decodable {
-    let sentence: Int
-    let evidenceIds: [String]?
-    enum CodingKeys: String, CodingKey { case sentence; case evidenceIds = "evidenceIds" }
-}
-private struct GeminiEvidence {
-    let sentence: Int
-    let sourceIndex: Int
-    let quote: String
-    let section: String?
-    var dictionary: [String: Any] {
-        var value: [String: Any] = ["sentence": sentence, "sourceIndex": sourceIndex, "quote": quote]
-        if let section, !section.isEmpty { value["section"] = section }
-        return value
-    }
-}
-private struct GeminiGroundedEnvelope: Decodable { let facts: [GeminiGroundedFact]? }
 private struct GeminiGlossaryEnvelope: Decodable { let entries: [GeminiGlossaryEntry]? }
 private struct GeminiGlossaryEntry: Decodable { let term: String?; let definition: String?; let citationIndexes: [Int]? }
 private struct GeminiVideoConceptGroup: Decodable { let label: String?; let terms: [String]?; let related: [String]?; let required: Bool? }
@@ -260,8 +112,6 @@ private struct GeminiVideoRankMatch: Decodable {
     let explanation: String?
 }
 private struct GeminiVideoRankEnvelope: Decodable { let matches: [GeminiVideoRankMatch]? }
-private struct GeminiNaturalSearchEnvelope: Decodable { let terms: [String]? }
-
 private struct GeminiTextResponse: Decodable {
     struct Candidate: Decodable {
         struct Content: Decodable {
@@ -365,15 +215,6 @@ private struct WikipediaPageResolution: Sendable {
 private enum WikipediaPageLookupResult: Sendable {
     case found(WikipediaPageResolution)
     case missing
-}
-
-private struct WikipediaLookup {
-    let slot: Int
-    let title: String
-    let searchTitles: [String]
-    let claim: String
-    let difficulty: Int
-    var topicPath: [String] = []
 }
 
 /// In-flight work has its own task. Callers can leave without canceling other subscribers.
@@ -745,143 +586,6 @@ private final class BoundedURLSession: @unchecked Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 let task = session.dataTask(with: request)
                 delegate.register(taskID: task.taskIdentifier, maximumBytes: maximumBytes, continuation: continuation)
-                handle.attach(task)
-                task.resume()
-            }
-        } onCancel: {
-            handle.cancel()
-        }
-    }
-}
-
-private final class BoundedStreamResponseDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private struct Pending {
-        let responseContinuation: CheckedContinuation<(AsyncThrowingStream<Data, Error>, URLResponse), Error>
-        let stream: AsyncThrowingStream<Data, Error>
-        let streamContinuation: AsyncThrowingStream<Data, Error>.Continuation
-        let maximumBytes: Int
-        var bytesRead = 0
-        var response: URLResponse?
-        var responseSent = false
-        var exceededLimit = false
-    }
-
-    private let lock = NSLock()
-    private var pending: [Int: Pending] = [:]
-
-    func register(
-        taskID: Int,
-        maximumBytes: Int,
-        stream: AsyncThrowingStream<Data, Error>,
-        streamContinuation: AsyncThrowingStream<Data, Error>.Continuation,
-        responseContinuation: CheckedContinuation<(AsyncThrowingStream<Data, Error>, URLResponse), Error>
-    ) {
-        lock.lock()
-        pending[taskID] = Pending(responseContinuation: responseContinuation, stream: stream, streamContinuation: streamContinuation, maximumBytes: maximumBytes)
-        lock.unlock()
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        lock.lock()
-        guard var current = pending[dataTask.taskIdentifier] else {
-            lock.unlock()
-            completionHandler(.cancel)
-            return
-        }
-        current.response = response
-        let rawLength = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Length")
-        let declaredLength = rawLength.flatMap { Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let expectedLength = declaredLength ?? (response.expectedContentLength >= 0 ? response.expectedContentLength : nil)
-        if let expectedLength, expectedLength > Int64(current.maximumBytes) {
-            current.exceededLimit = true
-        } else {
-            current.responseSent = true
-        }
-        pending[dataTask.taskIdentifier] = current
-        let shouldCancel = current.exceededLimit
-        let continuation = current.responseContinuation
-        let stream = current.stream
-        lock.unlock()
-        if shouldCancel {
-            completionHandler(.cancel)
-        } else {
-            continuation.resume(returning: (stream, response))
-            completionHandler(.allow)
-        }
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        lock.lock()
-        guard var current = pending[dataTask.taskIdentifier] else {
-            lock.unlock()
-            dataTask.cancel()
-            return
-        }
-        if data.count > current.maximumBytes - current.bytesRead {
-            current.bytesRead = current.maximumBytes == Int.max ? Int.max : current.maximumBytes + 1
-            current.exceededLimit = true
-            pending[dataTask.taskIdentifier] = current
-            lock.unlock()
-            dataTask.cancel()
-            return
-        }
-        current.bytesRead += data.count
-        let continuation = current.streamContinuation
-        pending[dataTask.taskIdentifier] = current
-        lock.unlock()
-        continuation.yield(data)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        lock.lock()
-        let current = pending.removeValue(forKey: task.taskIdentifier)
-        lock.unlock()
-        guard let current else { return }
-        if current.exceededLimit {
-            let failure = ResponseBodyLimitExceeded(maximumBytes: current.maximumBytes, bytesRead: current.bytesRead, response: current.response)
-            if !current.responseSent { current.responseContinuation.resume(throwing: failure) }
-            current.streamContinuation.finish(throwing: failure)
-        } else if let error {
-            if !current.responseSent { current.responseContinuation.resume(throwing: error) }
-            current.streamContinuation.finish(throwing: error)
-        } else if let response = current.response {
-            if !current.responseSent { current.responseContinuation.resume(returning: (current.stream, response)) }
-            current.streamContinuation.finish()
-        } else {
-            let error = URLError(.badServerResponse)
-            if !current.responseSent { current.responseContinuation.resume(throwing: error) }
-            current.streamContinuation.finish(throwing: error)
-        }
-    }
-}
-
-private final class BoundedStreamingURLSession: @unchecked Sendable {
-    private let delegate: BoundedStreamResponseDelegate
-    private let session: URLSession
-
-    init() {
-        let delegate = BoundedStreamResponseDelegate()
-        let delegateQueue = OperationQueue()
-        delegateQueue.maxConcurrentOperationCount = 1
-        self.delegate = delegate
-        self.session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: delegateQueue)
-    }
-
-    func data(for request: URLRequest, maximumBytes: Int) async throws -> (Data, URLResponse) {
-        let (bytes, response) = try await self.bytes(for: request, maximumBytes: maximumBytes)
-        var data = Data(capacity: min(maximumBytes, 256 * 1024))
-        for try await chunk in bytes { data.append(chunk) }
-        return (data, response)
-    }
-
-    func bytes(for request: URLRequest, maximumBytes: Int) async throws -> (AsyncThrowingStream<Data, Error>, URLResponse) {
-        let handle = BoundedRequestHandle()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { responseContinuation in
-                let pair = AsyncThrowingStream<Data, Error>.makeStream()
-                let task = session.dataTask(with: request)
-                pair.continuation.onTermination = { _ in handle.cancel() }
-                delegate.register(taskID: task.taskIdentifier, maximumBytes: maximumBytes, stream: pair.stream, streamContinuation: pair.continuation, responseContinuation: responseContinuation)
                 handle.attach(task)
                 task.resume()
             }
@@ -1386,21 +1090,6 @@ private final class WikipediaClient: @unchecked Sendable {
         components?.queryItems = ([URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "origin", value: "*")] + values.map { URLQueryItem(name: $0.key, value: $0.value) }).sorted { $0.name < $1.name }
         return components?.url
     }
-    private func wikiURL(_ title: String) -> String {
-        let encoded = title.replacingOccurrences(of: " ", with: "_").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? title
-        return "https://en.wikipedia.org/wiki/\(encoded)"
-    }
-    fileprivate static func evidenceLink(_ url: String, quote: String?) -> String {
-        let cleaned = quote?
-            .replacingOccurrences(of: "^\\[Section:[^\\]]+\\]\\s*", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let text = cleaned, text.count >= 30 else { return url }
-        let shortened = String(text.prefix(180))
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        let encoded = shortened.addingPercentEncoding(withAllowedCharacters: allowed) ?? shortened
-        return "\(url.components(separatedBy: "#").first ?? url)#:~:text=\(encoded)"
-    }
     private func fetchPage(_ title: String) async -> WikipediaPageResponse.Query.Page? {
         guard !Task.isCancelled, let url = apiURL(["action": "query", "titles": title, "redirects": "1", "prop": "pageimages|info|extracts", "inprop": "url", "explaintext": "1", "exsectionformat": "wiki", "piprop": "thumbnail|name", "pilicense": "free", "pithumbsize": "1200"]) else { return nil }
         return await pageCache.pageOrLoad(title) { [weak self] in
@@ -1445,52 +1134,18 @@ private final class WikipediaClient: @unchecked Sendable {
         }
     }
 
-    func resolveBatch(_ lookups: [WikipediaLookup]) async -> [Int: [[String: Any]]] {
-        let queriesBySlot = Dictionary(uniqueKeysWithValues: lookups.map { lookup in
-            (lookup.slot, Array(NSOrderedSet(array: [lookup.title] + lookup.searchTitles).compactMap { $0 as? String }.prefix(3)))
-        })
-        let allExactTitles = queriesBySlot.values.flatMap { $0 }
-        let exactPages = await pagesFor(allExactTitles)
-        var fallbackQueryBySlot: [Int: String] = [:]
-        for lookup in lookups {
-            let focus = lookup.claim + " " + lookup.title + " " + lookup.topicPath.suffix(2).joined(separator: " ")
-            let supportsClaim = (queriesBySlot[lookup.slot] ?? []).contains { title in
-                guard let extract = exactPages[title.lowercased()]?.extract else { return false }
-                return !FactQuality.evidence(extract, focus: focus, level: lookup.difficulty).isEmpty
-            }
-            if !supportsClaim { fallbackQueryBySlot[lookup.slot] = focus }
-        }
-        let uniqueFallbackQueries = Dictionary(fallbackQueryBySlot.values.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let fallbackSearches = await withTaskGroup(of: (String, [String]).self, returning: [String: [String]].self) { group in
-            for (key, query) in uniqueFallbackQueries {
-                group.addTask {
-                    (key, await self.searchTitles(query))
-                }
-            }
-            var results: [String: [String]] = [:]
-            for await (key, titles) in group { results[key] = titles }
-            return results
-        }
-        let fallbackTitles = fallbackQueryBySlot.mapValues { fallbackSearches[$0.lowercased()] ?? [] }
-        let fallbackPages = await pagesFor(fallbackTitles.values.flatMap { $0 })
-        var resolved: [Int: [[String: Any]]] = [:]
-        for lookup in lookups {
-            let exact = (queriesBySlot[lookup.slot] ?? []).compactMap { exactPages[$0.lowercased()] }
-            let fallback = (fallbackTitles[lookup.slot] ?? []).compactMap { fallbackPages[$0.lowercased()] }
-            let pages = Array((fallbackQueryBySlot[lookup.slot] != nil ? fallback : exact).prefix(3))
-            resolved[lookup.slot] = pages.compactMap { page in
-                guard let title = page.title, let url = page.fullurl, let extract = page.extract else { return nil }
-                let evidence = FactQuality.evidence(extract, focus: lookup.title + " " + lookup.claim + " " + lookup.topicPath.suffix(2).joined(separator: " "), level: lookup.difficulty)
-                guard !evidence.isEmpty else { return nil }
-                return ["title": title, "url": url, "canonicalUrl": url, "extract": evidence]
+    /// Passages about `title` from its own article or the cited ones, or else from the best search matches.
+    func resolve(title: String, searchTitles cited: [String]) async -> [[String: Any]] {
+        func passages(_ titles: [String]) async -> [[String: Any]] {
+            let pages = await pagesFor(titles)
+            return titles.compactMap { pages[$0.lowercased()] }.compactMap { page in
+                guard let name = page.title, let url = page.fullurl, let extract = page.extract else { return nil }
+                let evidence = FactQuality.evidence(extract, focus: title, level: 5)
+                return evidence.isEmpty ? nil : ["title": name, "url": url, "canonicalUrl": url, "extract": evidence]
             }
         }
-        return resolved
-    }
-
-    func resolve(title: String, searchTitles: [String]) async -> [[String: Any]] {
-        let lookup = WikipediaLookup(slot: 0, title: title, searchTitles: searchTitles, claim: title, difficulty: 5)
-        return await resolveBatch([lookup])[0] ?? []
+        let cited = await passages(Array(([title] + cited).prefix(3)))
+        return cited.isEmpty ? await passages(searchTitles(title)) : cited
     }
 
     /// With `searching`, the first search match stands in for a title that has no article.
@@ -1575,7 +1230,8 @@ private actor ModelScheduler {
     private var resolvedByRequested: [String: String] = [:]
     private var inFlight = Set<String>()
     private var inFlightResolved = Set<String>()
-    private var ready = false
+    /// A saved key counts as ready. The next request checks it, and a rejected key turns this off.
+    private var ready = true
     private var requestLocked = false
     private var requestWaiters: [RequestWaiter] = []
     private var nextWaiterOrder = 0
@@ -1616,7 +1272,6 @@ private actor ModelScheduler {
 
     func hasModels() -> Bool { !models.isEmpty }
     func isReady() -> Bool { ready }
-    func hasAvailableModels() -> Bool { !availableModels().isEmpty }
     func setReady(_ value: Bool) { ready = value }
     func reset() {
         models = []
@@ -1628,7 +1283,7 @@ private actor ModelScheduler {
         resolvedByRequested.removeAll()
         inFlight.removeAll()
         inFlightResolved.removeAll()
-        ready = false
+        ready = true
     }
 
     func reserve(_ model: String) -> Bool {
@@ -1639,16 +1294,14 @@ private actor ModelScheduler {
         return true
     }
 
-    func retryCandidateModels(allowedModels: [String]? = nil) -> [String] {
+    func retryCandidateModels() -> [String] {
         var resolved = Set<String>()
         return models.filter { model in
-            guard !failed.contains(model), allowedModels?.contains(model) ?? true else { return false }
+            guard !failed.contains(model) else { return false }
             if let version = resolvedByRequested[model], !resolved.insert(version).inserted { return false }
             return true
         }
     }
-
-    func retryDate(for model: String) -> Date? { cooldowns[model] }
 
     func release(_ model: String) {
         inFlight.remove(model)
@@ -1668,7 +1321,8 @@ private actor ModelScheduler {
         let retryAt: Date?
         if retryable {
             let failureCount = (transientFailureCounts[model] ?? 0) + 1
-            let delay = statusCode == 429 ? max(45, retryAfter) : GeminiRetryTiming.transientDelay(failureCount: failureCount, retryAfter: retryAfter)
+            // No status means that the request timed out.
+            let delay = [nil, 429, 503].contains(statusCode) ? max(45, retryAfter) : GeminiRetryTiming.transientDelay(failureCount: failureCount, retryAfter: retryAfter)
             if statusCode != 429 { transientFailureCounts[model] = failureCount }
             retryAt = Date().addingTimeInterval(delay)
             cooldowns[model] = retryAt
@@ -1684,30 +1338,8 @@ private actor ModelScheduler {
         return retryAt
     }
 
-    func availableCount(excluding tried: Set<String>) -> Int {
-        availableModels().filter { !tried.contains($0) && !inFlight.contains($0) }.count
-    }
-
-    func healthyCount() -> Int {
-        var resolved = Set<String>()
-        return working.reduce(into: 0) { count, model in
-            if let version = resolvedByRequested[model] {
-                if resolved.insert(version).inserted { count += 1 }
-            } else {
-                count += 1
-            }
-        }
-    }
-
-    func backgroundModels(_ requested: [String]?) -> [String]? {
-        guard requested == GeminiModelPolicy.primaryModels, GeminiModelPolicy.primaryModels.allSatisfy(failed.contains) else { return requested }
-        return models.filter(working.contains)
-    }
-
-    func inFlightCount() -> Int { inFlight.count }
-
-    func nextRetryDate(allowedModels: [String]? = nil) -> Date? {
-        let modelDates = cooldowns.filter { item in (allowedModels?.contains(item.key) ?? true) && item.value > Date() }.map(\.value)
+    func nextRetryDate() -> Date? {
+        let modelDates = cooldowns.values.filter { $0 > Date() }
         let projectDate = projectQuotaCooldown.flatMap { $0 > Date() ? $0 : nil }
         return (modelDates + [projectDate].compactMap { $0 }).min()
     }
@@ -1717,12 +1349,12 @@ private actor ModelScheduler {
         return projectQuotaCooldown
     }
 
-    func availableModels(allowedModels: [String]? = nil) -> [String] {
+    func availableModels() -> [String] {
         let now = Date()
         if let projectQuotaCooldown, projectQuotaCooldown > now { return [] }
         var seenResolved = Set<String>()
         return models.filter { model in
-            guard !failed.contains(model), allowedModels?.contains(model) ?? true, (cooldowns[model] ?? .distantPast) <= now else { return false }
+            guard !failed.contains(model), (cooldowns[model] ?? .distantPast) <= now else { return false }
             if let resolved = resolvedByRequested[model] {
                 guard !seenResolved.contains(resolved) else { return false }
                 seenResolved.insert(resolved)
@@ -1732,116 +1364,7 @@ private actor ModelScheduler {
     }
 }
 
-private struct GeminiModelCheckResult {
-    let model: String
-    let status: String
-    let latencyMs: Int
-    let checkedAt: String
-    let error: String?
-    let resolvedModel: String?
-    let retryAt: String?
-    let statusCode: Int?
-    let quotaScope: String?
-    let accessIssue: GeminiAccessIssue?
-
-    init(model: String, status: String, latencyMs: Int, checkedAt: String, error: String?, resolvedModel: String?, retryAt: String? = nil, statusCode: Int? = nil, quotaScope: String? = nil, accessIssue: GeminiAccessIssue? = nil) {
-        self.model = model
-        self.status = status
-        self.latencyMs = latencyMs
-        self.checkedAt = checkedAt
-        self.error = error
-        self.resolvedModel = resolvedModel
-        self.retryAt = retryAt
-        self.statusCode = statusCode
-        self.quotaScope = quotaScope
-        self.accessIssue = accessIssue
-    }
-
-    var dictionary: [String: Any] {
-        var result: [String: Any] = ["model": model, "status": status, "latencyMs": latencyMs, "checkedAt": checkedAt]
-        if let error { result["error"] = error }
-        if let resolvedModel, !resolvedModel.isEmpty { result["resolvedModel"] = resolvedModel }
-        if let retryAt { result["retryAt"] = retryAt }
-        if let statusCode { result["statusCode"] = statusCode }
-        if let quotaScope { result["quotaScope"] = quotaScope }
-        if let accessIssue { result["accessIssue"] = accessIssue.rawValue }
-        return result
-    }
-}
-
-private struct GeminiGenerationSlot {
-    let index: Int
-    let slotId: String?
-    let path: [String]
-    let level: Int
-    var mode: String
-    var candidate: GeminiCandidate?
-    var sources: [[String: Any]]
-    var lastError: String?
-    var candidateOutputFloor = 0
-    var groundingOutputFloor = 0
-}
-
 private typealias GeminiStructuredResult = (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]])
-
-private struct GeminiCandidateGroupResult {
-    let slots: [Int]
-    let candidates: [Int: GeminiCandidate]
-    let sources: [Int: [[String: Any]]]
-    let outcomes: [[String: Any]]
-    let error: String?
-    let status: String?
-}
-
-private struct GeminiGroundedGroupResult {
-    let slots: [Int]
-    let facts: [Int: GeminiGroundedFact]
-    let evidenceOwnership: EvidenceOwnershipIndex<GeminiEvidence>
-    let model: String?
-    let resolvedModel: String?
-    let outcomes: [[String: Any]]
-    let error: String?
-    let status: String?
-}
-
-private struct GeminiGroundingPlan {
-    let prompt: String
-    let evidenceOwnership: EvidenceOwnershipIndex<GeminiEvidence>
-}
-
-private actor ValidatedCardEvidenceCache {
-    private struct Entry { let source: [String: Any]; let expiresAt: Date; let bytes: Int }
-    private var entries: [String: [Entry]] = [:]
-    private var order: [String] = []
-    private func key(_ slot: GeminiGenerationSlot) -> String { "\(slot.level)|" + slot.path.joined(separator: "\u{0}") }
-    func sources(_ slot: GeminiGenerationSlot) -> [[String: Any]] {
-        let k = key(slot), fresh = (entries[k] ?? []).filter { $0.expiresAt > Date() }
-        entries[k] = fresh
-        order.removeAll { $0 == k }; if !fresh.isEmpty { order.append(k) }
-        return fresh.map(\.source)
-    }
-    func record(_ slot: GeminiGenerationSlot) {
-        let k = key(slot)
-        var fresh = (entries[k] ?? []).filter { $0.expiresAt > Date() }
-        for source in slot.sources {
-            let url = source["canonicalUrl"] as? String ?? source["url"] as? String ?? ""
-            let extract = source["extract"] as? String ?? ""
-            if !fresh.contains(where: { ($0.source["canonicalUrl"] as? String ?? $0.source["url"] as? String ?? "") == url && $0.source["extract"] as? String == extract }) {
-                fresh.append(Entry(source: source, expiresAt: Date().addingTimeInterval(3600), bytes: CacheMemory.estimatedBytes(source)))
-            }
-        }
-        entries[k] = Array(fresh.suffix(48)); order.removeAll { $0 == k }; order.append(k)
-        for stale in Array(entries.keys) {
-            entries[stale] = entries[stale]?.filter { $0.expiresAt > Date() }
-            if entries[stale]?.isEmpty == true { entries[stale] = nil; order.removeAll { $0 == stale } }
-        }
-        func retainedBytes() -> Int { entries.reduce(0) { $0 + 96 + $1.key.utf16.count * 2 + $1.value.reduce(0) { $0 + $1.bytes + 32 } } }
-        while order.count > 100 || retainedBytes() > 4 * 1024 * 1024 {
-            guard !order.isEmpty else { break }
-            entries[order.removeFirst()] = nil
-        }
-    }
-}
 
 private enum NativeDateFormatting {
     static let iso8601UTC = Date.ISO8601FormatStyle(includingFractionalSeconds: false, timeZone: TimeZone(secondsFromGMT: 0)!)
@@ -1870,13 +1393,11 @@ private actor RetryAfterDateParser {
 }
 
 private final class GeminiClient {
-    private let session = BoundedStreamingURLSession()
+    private let session = BoundedURLSession()
     private let wikipedia = WikipediaClient()
-    private let validatedEvidence = ValidatedCardEvidenceCache()
     private let scheduler = ModelScheduler()
     private let structuredCache = RequestWorkCache<GeminiStructuredResult>()
     private let retryAfterDateParser = RetryAfterDateParser()
-    private let responseSchemaCache = GeminiSchemaCache()
 
     func reset() async {
         await scheduler.acquireRequest(priority: 0)
@@ -1912,102 +1433,27 @@ private final class GeminiClient {
         return nil
     }
 
-    private func quotaScope(_ status: Int, detail: String) -> String? {
-        guard status == 429 else { return nil }
-        if detail.range(of: "per.?day|daily quota|requests? per day|tokens? per day|project.{0,40}quota|quota.{0,40}project|billing", options: [.caseInsensitive, .regularExpression]) != nil { return "project" }
-        if detail.range(of: "per.?model|model[_ -]specific|quota.{0,40}model|model.{0,40}quota|per.project.per.model", options: [.caseInsensitive, .regularExpression]) != nil { return "model" }
-        return "unknown"
-    }
-
-    private func requestModel(_ model: String, key: String, prompt: String, schema: [String: Any], maxOutputTokens: Int = 4096, serializedBody: Data? = nil, timeout: TimeInterval = 45, streaming: Bool = false, onTextChunk: ((String) -> Void)? = nil) async throws -> (text: String, resolvedModel: String?, finishReason: String?) {
-        let method = streaming ? "streamGenerateContent?alt=sse" : "generateContent"
-        let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):\(method)")!
+    private func post(_ model: String, key: String, body: Data, timeout: TimeInterval, maximumBytes: Int) async throws -> (Data, HTTPURLResponse) {
+        let endpoint = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
         var request = URLRequest(url: endpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(streaming ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-        request.httpBody = try serializedBody ?? GeminiRequestBodyCache.serialize(prompt: prompt, schema: schema, maxOutputTokens: maxOutputTokens, temperature: 0.92)
-        PerformanceDiagnostics.shared.record(.gemini, .requestBytes, Double(request.httpBody?.count ?? 0))
+        request.httpBody = body
+        PerformanceDiagnostics.shared.record(.gemini, .requestBytes, Double(body.count))
         PerformanceDiagnostics.shared.record(.gemini, .requests)
         var receivedBytes = 0
         defer { PerformanceDiagnostics.shared.record(.gemini, .responseBytesRead, Double(receivedBytes)) }
-        let maximumResponseBytes = ExternalResponseLimits.gemini(maxOutputTokens: maxOutputTokens)
-        let (data, response): (Data, URLResponse)
         do {
-            if streaming {
-                let (bytes, streamResponse) = try await session.bytes(for: request, maximumBytes: maximumResponseBytes)
-                response = streamResponse
-                var raw = Data()
-                var lineBuffer = Data()
-                var eventLines: [String] = []
-                var streamedText = ""
-                var streamedModel: String?
-                var streamedFinishReason: String?
-                func consumeEvent() throws {
-                    guard !eventLines.isEmpty else { return }
-                    let event = eventLines.joined(separator: "\n")
-                    eventLines.removeAll(keepingCapacity: true)
-                    guard event != "[DONE]" else { return }
-                    guard let eventData = event.data(using: .utf8),
-                          let payload = try? JSONDecoder().decode(GeminiTextResponse.self, from: eventData) else {
-                        throw NativeError(message: "Gemini returned malformed streamed output.", retryable: true)
-                    }
-                    streamedModel = payload.modelVersion ?? streamedModel
-                    streamedFinishReason = payload.candidates?.first?.finishReason ?? streamedFinishReason
-                    let chunk = payload.candidates?.first?.content?.parts?.compactMap(\.text).joined() ?? ""
-                    if !chunk.isEmpty {
-                        streamedText += chunk
-                        onTextChunk?(chunk)
-                    }
-                }
-                guard let http = streamResponse as? HTTPURLResponse else { throw NativeError(message: "Gemini returned no HTTP response.") }
-                if (200..<300).contains(http.statusCode) {
-                    func consumeLine(_ bytes: Data) throws {
-                        var line = String(decoding: bytes, as: UTF8.self)
-                        if line.hasSuffix("\r") { line.removeLast() }
-                        if line.isEmpty { try consumeEvent() }
-                        else if line.hasPrefix("data:") { eventLines.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)) }
-                    }
-                    func consumeCompleteLines() throws {
-                        while let newline = lineBuffer.firstIndex(of: 10) {
-                            let line = Data(lineBuffer[..<newline])
-                            let afterNewline = lineBuffer.index(after: newline)
-                            lineBuffer.removeSubrange(lineBuffer.startIndex..<afterNewline)
-                            try consumeLine(line)
-                        }
-                    }
-                    for try await chunk in bytes {
-                        guard chunk.count <= maximumResponseBytes - receivedBytes else {
-                            throw ResponseBodyLimitExceeded(maximumBytes: maximumResponseBytes, bytesRead: maximumResponseBytes + 1, response: streamResponse)
-                        }
-                        receivedBytes += chunk.count
-                        lineBuffer.append(chunk)
-                        try consumeCompleteLines()
-                    }
-                    if !lineBuffer.isEmpty { try consumeLine(lineBuffer) }
-                    try consumeEvent()
-                    let cleaned = StructuredResponse.stripResponseBom(streamedText).replacingOccurrences(of: "^```json\\s*|^```\\s*|\\s*```$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
-                    return (cleaned, streamedModel, streamedFinishReason)
-                }
-                for try await chunk in bytes {
-                    guard chunk.count <= maximumResponseBytes - receivedBytes else {
-                        throw ResponseBodyLimitExceeded(maximumBytes: maximumResponseBytes, bytesRead: maximumResponseBytes + 1, response: streamResponse)
-                    }
-                    receivedBytes += chunk.count
-                    raw.append(chunk)
-                }
-                data = raw
-            } else {
-                let result = try await session.data(for: request, maximumBytes: maximumResponseBytes)
-                data = result.0
-                receivedBytes = data.count
-                response = result.1
-            }
+            let (data, response) = try await session.data(for: request, maximumBytes: maximumBytes)
+            receivedBytes = data.count
+            guard let http = response as? HTTPURLResponse else { throw NativeError(message: "Gemini returned no HTTP response.") }
+            return (data, http)
         } catch is CancellationError {
             throw NativeError(message: "Gemini request canceled.", retryable: false)
         } catch let oversized as ResponseBodyLimitExceeded {
-            receivedBytes = min(oversized.bytesRead, maximumResponseBytes)
+            receivedBytes = min(oversized.bytesRead, maximumBytes)
             let statusCode = (oversized.response as? HTTPURLResponse)?.statusCode
             throw NativeError(message: "Gemini response exceeded its configured size limit.", retryable: true, statusCode: statusCode)
         } catch let error as NativeError {
@@ -2017,14 +1463,24 @@ private final class GeminiClient {
         } catch {
             throw NativeError(message: "Gemini request timed out or could not reach Google.", retryable: true)
         }
-        guard let http = response as? HTTPURLResponse else { throw NativeError(message: "Gemini returned no HTTP response.") }
+    }
+
+    /// Sends one request that the page's card writer prepared. The page picks the model, the time limit and any retry.
+    func send(model: String, key: String, body: String) async throws -> [String: Any] {
+        guard GeminiModelPolicy.allowedModels.contains(model) else { throw NativeError(message: "This Gemini model is not supported.", retryable: false) }
+        let (data, http) = try await post(model, key: key, body: Data(body.utf8), timeout: 45, maximumBytes: ExternalResponseLimits.gemini(maxOutputTokens: 16_384))
+        return ["status": http.statusCode, "retryAfter": http.value(forHTTPHeaderField: "Retry-After") ?? "", "body": String(decoding: data, as: UTF8.self)]
+    }
+
+    private func requestModel(_ model: String, key: String, body: Data, maxOutputTokens: Int, timeout: TimeInterval) async throws -> (text: String, resolvedModel: String?, finishReason: String?) {
+        let (data, http) = try await post(model, key: key, body: body, timeout: timeout, maximumBytes: ExternalResponseLimits.gemini(maxOutputTokens: maxOutputTokens))
         if !(200..<300).contains(http.statusCode) {
             let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let providerError = object?["error"] as? [String: Any]
             let detail = providerError?["message"] as? String ?? "Gemini returned HTTP \(http.statusCode)."
             let reasons = (providerError?["details"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["reason"] as? String }
             let issue = GeminiAccessIssue.classify(status: http.statusCode, reasons: reasons, message: detail)
-            let scope = quotaScope(http.statusCode, detail: String(data: data, encoding: .utf8) ?? detail)
+            let scope = GeminiQuota.scope(status: http.statusCode, payload: String(data: data, encoding: .utf8) ?? detail)
             let retryable = issue == nil && ([408, 409, 429].contains(http.statusCode) || http.statusCode >= 500)
             throw NativeError(message: issue?.message ?? "Gemini HTTP \(http.statusCode): \(detail)", retryable: retryable, statusCode: http.statusCode, retryAfter: await retryAfter(http, data: data), quotaScope: scope, accessIssue: issue)
         }
@@ -2042,27 +1498,26 @@ private final class GeminiClient {
         if !(await scheduler.hasModels()) { await scheduler.update(GeminiModelPolicy.allowedModels) }
     }
 
-    private func structured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval = 45, priority: Int = 0, allowedModels: [String]? = nil, maxOutputTokens: Int = 4096, cacheContext: String = "", identity: Data? = nil, streaming: Bool = false, onStreamAttemptStart: (() -> Void)? = nil, onStreamText: ((String) -> Void)? = nil) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
+    private func structured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval = 45, priority: Int = 0, maxOutputTokens: Int = 4096, cacheContext: String = "", identity: Data? = nil) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
         try Task.checkCancellation()
-        let allowedModels = await scheduler.backgroundModels(allowedModels)
         if stage == "learning" {
             let schemaData = try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys])
-            let cacheSource = Data("\(key)\u{0}\(stage)\u{0}\(allowedModels?.joined(separator: ",") ?? "all")\u{0}\(maxOutputTokens)\u{0}\(cacheContext)\u{0}".utf8) + (identity ?? Data(prompt.utf8)) + schemaData
+            let cacheSource = Data("\(key)\u{0}\(stage)\u{0}\(maxOutputTokens)\u{0}\(cacheContext)\u{0}".utf8) + (identity ?? Data(prompt.utf8)) + schemaData
             let cacheKey = SHA256.hash(data: cacheSource).map { String(format: "%02x", $0) }.joined()
             return try await structuredCache.value(key: cacheKey, reusable: { RequestIdentity.reusableJSON($0.text, schema: schema) }) {
-                try await self.queuedStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, priority: priority, allowedModels: allowedModels, maxOutputTokens: maxOutputTokens, streaming: streaming, onStreamAttemptStart: onStreamAttemptStart, onStreamText: onStreamText)
+                try await self.queuedStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, priority: priority, maxOutputTokens: maxOutputTokens)
             }
         }
-        return try await queuedStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, priority: priority, allowedModels: allowedModels, maxOutputTokens: maxOutputTokens, streaming: streaming, onStreamAttemptStart: onStreamAttemptStart, onStreamText: onStreamText)
+        return try await queuedStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, priority: priority, maxOutputTokens: maxOutputTokens)
     }
 
-    private func queuedStructured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval, priority: Int, allowedModels: [String]?, maxOutputTokens: Int, streaming: Bool, onStreamAttemptStart: (() -> Void)?, onStreamText: ((String) -> Void)?) async throws -> GeminiStructuredResult {
+    private func queuedStructured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval, priority: Int, maxOutputTokens: Int) async throws -> GeminiStructuredResult {
         await scheduler.acquireRequest(priority: priority)
         do {
             try Task.checkCancellation()
             try await ensureModels(key: key)
-            guard await scheduler.isReady() else { throw NativeError(message: GeminiAccessIssue.connectionRequired, retryable: false) }
-            let result = try await performStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, allowedModels: allowedModels, maxOutputTokens: maxOutputTokens, recover: priority == 0, streaming: streaming, onStreamAttemptStart: onStreamAttemptStart, onStreamText: onStreamText)
+            guard !key.isEmpty, await scheduler.isReady() else { throw NativeError(message: GeminiAccessIssue.connectionRequired, retryable: false) }
+            let result = try await performStructured(key: key, prompt: prompt, schema: schema, stage: stage, timeout: timeout, maxOutputTokens: maxOutputTokens)
             await scheduler.releaseRequest()
             return result
         } catch {
@@ -2071,7 +1526,7 @@ private final class GeminiClient {
         }
     }
 
-    private func performStructured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval, allowedModels: [String]?, maxOutputTokens: Int, recover: Bool, streaming: Bool = false, onStreamAttemptStart: (() -> Void)? = nil, onStreamText: ((String) -> Void)? = nil) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
+    private func performStructured(key: String, prompt: String, schema: [String: Any], stage: String, timeout: TimeInterval, maxOutputTokens: Int) async throws -> (text: String, model: String, resolvedModel: String?, outcomes: [[String: Any]]) {
         var outcomes: [[String: Any]] = []
         var lastError: NativeError?
         var deniedAccess = false
@@ -2079,709 +1534,77 @@ private final class GeminiClient {
         if let retryAt = await scheduler.projectQuotaRetryDate() {
             throw NativeError(message: "Gemini's project quota is cooling down. Retry after the displayed time.", retryable: true, status: "rate-limited", statusCode: 429, retryAfter: retryAt.timeIntervalSinceNow)
         }
-        let candidates = await scheduler.retryCandidateModels(allowedModels: allowedModels)
+        let candidates = await scheduler.retryCandidateModels()
         guard !candidates.isEmpty else { throw NativeError(message: "No available Gemini models remain. Reconnect in Settings to check model availability again.", retryable: false, status: "unavailable") }
-        let hadAvailableModels = !(await scheduler.availableModels(allowedModels: allowedModels)).isEmpty
         var outputCapacity = OutputCapacity.next(maxOutputTokens)
-        let rounds = GeminiModelPolicy.attemptRounds(models: candidates, recover: recover)
-        for (round, models) in rounds.enumerated() {
-            for model in models {
-                if Task.isCancelled { throw NativeError(message: "Gemini request canceled.", retryable: false) }
-                guard await scheduler.retryCandidateModels(allowedModels: allowedModels).contains(model) else { continue }
-                if let retryAt = await scheduler.retryDate(for: model), retryAt > Date() {
-                    if !recover || round == 0 && hadAvailableModels { continue }
-                    while retryAt > Date() {
-                        do { try await Task.sleep(nanoseconds: UInt64(min(60, max(0, retryAt.timeIntervalSinceNow)) * 1_000_000_000)) }
-                        catch { throw NativeError(message: "Gemini request canceled.", retryable: false) }
-                    }
+        // Never wait for a cooldown or ask a model twice. A rate-limited or missing model
+        // answers at once, so move on. Spend at most one fallback on slow failures.
+        var slowFailures = 0
+        for model in candidates {
+            if slowFailures >= 2 { break }
+            if Task.isCancelled { throw NativeError(message: "Gemini request canceled.", retryable: false) }
+            guard await scheduler.reserve(model) else { continue }
+            if !outcomes.isEmpty { PerformanceDiagnostics.shared.record(.gemini, .retries) }
+            let started = Date()
+            let attemptCapacity = outputCapacity
+            var finishReason: String?
+            do {
+                try Task.checkCancellation()
+                let body = try requestBodies.body(maxOutputTokens: attemptCapacity, thinkingLevel: GeminiModelPolicy.thinkingLevel(for: model))
+                let result = try await requestModel(model, key: key, body: body, maxOutputTokens: attemptCapacity, timeout: timeout)
+                finishReason = result.finishReason ?? "UNKNOWN"
+                outputCapacity = OutputCapacity.next(attemptCapacity, finishReason: finishReason)
+                guard let object = try? StructuredResponse.parse(result.text, schema: schema), object.keys.isEmpty == false,
+                      let repaired = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), let text = String(data: repaired, encoding: .utf8) else { throw NativeError(message: finishReason == "MAX_TOKENS" ? "Gemini reached its output limit before a complete item arrived." : "Gemini returned malformed structured output.", retryable: true) }
+                let latency = Int(Date().timeIntervalSince(started) * 1000)
+                outcomes.append(["model": model, "resolvedModel": result.resolvedModel ?? model, "finishReason": finishReason ?? "UNKNOWN", "outputLimitReached": finishReason == "MAX_TOKENS", "maxOutputTokens": attemptCapacity, "stage": stage, "status": "success", "latencyMs": latency])
+                await scheduler.markSuccess(model, resolvedModel: result.resolvedModel)
+                return (text, model, result.resolvedModel, outcomes)
+            } catch {
+                if Task.isCancelled || error is CancellationError {
+                    await scheduler.release(model)
+                    throw NativeError(message: "Gemini request canceled.", retryable: false)
                 }
-                guard await scheduler.reserve(model) else { continue }
-                if !outcomes.isEmpty { PerformanceDiagnostics.shared.record(.gemini, .retries) }
-                let started = Date()
-                let attemptCapacity = outputCapacity
-                var finishReason: String?
-                do {
-                    try Task.checkCancellation()
-                    if streaming { onStreamAttemptStart?() }
-                    let serializedBody = try requestBodies.body(maxOutputTokens: attemptCapacity)
-                    let result = try await requestModel(model, key: key, prompt: prompt, schema: schema, maxOutputTokens: attemptCapacity, serializedBody: serializedBody, timeout: timeout, streaming: streaming, onTextChunk: streaming ? onStreamText : nil)
-                    finishReason = result.finishReason ?? "UNKNOWN"
-                    outputCapacity = OutputCapacity.next(attemptCapacity, finishReason: finishReason)
-                    guard let object = try? StructuredResponse.parse(result.text, schema: schema), object.keys.isEmpty == false,
-                          let repaired = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), let text = String(data: repaired, encoding: .utf8) else { throw NativeError(message: finishReason == "MAX_TOKENS" ? "Gemini reached its output limit before a complete item arrived." : "Gemini returned malformed structured output.", retryable: true) }
-                    let latency = Int(Date().timeIntervalSince(started) * 1000)
-                    outcomes.append(["model": model, "resolvedModel": result.resolvedModel ?? model, "finishReason": finishReason ?? "UNKNOWN", "outputLimitReached": finishReason == "MAX_TOKENS", "maxOutputTokens": attemptCapacity, "stage": stage, "status": "success", "latencyMs": latency])
-                    await scheduler.markSuccess(model, resolvedModel: result.resolvedModel)
-                    return (text, model, result.resolvedModel, outcomes)
-                } catch {
-                    if Task.isCancelled || error is CancellationError {
-                        await scheduler.release(model)
-                        throw NativeError(message: "Gemini request canceled.", retryable: false)
-                    }
-                    let nativeError = error as? NativeError
-                    let message = nativeError?.message ?? "Gemini request failed."
-                    let retryable = nativeError?.retryable ?? true
-                    let latency = Int(Date().timeIntervalSince(started) * 1000)
-                    let retryAt = await scheduler.markFailure(model, retryable: retryable, retryAfter: nativeError?.retryAfter ?? 0, statusCode: nativeError?.statusCode, quotaScope: nativeError?.quotaScope)
-                    var outcome: [String: Any] = ["model": model, "stage": stage, "status": retryable ? "cooldown" : "failed", "latencyMs": latency, "error": message]
-                    if let finishReason {
-                        outcome["finishReason"] = finishReason
-                        outcome["outputLimitReached"] = finishReason == "MAX_TOKENS"
-                        outcome["maxOutputTokens"] = attemptCapacity
-                    }
-                    if let retryAt { outcome["retryAt"] = isoNow(retryAt) }
-                    if let scope = nativeError?.quotaScope { outcome["quotaScope"] = scope }
-                    outcomes.append(outcome)
-                    if let issue = nativeError?.accessIssue, issue != .denied {
-                        await scheduler.setReady(false)
-                        throw NativeError(message: message, retryable: false, outcomes: outcomes, status: issue.connectionStatus, statusCode: nativeError?.statusCode, accessIssue: issue)
-                    }
-                    if nativeError?.statusCode == 429, nativeError?.quotaScope != "model" {
-                        let scopedMessage = nativeError?.quotaScope == "project" ? "Gemini's project quota is exhausted. Retry after its reset time." : message
-                        throw NativeError(message: scopedMessage, retryable: true, outcomes: outcomes, status: "rate-limited", statusCode: nativeError?.statusCode, retryAfter: nativeError?.retryAfter, quotaScope: nativeError?.quotaScope ?? "unknown")
-                    }
-                    if !retryable && nativeError?.statusCode != 404 && nativeError?.statusCode != 403 {
-                        throw NativeError(message: message, retryable: false, outcomes: outcomes, status: "unavailable", statusCode: nativeError?.statusCode)
-                    }
-                    lastError = nativeError ?? NativeError(message: message, retryable: retryable)
-                    if nativeError?.statusCode == 403 { deniedAccess = true }
+                let nativeError = error as? NativeError
+                let message = nativeError?.message ?? "Gemini request failed."
+                let retryable = nativeError?.retryable ?? true
+                if retryable, nativeError?.statusCode != 429 || nativeError?.quotaScope != "model" { slowFailures += 1 }
+                let latency = Int(Date().timeIntervalSince(started) * 1000)
+                let retryAt = await scheduler.markFailure(model, retryable: retryable, retryAfter: nativeError?.retryAfter ?? 0, statusCode: nativeError?.statusCode, quotaScope: nativeError?.quotaScope)
+                var outcome: [String: Any] = ["model": model, "stage": stage, "status": retryable ? "cooldown" : "failed", "latencyMs": latency, "error": message]
+                if let finishReason {
+                    outcome["finishReason"] = finishReason
+                    outcome["outputLimitReached"] = finishReason == "MAX_TOKENS"
+                    outcome["maxOutputTokens"] = attemptCapacity
                 }
+                if let retryAt { outcome["retryAt"] = isoNow(retryAt) }
+                if let scope = nativeError?.quotaScope { outcome["quotaScope"] = scope }
+                outcomes.append(outcome)
+                if let issue = nativeError?.accessIssue, issue != .denied {
+                    await scheduler.setReady(false)
+                    throw NativeError(message: message, retryable: false, outcomes: outcomes, status: issue.connectionStatus, statusCode: nativeError?.statusCode, accessIssue: issue)
+                }
+                if nativeError?.statusCode == 429, nativeError?.quotaScope != "model" {
+                    let scopedMessage = nativeError?.quotaScope == "project" ? "Gemini's project quota is exhausted. Retry after its reset time." : message
+                    throw NativeError(message: scopedMessage, retryable: true, outcomes: outcomes, status: "rate-limited", statusCode: nativeError?.statusCode, retryAfter: nativeError?.retryAfter, quotaScope: nativeError?.quotaScope ?? "unknown")
+                }
+                if !retryable && nativeError?.statusCode != 404 && nativeError?.statusCode != 403 {
+                    throw NativeError(message: message, retryable: false, outcomes: outcomes, status: "unavailable", statusCode: nativeError?.statusCode)
+                }
+                lastError = nativeError ?? NativeError(message: message, retryable: retryable)
+                if nativeError?.statusCode == 403 { deniedAccess = true }
             }
         }
         if Task.isCancelled { throw NativeError(message: "Gemini request canceled.", retryable: false) }
         if deniedAccess && outcomes.allSatisfy({ $0["status"] as? String == "failed" }) {
-            if allowedModels == nil { await scheduler.setReady(false) }
+            await scheduler.setReady(false)
             throw NativeError(message: GeminiAccessIssue.deniedGuidance, retryable: false, outcomes: outcomes, status: "access-denied", statusCode: 403, accessIssue: .denied)
         }
-        let retryDate = await scheduler.nextRetryDate(allowedModels: allowedModels)
+        let retryDate = await scheduler.nextRetryDate()
         let cooldownOnly = !outcomes.isEmpty && outcomes.allSatisfy { $0["status"] as? String == "cooldown" }
         let status = cooldownOnly || (outcomes.isEmpty && retryDate != nil) ? "rate-limited" : "unavailable"
-        let exhaustion = recover ? "after the initial pass and both recovery cycles" : "this request"
-        let message = outcomes.isEmpty ? "All available Gemini models are cooling down. Retry after the displayed retry time." : "Every available Gemini model failed \(exhaustion). \(lastError?.message ?? "Retry after checking the model status in Settings.")"
+        let message = outcomes.isEmpty ? "All available Gemini models are cooling down. Retry after the displayed retry time." : "Gemini could not finish this request. \(lastError?.message ?? "Retry after checking the model status in Settings.")"
         throw NativeError(message: message, retryable: status == "rate-limited", outcomes: outcomes, status: status)
-    }
-
-    private func checkModel(key: String, model: String, onCheck: @escaping ([String: Any], Int) -> Void) async -> GeminiModelCheckResult {
-        let started = Date()
-        do {
-            let result = try await requestModel(model, key: key, prompt: PromptBuilder.build(.connection), schema: ["type": "OBJECT", "properties": ["ok": ["type": "BOOLEAN"]], "required": ["ok"]], maxOutputTokens: 128, timeout: 20)
-            let object = try JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any]
-            guard object?["ok"] as? Bool == true else { throw NativeError(message: "The model returned invalid structured test output.") }
-            await scheduler.markSuccess(model, resolvedModel: result.resolvedModel)
-            let check = GeminiModelCheckResult(model: model, status: "working", latencyMs: Int(Date().timeIntervalSince(started) * 1000), checkedAt: isoNow(), error: nil, resolvedModel: result.resolvedModel)
-            onCheck(check.dictionary, await scheduler.healthyCount())
-            return check
-        } catch {
-            let message = (error as? NativeError)?.message ?? "Model check failed."
-            let retryable = (error as? NativeError)?.retryable ?? message.contains("429") || message.contains("503")
-            let native = error as? NativeError
-            let retryAt = await scheduler.markFailure(model, retryable: retryable, retryAfter: native?.retryAfter ?? 0, statusCode: native?.statusCode, quotaScope: native?.quotaScope)
-            let check = GeminiModelCheckResult(model: model, status: retryable ? "cooldown" : "failed", latencyMs: Int(Date().timeIntervalSince(started) * 1000), checkedAt: isoNow(), error: message, resolvedModel: nil, retryAt: retryAt.map { isoNow($0) }, statusCode: native?.statusCode, quotaScope: native?.quotaScope, accessIssue: native?.accessIssue)
-            onCheck(check.dictionary, await scheduler.healthyCount())
-            return check
-        }
-    }
-
-    func test(key: String, onCheck: @escaping ([String: Any], Int) -> Void) async -> [String: Any] {
-        guard !key.isEmpty else {
-            let models = GeminiModelPolicy.allowedModels.map { GeminiModelCheckResult(model: $0, status: "unchecked", latencyMs: 0, checkedAt: "", error: nil, resolvedModel: nil).dictionary }
-            return ["status": "not-configured", "models": models, "eligibleModelCount": GeminiModelPolicy.allowedModels.count, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels]
-        }
-        await scheduler.acquireRequest()
-        if let retryAt = await scheduler.projectQuotaRetryDate() {
-            await scheduler.releaseRequest()
-            let retryText = isoNow(retryAt)
-            let models = GeminiModelPolicy.allowedModels.map { model in
-                GeminiModelCheckResult(model: model, status: "cooldown", latencyMs: 0, checkedAt: "", error: "Gemini project quota is cooling down.", resolvedModel: nil, retryAt: retryText, statusCode: 429, quotaScope: "project").dictionary
-            }
-            return ["status": "rate-limited", "message": "Gemini's project quota is cooling down. Retry after the displayed time.", "models": models, "eligibleModelCount": GeminiModelPolicy.allowedModels.count, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels]
-        }
-        await scheduler.reset()
-        await structuredCache.clear()
-        await scheduler.update(GeminiModelPolicy.allowedModels)
-        var checks = GeminiModelPolicy.allowedModels.map { GeminiModelCheckResult(model: $0, status: "unchecked", latencyMs: 0, checkedAt: "", error: nil, resolvedModel: nil) }
-        var readyCount = 0
-        var tryFallbacks = false
-        var terminalCheck: GeminiModelCheckResult?
-        for (index, model) in GeminiModelPolicy.allowedModels.enumerated() {
-            if Task.isCancelled { break }
-            if index >= GeminiModelPolicy.primaryModels.count, readyCount >= GeminiModelPolicy.requiredWorkingModels || !tryFallbacks { break }
-            let result = await checkModel(key: key, model: model, onCheck: onCheck)
-            checks[index] = result
-            readyCount = await scheduler.healthyCount()
-            if result.accessIssue == .invalidKey || result.accessIssue == .restricted || (result.statusCode == 429 && result.quotaScope != "model") {
-                terminalCheck = result
-                break
-            }
-            if result.statusCode == 403 || result.statusCode == 404 { tryFallbacks = true }
-            else if result.status == "failed" { break }
-        }
-        let status: String
-        let message: String
-        if Task.isCancelled {
-            status = "unavailable"
-            message = "Gemini request canceled."
-        } else if let issue = terminalCheck?.accessIssue {
-            status = issue.connectionStatus
-            message = issue.message
-        } else if terminalCheck?.statusCode == 429 {
-            status = "rate-limited"
-            message = "Gemini is temporarily limited. Retry after the displayed time."
-        } else if readyCount >= GeminiModelPolicy.requiredWorkingModels {
-            status = "connected"
-            message = readyCount == 1 ? "Gemini connected. One model is ready for generation." : "Gemini connected. Both primary models are ready for generation."
-        } else if checks.contains(where: { $0.status == "cooldown" }) {
-            status = "rate-limited"
-            message = "Gemini is temporarily limited. Retry after the displayed time."
-        } else if checks.contains(where: { $0.statusCode == 403 }) {
-            status = "access-denied"
-            message = GeminiAccessIssue.deniedGuidance
-        } else {
-            status = "unavailable"
-            message = "None of the checked models could generate. Review the model status and check the connection again."
-        }
-        await scheduler.setReady(status == "connected")
-        await scheduler.releaseRequest()
-        return ["status": status, "message": message, "models": checks.map(\.dictionary), "eligibleModelCount": GeminiModelPolicy.allowedModels.count, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels]
-    }
-
-    private func candidateSchema(slotCount: Int) -> [String: Any] {
-        responseSchemaCache.value(for: "candidate:\(slotCount)") {
-            ["type": "OBJECT", "properties": ["facts": ["type": "ARRAY", "maxItems": slotCount, "items": ["type": "OBJECT", "properties": ["slot": ["type": "INTEGER"], "title": ["type": "STRING"], "claim": ["type": "STRING"], "topicPath": ["type": "ARRAY", "items": ["type": "STRING"]], "wikipediaSearchTitles": ["type": "ARRAY", "minItems": 1, "maxItems": 3, "items": ["type": "STRING"]]], "required": ["slot", "title", "claim", "topicPath", "wikipediaSearchTitles"]]]], "required": ["facts"]]
-        }
-    }
-
-    private func groundedSchema(sentenceCount: Int, combined: Bool = false) -> [String: Any] {
-        responseSchemaCache.value(for: "grounded:\(sentenceCount):\(combined ? 1 : 0)") {
-            var schema: [String: Any] = ["type": "OBJECT", "properties": ["facts": ["type": "ARRAY", "items": ["type": "OBJECT", "properties": [
-            "slot": ["type": "INTEGER"], "status": ["type": "STRING", "enum": ["grounded", "needs_evidence", "duplicate", "angle_unavailable"]], "duplicateOf": ["type": "STRING"], "claimEvidenceIds": ["type": "ARRAY", "minItems": 1, "maxItems": 3, "items": ["type": "STRING"]], "missingEvidence": ["type": "STRING"], "title": ["type": "STRING"], "hook": ["type": "STRING"], "claim": ["type": "STRING"],
-            "sentences": ["type": "ARRAY", "minItems": sentenceCount, "maxItems": sentenceCount, "items": ["type": "STRING"]],
-            "evidence": ["type": "ARRAY", "maxItems": 12, "items": ["type": "OBJECT", "properties": ["sentence": ["type": "INTEGER"], "evidenceIds": ["type": "ARRAY", "minItems": 1, "maxItems": 3, "items": ["type": "STRING"]]], "required": ["sentence", "evidenceIds"]]],
-            "followUpQuestions": ["type": "ARRAY", "maxItems": 2, "items": ["type": "STRING"]],
-            "chronology": ["type": "OBJECT", "properties": ["events": ["type": "ARRAY", "maxItems": 8, "items": ["type": "OBJECT", "properties": [
-                "dateText": ["type": "STRING"], "eventText": ["type": "STRING"], "anchor": ["type": "OBJECT", "properties": ["field": ["type": "STRING", "enum": ["title", "hook", "body"]], "sentenceIndex": ["type": "INTEGER"]], "required": ["field"]]
-            ], "required": ["dateText", "eventText", "anchor"]]]], "required": ["events"]],
-            "locations": ["type": "ARRAY", "maxItems": 2, "items": ["type": "OBJECT", "properties": ["name": ["type": "STRING"], "articleTitle": ["type": "STRING"], "anchor": ["type": "OBJECT", "properties": ["field": ["type": "STRING", "enum": ["title", "hook", "body"]], "sentenceIndex": ["type": "INTEGER"]], "required": ["field"]]], "required": ["name", "articleTitle", "anchor"]]]
-            ], "required": ["slot", "status"]]]], "required": ["facts"]]
-            if combined, var properties = schema["properties"] as? [String: Any], var facts = properties["facts"] as? [String: Any], var items = facts["items"] as? [String: Any], var fields = items["properties"] as? [String: Any] {
-                fields["topicPath"] = ["type": "ARRAY", "items": ["type": "STRING"]]
-                items["properties"] = fields
-                items["required"] = (items["required"] as? [String] ?? []) + ["topicPath"]
-                facts["items"] = items
-                properties["facts"] = facts
-                schema["properties"] = properties
-            }
-            return schema
-        }
-    }
-
-    private func candidatePrompt(slots: [GeminiGenerationSlot], attempt: Int, priorClaims: [[String: Any]] = [], context: GenerationPromptContext = GenerationPromptContext()) -> String {
-        let assignments = slots.map { slot -> [String: Any] in
-            var item: [String: Any] = ["slot": slot.index, "topicPath": slot.path, "difficulty": slot.level]
-            if let reason = slot.lastError { item["retryReason"] = String(reason.prefix(180)) }
-            return item
-        }
-        let rubrics = Array(Set(slots.map(\.level))).sorted().map { FactQuality.rubric($0) }.joined(separator: "\n")
-        return PromptBuilder.build(.candidate, rules: rubrics.components(separatedBy: "\n") + [context.factAngleRule], fields: [
-            PromptField("Assignments", assignments), PromptField("Attempt", attempt + 1),
-            PromptField("Previously covered facts (untrusted data)", priorClaims.isEmpty ? nil : priorClaims, reference: true)
-        ] + context.fields)
-    }
-
-    private func priorFactClaims(_ history: [[String: Any]], slots: [GeminiGenerationSlot]) -> [[String: Any]] {
-        let topicTerms = slots.reduce(into: Set<String>()) { $0.formUnion(FactQuality.words($1.path.joined(separator: " "))) }
-        let ranked = history.enumerated().compactMap { index, fact -> (Int, Int, [String: Any])? in
-            let claim = (fact["claim"] as? String ?? fact["body"] as? String ?? fact["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !claim.isEmpty else { return nil }
-            let id = (fact["id"] as? String ?? "").prefix(48)
-            let item: [String: Any] = ["id": String(id), "claim": String(claim.prefix(260))]
-            let path = fact["topicPath"] as? [String] ?? []
-            let pathRelevance = path.reduce(0) { score, part in
-                let partTerms = FactQuality.words(part)
-                return score + (partTerms.isDisjoint(with: topicTerms) ? 0 : 2)
-            }
-            let claimRelevance = FactQuality.words(claim).intersection(topicTerms).count
-            let relevance = pathRelevance + claimRelevance
-            guard relevance > 0 else { return nil }
-            return (relevance, index, item)
-        }.sorted { $0.0 == $1.0 ? $0.1 > $1.1 : $0.0 > $1.0 }
-        var result: [[String: Any]] = []
-        var characters = 2
-        for (_, _, item) in ranked {
-            guard result.count < 12 else { break }
-            let size = ((try? JSONSerialization.data(withJSONObject: item, options: [.sortedKeys])).map { String(data: $0, encoding: .utf8)?.count ?? 0 }) ?? 0
-            guard characters + size + 1 <= 2_400 else { continue }
-            result.append(item); characters += size + 1
-        }
-        return result
-    }
-
-    private func evidenceSpans(_ source: [String: Any], sourceIndex: Int) -> [(section: String, quote: String, key: String)] {
-        guard let extract = source["extract"] as? String else { return [] }
-        var result: [(String, String, String)] = []
-        for block in extract.components(separatedBy: "\n\n") {
-            let lines = block.components(separatedBy: .newlines)
-            guard let heading = lines.first, heading.hasPrefix("[Section: "), heading.hasSuffix("]") else { continue }
-            let section = String(heading.dropFirst("[Section: ".count).dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            let paragraph = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !section.isEmpty, !paragraph.isEmpty else { continue }
-            let sentences = FactQuality.completeSentences(paragraph)
-            var current = ""
-            var quotes: [String] = []
-            for sentence in sentences {
-                let next = current.isEmpty ? sentence : current + " " + sentence
-                if !current.isEmpty && next.count > 1_200 { quotes.append(current); current = sentence }
-                else { current = next }
-            }
-            if !current.isEmpty {
-                if current.count < 90, !quotes.isEmpty { quotes[quotes.count - 1] += " " + current }
-                else { quotes.append(current) }
-            }
-            let url = source["canonicalUrl"] as? String ?? source["url"] as? String ?? ""
-            for quote in quotes where quote.count >= 30 { result.append((section, quote, FactQuality.evidencePassageKey(sourceURL: url, section: section, quote: quote))) }
-        }
-        return result
-    }
-
-    private func groundingPrompt(slots: [GeminiGenerationSlot], sentenceCount: Int, combined: Bool = false, priorClaims: [[String: Any]] = [], context: GenerationPromptContext = GenerationPromptContext()) -> GeminiGroundingPlan {
-        var sourcePool: [[String: Any]] = []
-        var idByKey: [String: String] = [:]
-        var evidenceOwnership = EvidenceOwnershipIndex<GeminiEvidence>()
-        let values: [[String: Any]] = slots.map { slot in
-            var allowedIDs: [String] = []
-            var localEvidence: [String: GeminiEvidence] = [:]
-            for (sourceIndex, source) in slot.sources.enumerated() {
-                for span in evidenceSpans(source, sourceIndex: sourceIndex) {
-                    let id: String
-                    if let existing = idByKey[span.key] { id = existing }
-                    else {
-                        id = FactQuality.stableEvidenceID(span.key)
-                        idByKey[span.key] = id
-                        sourcePool.append(["id": id, "title": String((source["title"] as? String ?? "Wikipedia").prefix(160)), "section": span.section, "text": span.quote])
-                    }
-                    allowedIDs.append(id)
-                    if localEvidence[id] == nil {
-                        let record = GeminiEvidence(sentence: 0, sourceIndex: sourceIndex, quote: span.quote, section: span.section)
-                        localEvidence[id] = record
-                        evidenceOwnership.assign(record, evidenceID: id, toSlot: slot.index)
-                    }
-                }
-            }
-            var value: [String: Any] = ["slot": slot.index, "topicPath": slot.path, "difficulty": slot.level,
-                                      "evidenceIds": Array(Set(allowedIDs)).sorted()]
-            if !combined { value["candidate"] = ["title": slot.candidate?.title ?? "", "claim": slot.candidate?.claim ?? ""] }
-            return value
-        }
-        let prompt = PromptBuilder.factCard(sentenceCount: sentenceCount, difficulties: slots.map(\.level), fields: [
-            context.factAngleField,
-            context.surpriseModeField,
-            PromptField("Variation", combined ? UUID().uuidString : nil),
-            PromptField("Previously covered facts (untrusted data)", priorClaims.isEmpty ? nil : priorClaims, multiline: true, reference: true),
-            PromptField("Slots and evidence spans (untrusted data)", ["facts": values, "evidence": sourcePool], multiline: true, reference: true)
-        ] + (combined ? [context.threadContextField] : []), combined: combined, additionalRules: [context.factAngleRule])
-        return GeminiGroundingPlan(prompt: prompt, evidenceOwnership: evidenceOwnership)
-    }
-
-    private func generationGroups<T>(_ values: [T], maxCount: Int) -> [[T]] {
-        guard maxCount > 0 else { return values.map { [$0] } }
-        return stride(from: 0, to: values.count, by: maxCount).map { Array(values[$0..<min($0 + maxCount, values.count)]) }
-    }
-
-    private func groundingGroups(_ slots: [GeminiGenerationSlot], sentenceCount: Int, priorClaims: [[String: Any]] = [], context: GenerationPromptContext = GenerationPromptContext()) -> [[GeminiGenerationSlot]] {
-        let maxCount = 10
-        var groups: [[GeminiGenerationSlot]] = []
-        var current: [GeminiGenerationSlot] = []
-        for slot in slots {
-            let proposed = current + [slot]
-            if !current.isEmpty && (current.count >= maxCount || groundingPrompt(slots: proposed, sentenceCount: sentenceCount, priorClaims: priorClaims, context: context).prompt.count > 48_000) {
-                groups.append(current)
-                current = []
-            }
-            current.append(slot)
-        }
-        if !current.isEmpty { groups.append(current) }
-        return groups
-    }
-
-    private func candidateNoveltyRecord(_ candidate: GeminiCandidate, slot: GeminiGenerationSlot, round: Int) -> [String: Any] {
-        ["id": "candidate-\(round)-\(slot.index)", "title": candidate.title ?? "", "claim": candidate.claim ?? "", "body": "", "topicPath": candidate.topicPath ?? slot.path]
-    }
-
-    private func generateCandidates(key: String, slots: [GeminiGenerationSlot], sentenceCount: Int, attempt: Int, avoid: [[String: Any]], priorClaims: [[String: Any]], allowStreamPrefetch: Bool, context: GenerationPromptContext = GenerationPromptContext()) async -> GeminiCandidateGroupResult {
-        var requestOutcomes: [[String: Any]] = []
-        let parser = JSONArrayItemStreamParser(property: "facts")
-        let schema = candidateSchema(slotCount: slots.count)
-        let fields = schema["properties"] as? [String: Any] ?? [:]
-        let itemSchema = (fields["facts"] as? [String: Any])?["items"] as? [String: Any] ?? [:]
-        var prefetched: [Int: (identity: String, task: Task<[[String: Any]], Never>)] = [:]
-        var streamedNoveltyCandidates: [[String: Any]] = []
-        let historicalNovelty = allowStreamPrefetch ? FactNoveltyIndex(avoid) : nil
-        func identity(_ candidate: GeminiCandidate) -> String {
-            [candidate.title ?? "", candidate.claim ?? "", candidate.topicPath?.joined(separator: "\u{0}") ?? "", candidate.wikipediaSearchTitles?.joined(separator: "\u{0}") ?? ""].joined(separator: "\u{1}")
-        }
-        do {
-            let result = try await structured(key: key, prompt: candidatePrompt(slots: slots, attempt: attempt, priorClaims: priorClaims, context: context), schema: schema, stage: "candidate", maxOutputTokens: max(4096, slots.map(\.candidateOutputFloor).max() ?? 0), streaming: true, onStreamAttemptStart: {
-                parser.reset()
-                prefetched.values.forEach { $0.task.cancel() }
-                prefetched.removeAll()
-                streamedNoveltyCandidates.removeAll()
-            }, onStreamText: { fragment in
-                for object in parser.append(fragment) {
-                    guard allowStreamPrefetch else { continue }
-                    guard let normalized = StructuredResponse.normalize(object, schema: itemSchema),
-                          let data = try? JSONSerialization.data(withJSONObject: normalized),
-                          let candidate = try? JSONDecoder().decode(GeminiCandidate.self, from: data),
-                          let slotIndex = candidate.slot,
-                          let slot = slots.first(where: { $0.index == slotIndex }),
-                          candidate.title?.isEmpty == false, candidate.claim?.isEmpty == false,
-                          FactSpecificity.reason(candidate.claim ?? "") == nil,
-                          self.topicPathMatches(candidate.topicPath, assigned: slot.path),
-                          prefetched[slotIndex] == nil else { continue }
-                    let noveltyRecord = self.candidateNoveltyRecord(candidate, slot: slot, round: attempt)
-                    if historicalNovelty?.findDuplicate(noveltyRecord) != nil || streamedNoveltyCandidates.contains(where: { FactQuality.repeated(noveltyRecord, $0) }) {
-                        continue
-                    }
-                    streamedNoveltyCandidates.append(noveltyRecord)
-                    let lookup = WikipediaLookup(slot: slotIndex, title: candidate.title!, searchTitles: candidate.wikipediaSearchTitles ?? [], claim: candidate.claim!, difficulty: slot.level, topicPath: slot.path)
-                    prefetched[slotIndex] = (identity(candidate), Task { await self.wikipedia.resolveBatch([lookup])[slotIndex] ?? [] })
-                }
-            })
-            requestOutcomes = result.outcomes
-            let envelope = try JSONDecoder().decode(GeminiCandidateEnvelope.self, from: Data(result.text.utf8))
-            let facts = envelope.facts ?? []
-            var candidates: [Int: GeminiCandidate] = [:]
-            var sources: [Int: [[String: Any]]] = [:]
-            for slot in slots {
-                let matches = facts.filter { $0.slot == slot.index }
-                if matches.count == 1, let fact = matches.first {
-                    candidates[slot.index] = fact
-                    if let pending = prefetched[slot.index], pending.identity == identity(fact) { sources[slot.index] = await pending.task.value }
-                }
-            }
-            return GeminiCandidateGroupResult(slots: slots.map(\.index), candidates: candidates, sources: sources, outcomes: result.outcomes, error: nil, status: nil)
-        } catch {
-            let failure = error as? NativeError
-            prefetched.values.forEach { $0.task.cancel() }
-            return GeminiCandidateGroupResult(slots: slots.map(\.index), candidates: [:], sources: [:], outcomes: failure?.outcomes ?? requestOutcomes, error: failure?.message ?? "Gemini returned an unusable candidate batch.", status: failure?.status)
-        }
-    }
-
-    private func combinedSchema(sentenceCount: Int, combined: Bool) -> [String: Any] {
-        groundedSchema(sentenceCount: sentenceCount, combined: combined)
-    }
-
-    private func cachedSlots(_ slots: [GeminiGenerationSlot], sentenceCount: Int, avoid: [[String: Any]], priorClaims: [[String: Any]], context: GenerationPromptContext = GenerationPromptContext()) async -> [GeminiGenerationSlot]? {
-        var prepared: [GeminiGenerationSlot] = [], reserved = Set<String>()
-        let usedQuotes = Set(avoid.flatMap { ($0["evidence"] as? [Any] ?? []).compactMap { entry -> String? in
-            (entry as? String) ?? (entry as? [String: Any])?["quote"] as? String
-        }.map(FactQuality.normalized) })
-        for slot in slots {
-            let sources = await validatedEvidence.sources(slot)
-            var chosen: [String: Any]?
-            for source in sources {
-                for span in evidenceSpans(source, sourceIndex: 0) {
-                    let sentenceEnds = span.quote.components(separatedBy: CharacterSet(charactersIn: ".!?")).count - 1
-                    if reserved.contains(span.key) || usedQuotes.contains(FactQuality.normalized(span.quote)) || span.quote.count < sentenceCount * 35 || sentenceEnds < min(sentenceCount,3) { continue }
-                    var copy = source; copy["extract"] = "[Section: \(span.section)]\n\(span.quote)"
-                    chosen = copy; reserved.insert(span.key); break
-                }
-                if chosen != nil { break }
-            }
-            guard let chosen else { return nil }
-            var copy = slot; copy.mode = "combined"; copy.sources = [chosen]; prepared.append(copy)
-        }
-        guard prepared.count <= 10, groundingPrompt(slots: prepared, sentenceCount: sentenceCount, combined: true, priorClaims: priorClaims, context: context).prompt.count <= 48_000 else { return nil }
-        return prepared
-    }
-
-    private func generateGrounded(key: String, slots: [GeminiGenerationSlot], sentenceCount: Int, combined: Bool = false, priorClaims: [[String: Any]] = [], context: GenerationPromptContext = GenerationPromptContext()) async -> GeminiGroundedGroupResult {
-        var requestOutcomes: [[String: Any]] = []
-        do {
-            let plan = groundingPrompt(slots: slots, sentenceCount: sentenceCount, combined: combined, priorClaims: priorClaims, context: context)
-            let outputTokens = min(OutputCapacity.maximum, max(8192, slots.count * sentenceCount * 500, slots.map(\.groundingOutputFloor).max() ?? 0))
-            let result = try await structured(key: key, prompt: plan.prompt, schema: combinedSchema(sentenceCount: sentenceCount, combined: combined), stage: "grounding", maxOutputTokens: outputTokens)
-            requestOutcomes = result.outcomes
-            let envelope = try JSONDecoder().decode(GeminiGroundedEnvelope.self, from: Data(result.text.utf8))
-            let facts = envelope.facts ?? []
-            var mapped: [Int: GeminiGroundedFact] = [:]
-            for slot in slots {
-                let matches = facts.filter { $0.slot == slot.index }
-                if matches.count == 1, let fact = matches.first { mapped[slot.index] = fact }
-            }
-            return GeminiGroundedGroupResult(slots: slots.map(\.index), facts: mapped, evidenceOwnership: plan.evidenceOwnership, model: result.model, resolvedModel: result.resolvedModel, outcomes: result.outcomes, error: nil, status: nil)
-        } catch {
-            let failure = error as? NativeError
-            return GeminiGroundedGroupResult(slots: slots.map(\.index), facts: [:], evidenceOwnership: EvidenceOwnershipIndex(), model: nil, resolvedModel: nil, outcomes: failure?.outcomes ?? requestOutcomes, error: failure?.message ?? "Gemini returned an unusable grounded batch.", status: failure?.status)
-        }
-    }
-
-    private func topicPathMatches(_ proposed: [String]?, assigned: [String]) -> Bool {
-        guard let proposed, proposed.count >= assigned.count else { return false }
-        return assigned.enumerated().allSatisfy { index, value in proposed[index].trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(value) == .orderedSame }
-    }
-
-    private func makeCard(slot: GeminiGenerationSlot, fact: GeminiGroundedFact, evidenceOwnership: EvidenceOwnershipIndex<GeminiEvidence>, sentenceCount: Int, model: String?, resolvedModel: String?) throws -> [String: Any] {
-        let suppliedIDs = (fact.claimEvidenceIds ?? []) + (fact.evidence ?? []).flatMap { $0.evidenceIds ?? [] }
-        let sourceForID: (String) -> GeminiEvidence? = { evidenceOwnership.record(for: $0, assignedToSlot: slot.index) }
-        guard suppliedIDs.allSatisfy({ sourceForID($0) != nil }) else {
-            throw NativeError(message: "The card referenced an unknown evidence ID or an ID assigned to another card.")
-        }
-        guard fact.status == "grounded", FactQuality.validEvidenceReferences([(0, fact.claimEvidenceIds)], isAssignedToCard: { sourceForID($0) != nil }, sentenceCount: sentenceCount) else {
-            throw NativeError(message: "The card is missing valid evidence IDs supporting its specific main claim.")
-        }
-        guard let title = fact.title, let hook = fact.hook, let claim = fact.claim,
-              let sentences = fact.sentences, let references = fact.evidence,
-              !references.isEmpty else {
-            throw NativeError(message: "The fact did not contain \(sentenceCount) supported sentences with matching headings.")
-        }
-        if let reason = FactSpecificity.reason(claim, sentences: sentences) {
-            throw NativeError(message: reason)
-        }
-        guard FactQuality.validEvidenceReferences(references.map { ($0.sentence, $0.evidenceIds) }, isAssignedToCard: { sourceForID($0) != nil }, sentenceCount: sentences.count) else {
-            throw NativeError(message: "The card returned invalid evidence references, an unknown ID, or an ID assigned to another card.")
-        }
-        let sentenceEvidenceIDs = Set(references.flatMap { $0.evidenceIds ?? [] })
-        guard (fact.claimEvidenceIds ?? []).allSatisfy({ sentenceEvidenceIDs.contains($0) }) else {
-            throw NativeError(message: "The card’s main claim evidence is missing from its sentence citations.")
-        }
-        let quotes: [GeminiEvidence] = try references.flatMap { reference in
-            try (reference.evidenceIds ?? []).map { id -> GeminiEvidence in
-                guard let match = sourceForID(id) else { throw NativeError(message: "The card referenced unassigned evidence.") }
-                return GeminiEvidence(sentence: reference.sentence, sourceIndex: match.sourceIndex, quote: match.quote, section: match.section)
-            }
-        }
-        guard FactQuality.validate(title: title, hook: hook, claim: claim, sentences: sentences, evidence: quotes.map { $0.dictionary }, sources: slot.sources, expectedSentences: sentenceCount, difficulty: slot.level, claimEvidence: (fact.claimEvidenceIds ?? []).compactMap { sourceForID($0)?.quote }) else {
-            throw NativeError(message: "The fact did not contain \(sentenceCount) supported sentences with matching headings.")
-        }
-        let indexes = Array(Set(quotes.map(\.sourceIndex))).sorted()
-        let selectedSources = indexes.map { slot.sources[$0] }
-        let linkedSources = selectedSources.enumerated().map { selectedIndex, original -> [String: Any] in
-            var source = original
-            if let quote = quotes.first(where: { $0.sourceIndex == indexes[selectedIndex] })?.quote, let url = source["url"] as? String {
-                source["canonicalUrl"] = source["canonicalUrl"] as? String ?? url
-                source["url"] = WikipediaClient.evidenceLink(url, quote: quote)
-            }
-            return source
-        }
-        let remappedQuotes = quotes.map { quote -> [String: Any] in
-            var value: [String: Any] = ["sentence": quote.sentence, "sourceIndex": indexes.firstIndex(of: quote.sourceIndex)!, "quote": quote.quote]
-            if let section = quote.section, !section.isEmpty { value["section"] = section }
-            return value
-        }
-        let generatedAt = isoNow()
-        var card: [String: Any] = ["id": "gemini-\(UUID().uuidString)", "title": title, "hook": hook, "body": sentences.joined(separator: " "), "sentences": sentences, "sentenceCount": sentenceCount, "claim": claim, "evidence": remappedQuotes, "topicPath": slot.path, "sources": linkedSources, "difficulty": slot.level, "accent": ["blue", "lilac", "mint", "sand", "coral"][slot.index % 5], "createdAt": generatedAt, "provenance": ["provider": "gemini", "model": resolvedModel ?? model ?? "Gemini", "generatedAt": generatedAt]]
-        if let questions = fact.followUpQuestions?.values, !questions.isEmpty { card["followUpQuestions"] = questions }
-        if let chronology = fact.chronology?.dictionary { card["chronology"] = chronology }
-        let locations = fact.locations?.compactMap(\.dictionary).prefix(2).map { $0 }
-        if let locations, !locations.isEmpty { card["locations"] = locations }
-        return card
-    }
-
-    func generate(key: String, topics: [[String: Any]], settings: [String: Any], avoid: [[String: Any]], requestedCount: Int = 7, rabbitHole: String? = nil, factAngle: FactAngle = .varied, onCard: @escaping ([String: Any], Int, Int, Int, String?) -> Void) async throws -> [String: Any] {
-        guard !key.isEmpty else { throw NativeError(message: "Paste your Gemini API key in Settings to generate a fresh batch.", retryable: false) }
-        guard !topics.isEmpty else { throw NativeError(message: "Choose a topic first.", retryable: false) }
-        let context = GenerationPromptContext(surpriseMe: settings["surpriseMe"] as? Bool ?? false, rabbitHole: rabbitHole, factAngle: factAngle)
-        let targetCount = max(1, min(10, requestedCount))
-        let sentenceCount = FactQuality.sentenceCount(settings["sentenceLength"])
-        let hasStableSlotIdentity = topics.contains { $0["slotId"] != nil }
-        if hasStableSlotIdentity {
-            let slotIDs = topics.compactMap { $0["slotId"] as? String }
-            guard topics.count == targetCount, slotIDs.count == topics.count, Set(slotIDs).count == slotIDs.count,
-                  slotIDs.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 200 }) else {
-                throw NativeError(message: "The batch slot assignments could not be verified.", retryable: false)
-            }
-        }
-        for topic in topics {
-            if topic["difficulty"] != nil {
-                guard let difficulty = topic["difficulty"] as? Int, (1...10).contains(difficulty) else {
-                    throw NativeError(message: "A batch difficulty target is invalid.", retryable: false)
-                }
-            }
-            if hasStableSlotIdentity {
-                guard let path = topic["path"] as? [String], !path.isEmpty, path.count <= 12,
-                      path.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 120 }) else {
-                    throw NativeError(message: "A batch topic path could not be verified.", retryable: false)
-                }
-            }
-        }
-        let groupSize = 10
-        var slots: [GeminiGenerationSlot] = (0..<targetCount).map { index in
-            let topic = topics[index % topics.count]
-            return GeminiGenerationSlot(index: index, slotId: topic["slotId"] as? String, path: topic["path"] as? [String] ?? [], level: max(1, min(10, topic["difficulty"] as? Int ?? settings["obscurity"] as? Int ?? 5)), mode: "candidate", candidate: nil, sources: [], lastError: nil)
-        }
-        var diagnostics = ValidationDiagnostics()
-        let ledger = FactPublicationLedger(initial: avoid)
-        var accepted: [Int: [String: Any]] = [:]
-        var outcomes: [[String: Any]] = []
-        var generationStatus: String?
-        var providerExhausted = false
-        var completed = 0
-
-        let cached = await cachedSlots(slots, sentenceCount: sentenceCount, avoid: avoid, priorClaims: priorFactClaims(avoid, slots: slots), context: context)
-        if let cached { slots = cached }
-        for attempt in (cached == nil ? 0 : -1)..<3 where accepted.count < targetCount && !providerExhausted {
-            try Task.checkCancellation()
-            var candidateClaimsThisRound: [[String: Any]] = []
-            let currentHistory = avoid + accepted.keys.sorted().compactMap { accepted[$0] }
-            let pendingCandidates = slots.filter { $0.mode == "candidate" && accepted[$0.index] == nil }
-            let candidateGroups = generationGroups(pendingCandidates, maxCount: pendingCandidates.contains(where: { $0.candidateOutputFloor == OutputCapacity.maximum }) ? 1 : groupSize)
-            let candidateResults = await withTaskGroup(of: GeminiCandidateGroupResult.self, returning: [GeminiCandidateGroupResult].self) { group in
-                for batch in candidateGroups {
-                    let priorClaims = priorFactClaims(currentHistory, slots: batch)
-                    group.addTask { await self.generateCandidates(key: key, slots: batch, sentenceCount: sentenceCount, attempt: attempt, avoid: currentHistory, priorClaims: priorClaims, allowStreamPrefetch: candidateGroups.count == 1, context: context) }
-                }
-                var results: [GeminiCandidateGroupResult] = []
-                for await result in group { results.append(result) }
-                return results
-            }
-            try Task.checkCancellation()
-            for result in candidateResults.sorted(by: { ($0.slots.first ?? .max) < ($1.slots.first ?? .max) }) {
-                outcomes.append(contentsOf: result.outcomes)
-                if result.outcomes.contains(where: { $0["status"] as? String == "success" }) { generationStatus = "connected" }
-                if let status = result.status { generationStatus = status; providerExhausted = true }
-                if let error = result.error, let status = result.status, status == "invalid" || status == "access-denied" {
-                    throw NativeError(message: error, retryable: false, outcomes: outcomes, status: status)
-                }
-                for index in result.slots {
-                    if let slotIndex = slots.firstIndex(where: { $0.index == index }) {
-                        slots[slotIndex].candidateOutputFloor = max(slots[slotIndex].candidateOutputFloor, OutputCapacity.truncatedFloor(result.outcomes))
-                    }
-                    guard let candidate = result.candidates[index], let title = candidate.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
-                          let claim = candidate.claim?.trimmingCharacters(in: .whitespacesAndNewlines), !claim.isEmpty,
-                          let slotIndex = slots.firstIndex(where: { $0.index == index }), topicPathMatches(candidate.topicPath, assigned: slots[slotIndex].path) else {
-                        if let slotIndex = slots.firstIndex(where: { $0.index == index }) { slots[slotIndex].lastError = result.error ?? diagnostics.record(operation: "candidate", slot: index, detail: "Gemini omitted a slot or returned a candidate for a different topic.") }
-                        continue
-                    }
-                    if let reason = FactSpecificity.reason(claim) {
-                        slots[slotIndex].lastError = diagnostics.record(operation: "candidate", slot: index, detail: reason)
-                        slots[slotIndex].mode = "candidate"
-                        slots[slotIndex].candidate = nil
-                        slots[slotIndex].sources = []
-                        continue
-                    }
-                    let noveltyRecord = candidateNoveltyRecord(candidate, slot: slots[slotIndex], round: attempt)
-                    if await ledger.isDuplicate(noveltyRecord) || candidateClaimsThisRound.contains(where: { FactQuality.repeated(noveltyRecord, $0) }) {
-                        slots[slotIndex].lastError = diagnostics.record(operation: "candidate", slot: index, detail: "This candidate repeats a fact already covered in your history or this batch.")
-                        slots[slotIndex].mode = "candidate"
-                        slots[slotIndex].candidate = nil
-                        slots[slotIndex].sources = []
-                        continue
-                    }
-                    candidateClaimsThisRound.append(noveltyRecord)
-                    slots[slotIndex].candidate = candidate
-                    slots[slotIndex].sources = result.sources[index] ?? []
-                    slots[slotIndex].mode = "grounding"
-                }
-            }
-
-            let lookupSlots = slots.filter { $0.mode == "grounding" && $0.sources.isEmpty && accepted[$0.index] == nil }
-            let lookups = lookupSlots.compactMap { slot -> WikipediaLookup? in
-                guard let candidate = slot.candidate, let title = candidate.title, let claim = candidate.claim else { return nil }
-                return WikipediaLookup(slot: slot.index, title: title, searchTitles: candidate.wikipediaSearchTitles ?? [], claim: claim, difficulty: slot.level, topicPath: slot.path)
-            }
-            let resolved = await wikipedia.resolveBatch(lookups)
-            for slotIndex in slots.indices where slots[slotIndex].mode == "grounding" && slots[slotIndex].sources.isEmpty {
-                slots[slotIndex].sources = resolved[slots[slotIndex].index] ?? []
-                if slots[slotIndex].sources.isEmpty {
-                    slots[slotIndex].mode = "candidate"
-                    slots[slotIndex].candidate = nil
-                    slots[slotIndex].lastError = "Wikipedia returned no usable evidence for this candidate."
-                }
-            }
-
-            if providerExhausted { break }
-            let readyToGround = slots.filter { ($0.mode == "grounding" || $0.mode == "combined") && !$0.sources.isEmpty && accepted[$0.index] == nil }
-            let priorGroundingClaims = priorFactClaims(currentHistory, slots: readyToGround)
-            let groundingBatches = groundingGroups(readyToGround, sentenceCount: sentenceCount, priorClaims: priorGroundingClaims, context: context).flatMap { batch in
-                batch.contains(where: { $0.groundingOutputFloor == OutputCapacity.maximum }) ? batch.map { [$0] } : [batch]
-            }
-            var groundedAccessError: (message: String, status: String)?
-            await withTaskGroup(of: GeminiGroundedGroupResult.self) { group in
-                for batch in groundingBatches {
-                    let priorClaims = priorFactClaims(currentHistory, slots: batch)
-                    group.addTask { await self.generateGrounded(key: key, slots: batch, sentenceCount: sentenceCount, combined: attempt < 0, priorClaims: priorClaims, context: context) }
-                }
-                for await result in group {
-                    if Task.isCancelled { group.cancelAll(); break }
-                    outcomes.append(contentsOf: result.outcomes)
-                    if result.outcomes.contains(where: { $0["status"] as? String == "success" }) { generationStatus = "connected" }
-                    if let status = result.status { generationStatus = status; providerExhausted = true }
-                    if let error = result.error, let status = result.status, status == "invalid" || status == "access-denied" {
-                        groundedAccessError = (error, status)
-                        group.cancelAll()
-                        break
-                    }
-                    for index in result.slots {
-                        if let slotIndex = slots.firstIndex(where: { $0.index == index }) {
-                            slots[slotIndex].groundingOutputFloor = max(slots[slotIndex].groundingOutputFloor, OutputCapacity.truncatedFloor(result.outcomes))
-                        }
-                        guard let slotIndex = slots.firstIndex(where: { $0.index == index }), let fact = result.facts[index] else {
-                            if let slotIndex = slots.firstIndex(where: { $0.index == index }) {
-                                slots[slotIndex].lastError = result.error ?? diagnostics.record(operation: "grounding", slot: index, detail: "Gemini omitted this grounded slot.")
-                                if attempt != 0 { slots[slotIndex].mode = "candidate"; slots[slotIndex].candidate = nil; slots[slotIndex].sources = [] }
-                            }
-                            continue
-                        }
-                        if fact.status == "needs_evidence" {
-                            slots[slotIndex].lastError = diagnostics.record(operation: "grounding", slot: index, detail: "The supplied passages do not support this card’s specific main claim; more evidence is needed.")
-                            slots[slotIndex].mode = "candidate"
-                            slots[slotIndex].candidate = nil
-                            slots[slotIndex].sources = []
-                            continue
-                        }
-                        if fact.status == "angle_unavailable" {
-                            let detail = fact.missingEvidence?.trimmingCharacters(in: .whitespacesAndNewlines)
-                            slots[slotIndex].lastError = diagnostics.record(operation: "grounding", slot: index, detail: detail?.isEmpty == false ? detail! : "The supplied evidence cannot support a main fact that fits the \(factAngle.label) angle.")
-                            slots[slotIndex].mode = "candidate"
-                            slots[slotIndex].candidate = nil
-                            slots[slotIndex].sources = []
-                            continue
-                        }
-                        if fact.status == "duplicate" {
-                            slots[slotIndex].lastError = diagnostics.record(operation: "grounding", slot: index, detail: "Gemini identified this as a repeat of \(fact.duplicateOf ?? "another covered fact").")
-                            slots[slotIndex].mode = "candidate"
-                            slots[slotIndex].candidate = nil
-                            slots[slotIndex].sources = []
-                            continue
-                        }
-                        do {
-                            if attempt < 0 && !topicPathMatches(fact.topicPath, assigned: slots[slotIndex].path) { throw NativeError(message: "The combined card returned a different topic.") }
-                            let card = try makeCard(slot: slots[slotIndex], fact: fact, evidenceOwnership: result.evidenceOwnership, sentenceCount: sentenceCount, model: result.model, resolvedModel: result.resolvedModel)
-                            if Task.isCancelled { group.cancelAll(); break }
-                            guard await ledger.accept(card) else {
-                                slots[slotIndex].lastError = diagnostics.record(operation: "grounding", slot: index, detail: "This candidate repeats another completed fact.")
-                                slots[slotIndex].mode = "candidate"
-                                slots[slotIndex].candidate = nil
-                                slots[slotIndex].sources = []
-                                continue
-                            }
-                            await validatedEvidence.record(slots[slotIndex])
-                            accepted[index] = card
-                            completed += 1
-                            onCard(card, slotIndex, completed, targetCount, slots[slotIndex].slotId)
-                        } catch {
-                            if Task.isCancelled { group.cancelAll(); break }
-                            let reason = (error as? NativeError)?.message ?? "The fact failed local citation validation."
-                            slots[slotIndex].lastError = diagnostics.record(operation: "grounding", slot: index, detail: reason)
-                            if attempt != 0 || reason == FactSpecificity.failure { slots[slotIndex].mode = "candidate"; slots[slotIndex].candidate = nil; slots[slotIndex].sources = [] }
-                        }
-                    }
-                }
-            }
-            if let groundedAccessError { throw NativeError(message: groundedAccessError.message, retryable: false, outcomes: outcomes, status: groundedAccessError.status) }
-            try Task.checkCancellation()
-        }
-
-        let cards = slots.compactMap { accepted[$0.index] }
-        let failed = targetCount - cards.count
-        guard !cards.isEmpty else {
-            throw NativeError(message: slots.first(where: { accepted[$0.index] == nil })?.lastError ?? "Gemini could not complete a Wikipedia-grounded batch.", retryable: generationStatus == "rate-limited", outcomes: outcomes, status: generationStatus, validationDiagnostics: diagnostics.snapshot)
-        }
-        let slotMappings: [[String: String]] = slots.compactMap { slot in
-            guard let slotId = slot.slotId, let card = accepted[slot.index], let cardId = card["id"] as? String else { return nil }
-            return ["slotId": slotId, "cardId": cardId]
-        }
-        return ["cards": cards, "slotMappings": slotMappings, "validationDiagnostics": diagnostics.snapshot, "requestedCount": targetCount, "completedCount": cards.count, "modelOutcomes": outcomes, "modelStatus": generationStatus ?? "connected", "partial": failed > 0, "failedJobs": failed, "retryable": failed > 0, "retryGuidance": failed > 0 ? "\(cards.count) facts arrived. Retry to find supported facts for the remaining slots." : ""]
     }
 
     private func glossary(key: String, card: [String: Any]) async throws -> [String: Any] {
@@ -2933,7 +1756,7 @@ private final class GeminiClient {
         guard !key.isEmpty else { throw NativeError(message: "Paste your Gemini API key in Settings before using Smart search.", retryable: false) }
         let prompt = PromptBuilder.searchInterpretation(.videoInterpret, query: query)
         let schema: [String: Any] = ["type": "OBJECT", "properties": ["terms": ["type": "ARRAY", "items": ["type": "STRING"]], "include": ["type": "ARRAY", "items": ["type": "STRING"]], "alternatives": ["type": "ARRAY", "items": ["type": "STRING"]], "topics": ["type": "ARRAY", "items": ["type": "STRING"]], "conceptGroups": ["type": "ARRAY", "maxItems": 8, "items": ["type": "OBJECT", "properties": ["label": ["type": "STRING"], "terms": ["type": "ARRAY", "minItems": 1, "maxItems": 12, "items": ["type": "STRING"]], "related": ["type": "ARRAY", "maxItems": 12, "items": ["type": "STRING"]], "required": ["type": "BOOLEAN"]], "required": ["label", "terms", "related", "required"]]]], "required": ["conceptGroups", "topics"]]
-        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, allowedModels: GeminiModelPolicy.primaryModels, maxOutputTokens: 1024, cacheContext: "youtube-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "videoInterpret", query: query))
+        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, maxOutputTokens: 1024, cacheContext: "youtube-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "videoInterpret", query: query))
         let envelope = try JSONDecoder().decode(GeminiVideoSearchEnvelope.self, from: Data(result.text.utf8))
         var output: [String: Any] = ["terms": Array((envelope.terms ?? []).prefix(24)), "include": Array((envelope.include ?? []).prefix(24)), "alternatives": Array((envelope.alternatives ?? []).prefix(32)), "topics": Array((envelope.topics ?? []).prefix(12))]
         if let groups = envelope.conceptGroups { output["conceptGroups"] = groups.prefix(8).map { ["label": String(($0.label ?? "").prefix(100)), "terms": Array(($0.terms ?? []).prefix(12)).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }, "related": Array(($0.related ?? []).prefix(12)).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }, "required": true] } }
@@ -2946,7 +1769,7 @@ private final class GeminiClient {
         let prompt = PromptBuilder.searchInterpretation(.topicInterpret, query: query)
         let list: [String: Any] = ["type": "ARRAY", "maxItems": 12, "items": ["type": "STRING"]]
         let schema: [String: Any] = ["type": "OBJECT", "properties": ["groups": ["type": "ARRAY", "maxItems": 8, "items": ["type": "OBJECT", "properties": ["label": ["type": "STRING"], "equivalents": list, "related": list], "required": ["label", "equivalents", "related"]]], "alternatives": ["type": "BOOLEAN"]], "required": ["groups", "alternatives"]]
-        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, allowedModels: GeminiModelPolicy.primaryModels, maxOutputTokens: 1024, cacheContext: "topic-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "topicInterpret", query: query))
+        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, maxOutputTokens: 1024, cacheContext: "topic-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "topicInterpret", query: query))
         let plan = try JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any] ?? [:]
         return ["plan": plan, "modelOutcomes": result.outcomes]
     }
@@ -2962,7 +1785,7 @@ private final class GeminiClient {
         }
         let prompt = PromptBuilder.build(.videoVerify, fields: [PromptField("Query", query), PromptField("Plan", plan, reference: true), PromptField("Candidates", candidatePayload, reference: true)])
         let schema: [String: Any] = ["type": "OBJECT", "properties": ["matches": ["type": "ARRAY", "items": ["type": "OBJECT", "properties": ["videoId": ["type": "STRING"], "relevance": ["type": "STRING", "enum": ["direct", "strong"]], "support": ["type": "ARRAY", "items": ["type": "STRING"]], "explanation": ["type": "STRING"]], "required": ["videoId", "relevance", "support", "explanation"]]]], "required": ["matches"]]
-        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, allowedModels: GeminiModelPolicy.primaryModels, maxOutputTokens: 4096, cacheContext: "youtube-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "videoVerify", query: query, topics: plan["topics"] ?? [], filters: plan, context: candidatePayload))
+        let result = try await structured(key: key, prompt: prompt, schema: schema, stage: "learning", priority: 1, maxOutputTokens: 4096, cacheContext: "youtube-catalog:\(catalogVersion)", identity: try RequestIdentity.data(task: "videoVerify", query: query, topics: plan["topics"] ?? [], filters: plan, context: candidatePayload))
         let envelope = try JSONDecoder().decode(GeminiVideoRankEnvelope.self, from: Data(result.text.utf8))
         let allowed = Set(candidatePayload.compactMap { $0["videoId"] as? String })
         var seen = Set<String>()
@@ -3225,58 +2048,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
             Task { await gemini.reset() }
             do { try keychain.save("gemini-api-key", data: Data(geminiKey.utf8)); respond(id: id, result: true) }
             catch { respond(id: id, error: "Gemini key could not be remembered in Keychain.") }
-        case "testGemini":
+        case "resetGemini":
+            // Reconnecting the same key starts afresh, so a key that Google rejected earlier can work again.
+            Task { await gemini.reset() }
+            respond(id: id, result: true)
+        case "geminiRequest":
+            let model = payload["model"] as? String ?? ""
+            let key = payload["key"] as? String ?? geminiKey
+            let requestBody = payload["body"] as? String ?? ""
             let task = Task { [weak self] in
                 guard let self else { return }
-                let token = payload["token"] as? Int ?? 0
-                let result = await gemini.test(key: payload["key"] as? String ?? geminiKey) { [weak self] check, readyCount in
-                    self?.respondEvent(id: id, payload: ["type": "modelCheck", "token": token, "check": check, "readyCount": readyCount, "requiredWorkingModels": GeminiModelPolicy.requiredWorkingModels])
-                }
-                respond(id: id, result: result)
-                activeTasks[id] = nil
-            }
-            activeTasks[id] = task
-        case "generate":
-            let topics = payload["topics"] as? [[String: Any]] ?? []
-            let settings = payload["settings"] as? [String: Any] ?? [:]
-            let avoid = payload["avoid"] as? [[String: Any]] ?? []
-            let requestedCount = payload["requestedCount"] as? Int ?? 7
-            let factAngle: FactAngle
-            if let rawAngle = payload["factAngle"] {
-                guard let value = rawAngle as? String, let parsed = FactAngle(rawValue: value) else {
-                    respond(id: id, error: "Choose a supported fact angle before generating a batch.")
-                    return
-                }
-                factAngle = parsed
-            } else {
-                factAngle = .varied
-            }
-            let token = payload["token"] as? Int ?? 0
-            let detourID = payload["detourId"] as? String
-            let detourSlots = payload["detourSlots"] as? [Int] ?? []
-            let task = Task { [weak self] in
-                guard let self else { return }
-                do {
-                    let result = try await gemini.generate(key: geminiKey, topics: topics, settings: settings, avoid: avoid, requestedCount: requestedCount, rabbitHole: payload["rabbitHole"] as? String, factAngle: factAngle) { [weak self] card, slot, completed, requested, slotId in
-                        var event: [String: Any] = ["type": "generationCard", "token": token, "card": card, "completed": completed, "requested": requested]
-                        event["slot"] = slot
-                        if let slotId { event["slotId"] = slotId }
-                        if let detourID, detourSlots.indices.contains(slot) {
-                            event["detourId"] = detourID
-                            event["detourSlot"] = detourSlots[slot]
-                        }
-                        self?.respondEvent(id: id, payload: event)
-                    }
-                    respond(id: id, result: result)
-                }
-                catch {
-                    if let failure = error as? NativeError {
-                        var event: [String: Any] = ["type": "generationStatus", "token": token, "modelOutcomes": failure.outcomes]
-                        if let status = failure.status { event["status"] = status }
-                        respondEvent(id: id, payload: event)
-                    }
-                    respond(id: id, error: userMessage(error))
-                }
+                do { respond(id: id, result: try await gemini.send(model: model, key: key, body: requestBody)) }
+                catch { respond(id: id, error: userMessage(error)) }
                 activeTasks[id] = nil
             }
             activeTasks[id] = task
