@@ -2264,6 +2264,8 @@ test("an explorer never becomes it, and a or an fits the word after it", () => {
   assert.match(plain("The northern peaks have an extremely cold climate in winter."),/ a very cold climate/);
   assert.match(plain("The plate attracts an (acidic) film of water."),/ a film of water/);
   assert.match(plain("The Singing Revolution is a commonly used name for the events."),/ an often used name| a commonly used name/);
+  // "Vitamin A" is a name.
+  assert.match(plain("Foods with vitamin A commonly come from animals."),/ vitamin A (?:often|commonly) come/);
   // Untouched wording stays: "a one-way street", "an hour", "a European".
   for (const same of ["The town has a one-way street.","The trip takes an hour by train.","She was a European champion."]) assert.equal(plain(same),same);
 });
@@ -2282,6 +2284,9 @@ test("a card never opens on, or refers to, something it left out", () => {
   assert.match(plain("José Cruz became the left fielder and hit .303 with 28 stolen bases."),/hit \.303 with/);
   for (const text of cards("Entanglement","Is a valid joint state that isn't separable. States that aren't separable are called entangled states.")) assert.doesNotMatch(text,/^Is a/);
   assert.doesNotMatch(excerptHook("Spaceplanes",["Spaceplanes are spacecraft that are built in the shape of airplanes.","The first example of such was the North American X-15 spaceplane."],"Spacecraft"),/such$/);
+  assert.equal(plain("The climate became dry around 4 kya."),"The climate became dry around 4 thousand years ago.");
+  assert.equal(plain("About 66 Ma ago India was an island."),"About 66 million years ago India was an island.");
+  assert.equal(plain("The rocks formed 720 Mya in Australia."),"The rocks formed 720 million years ago in Australia.");
   // A length of time isn't a date, and "Ma" is a name too.
   assert.doesNotMatch(plain("The ice age lasted 12 Ma in the southern regions."),/years ago/);
   assert.doesNotMatch(plain("In 1937 Ma Bufang led his army to the north."),/years ago/);

@@ -3508,13 +3508,13 @@ function roundFigures(text) {
 const units = { km: "kilometer", m: "meter", cm: "centimeter", mm: "millimeter", kg: "kilogram", mi: "mile", lb: "pound", ft: "foot" };
 /** "5.2 million km2" becomes "5.2 million square kilometers", in the spelling the paragraph uses. */
 function spellUnits(text, paragraph) {
-    if (!/\d ?(?:(?:[kcm]?m|mi|ft)[23]?|kg|lb|mph|km\/h|[MG]a)\b|illion (?:km|m|mi)2|~\d|\bcirca \d/.test(text))
+    if (!/\d ?(?:(?:[kcm]?m|mi|ft)[23]?|kg|lb|mph|km\/h|[MG]a|[Mmk]ya)\b|illion (?:km|m|mi)2|~\d|\bcirca \d/.test(text))
         return text;
     const british = /metre|colour|centre|harbour/.test(paragraph);
     const spell = (word) => british ? word.replace(/meter$/, "metre") : word;
     return text.replace(/~(?=\d)|\bcirca (?=\d)/g, "about ")
-        .replace(/(?<![\d,.])(?<!\b(?:for|lasted|lasting|every|within|another) (?:about |around |nearly |over )?)(\d{1,3}(?:,\d{3})?(?:\.\d+)?) (?:([MG])a|([Mm])ya|kya)\b(?: ago)?(?! \p{Lu})/gu, (match, value, size, mya) => `${value} ${size === "G" ? "billion" : size || mya ? "million" : "thousand"} years ago`)
-        .replace(/\b(?:In|in) (?=[\d.]+ [mb]illion years ago)/g, "").replace(/\b(\d) ft (\d+) in\b/g, "$1 feet $2 inches")
+        .replace(/(?<![\d,.])(?<!\b(?:for|lasted|lasting|every|within|another) (?:about |around |nearly |over )?)(\d{1,3}(?:,\d{3})?(?:\.\d+)?) (?:([MG])a|([Mm])ya|kya)\b(?: ago\b|(?! ago\b| \p{Lu}))/gu, (match, value, size, mya) => `${value} ${size === "G" ? "billion" : size || mya ? "million" : "thousand"} years ago`)
+        .replace(/\b(?:In|in) (?=[\d.,]+ (?:[mb]illion|thousand) years ago)/g, "").replace(/\b(\d) ft (\d+) in\b/g, "$1 feet $2 inches")
         // "The 100 m" is a race and "a 28 m tower" is already easy to read.
         .replace(/(?<![\d,.$€£])(?<!\b(?:[Aa]n?|[Tt]he) )([$€£]?)(\d[\d,.]*(?: (?:million|billion|thousand))?) ?(km\/h|mph|(?:km|cm|mm|m|mi|ft)[23]?|kg|lb)(?=[.,;:)!?]|$| (?:tall|high|wide|long|deep|thick|across|away|apart|below|above|beneath|under|over|of|in|on|at|from|to|and|or|per|by|between|with|for|than|as|while|but|before|after|during|into|off|out|up|down|along|around|inland|upstream|downstream|upriver|north\w*|south\w*|east\w*|west\w*|is|are|was|were|has|had|each|every|a|an|the|larger|smaller|longer|shorter|higher|lower|taller|deeper|wider|more|less)\b)/g, (whole, currency, value, unit) => {
         if (currency)
@@ -3670,12 +3670,12 @@ const anyRule = new RegExp(rules.map(([pattern]) => `(?:${pattern.source})`).joi
 function plainSentences(quote, paragraph = quote) {
     return editedSentences(quote, paragraph).map(sentence => fixArticles(sentence, quote));
 }
-/** "An extremely cold climate" becomes "a very cold climate", and "an (acidic) film" becomes "a film". Only edited words are touched. */
+/** "An extremely cold climate" becomes "a very cold climate", and "an (acidic) film" becomes "a film". Only edited words are touched, and "vitamin A" isn't an article. */
 function fixArticles(text, quote) {
     const edited = (words) => !quote.toLowerCase().includes(words.toLowerCase());
     return text
-        .replace(/(?<![\p{L}\p{M}’'-])([Aa])n (?!h(?:our|onest|onou?r|eir))[bcdfghjklmnpqrstvwxyz][\p{L}-]*/gu, (match, a) => edited(match) ? a + match.slice(2) : match)
-        .replace(/(?<![\p{L}\p{M}’'-])([Aa]) (?!one\b|one-|once|eu|and\b|are\b)[aeio][\p{L}-]{2,}(?![’'])/gu, (match, a) => edited(match) ? a + "n" + match.slice(1) : match);
+        .replace(/(?<![\p{L}\p{M}’'-])(^A|a)n (?!h(?:our|onest|onou?r|eir))[bcdfghjklmnpqrstvwxyz][\p{L}-]*/gu, (match, a) => edited(match) ? a + match.slice(2) : match)
+        .replace(/(?<![\p{L}\p{M}’'-])(^A|a) (?!one\b|one-|once|eu|and\b|are\b)[aeio][\p{L}-]{2,}(?![’'])/gu, (match, a) => edited(match) ? a + "n" + match.slice(1) : match);
 }
 function editedSentences(quote, paragraph) {
     let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,!?;:]|\.(?!\d))/g, "$1").trim()
