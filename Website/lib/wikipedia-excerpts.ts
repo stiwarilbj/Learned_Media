@@ -53,7 +53,7 @@ export function* originalSentences(paragraph: string) {
   }
 }
 
-const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
 
 const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|sent|sold|shot|told|[a-z]{3,}ed)\b/;
 const mainVerb = new RegExp(`\\b(?:${FINITE})\\b`);
@@ -215,6 +215,10 @@ const dullPhrase = /\b(?:number|variety|range|part|form|kind|type|result|series|
 const titleLength = (text: string) => { const words = wordCount(text); return words >= 3 && words <= 11 && text.length <= 72; };
 const clean = (text: string) => capitalize(text.trim().replace(/[.,;:]+$/, "").replace(/ (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also)$/, ""));
 
+/** Words that make a claim less than certain, or less than general. A title may not drop them. */
+const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
+const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
+
 /** Titles made from the fact itself, best first. Each one is checked against the wording it came from. */
 function factHooks(sentences: readonly string[], title: string) {
   const hooks: { text: string; value: number }[] = [], start = normalizedText(sentences[0] ?? "");
@@ -226,9 +230,11 @@ function factHooks(sentences: readonly string[], title: string) {
   for (const [at, text] of sentences.entries()) {
     const later = at * .3;
     // "Bhutan was the first nation in the world to ban tobacco."
-    const best = text.match(/\b(?:is|are|was|were|became|remains?|made it|makes it) (?:also |still |now |probably |widely seen as |considered )?((?:one of )?the (?:(?:world|country|region|continent)[’']s )?(?:second-|third-|fourth-)?(?:first|only|last|largest|smallest|oldest|longest|shortest|fastest|slowest|deadliest|tallest|deepest|heaviest|strongest|hottest|coldest|brightest|biggest|highest|lowest|earliest|worst|best|richest|rarest|driest|wettest|busiest|most [a-z]+) (?:[^,;:.]|[,.](?=\d)){6,70})/i);
-    const top = best?.[1].replace(/ (?:that|which|who|since|because|when|where|until|after|before|with|and|at) .*$/, "");
-    if (top && wordCount(top) > 3 && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|^the \S+ to (?:be|have done) /i.test(top)) add(top, 6 + later);
+    const best = text.match(/\b(?:is|are|was|were|became|remains?|made it|makes it) (?:also |still |now )?((?:one of )?the (?:(?:world|country|region|continent)[’']s )?(?:second-|third-|fourth-)?(?:first|only|last|largest|smallest|oldest|longest|shortest|fastest|slowest|deadliest|tallest|deepest|heaviest|strongest|hottest|coldest|brightest|biggest|highest|lowest|earliest|worst|best|richest|rarest|driest|wettest|busiest|most [a-z]+) (?:[^,;:.]|[,.](?=\d)){6,90}?)(?=[,;:.]|$| (?:because|and) )(?!\.\d)/i);
+    const top = best?.[1], ahead = best ? text.slice(0, best.index) : "", behind = best ? text.slice(best.index! + best[0].length) : "";
+    // "Probably the oldest", "the largest before the flood" and "in 1950, the tallest" claim less than the title would.
+    if (top && wordCount(top) > 3 && !hedge.test(ahead) && !hedge.test(top) && !limited.test(top) && !limited.test(behind.slice(0, 40)) && (!/^[^,]*,/.test(ahead) || /^(?:one of )?the (?:first|last)\b/i.test(top))
+      && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|^the \S+ to (?:be|have done) /i.test(top)) add(top, 6 + later);
     // "People leave the hills because ..." The card then gives the reason.
     const because = text.match(/^([^,;:]{12,75}?) because /), next = /^That's because /.test(sentences[at + 1] ?? "") && text.match(/^([^,;:]{12,75})\.$/);
     const claim = because || next;
@@ -242,8 +248,9 @@ function factHooks(sentences: readonly string[], title: string) {
       const rest = uncapitalize(method[1], sentences.join(" "));
       if (rest) add("How " + rest, 5 + later);
     }
-    const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|records|copies|bees|birds|bottles|coins|books|letters|paintings|miles|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
-    if (toll && wordCount(toll[1]) > 2) add(toll[1], 3.4 + later);
+    const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|records|copies|bees|birds|bottles|coins|books|letters|paintings|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
+    // "Fewer than 100 people died" and "between 10 and 20 ships" are not about 100 people or 20 ships.
+    if (toll && wordCount(toll[1]) > 2 && !hedge.test(text) && !/(?:\b(?:than|and|to|or|as|another|further|additional|estimated|around|roughly|some|least|most|only|of)|[–-]|\d) ?$/i.test(text.slice(0, toll.index))) add(toll[1], 3.4 + later);
     // "Because sea ice is less dense than water, it floats ..."
     const reason = text.match(/^Because ((?:[\p{L}’'-]+ ){1,4}?)(?:is|are|was|were|has|have|had|can|lacks?|[a-z]+s|[a-z]+ed) [^,]{4,80}, (?:it|they|he|she) ([^,;:.]{6,60})\.$/u);
     if (reason && !/^(?:there|it|they|he|she|of) /.test(reason[1])) add(`Why ${reason[1]}${reason[2]}`, 5.6 + later);

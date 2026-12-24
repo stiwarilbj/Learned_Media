@@ -10,6 +10,18 @@ export type ProseLine = { text: string; quotes: string[] };
 
 const verb = new RegExp(`^(?:${FINITE})$`);
 const firstWord = (text: string) => text.split(/[ ,]/, 1)[0];
+/** The year an event happened in, if the sentence says so plainly: "In 1986, ..." or "... was built in 1856." */
+function eventYear(text: string) {
+  if (/\bBCE?\b/.test(text) || (text.match(/\b(?:1\d{3}|20[0-3]\d)\b/g)?.length ?? 0) !== 1) return;
+  const month = "(?:(?:early|late|mid|January|February|March|April|May|June|July|August|September|October|November|December) )?";
+  const opening = text.match(new RegExp(`^In ${month}(\\d{4}), `));
+  if (opening) return Number(opening[1]);
+  const closing = text.match(new RegExp(`^[^,;:]+ in ${month}(\\d{4})\\.$`));
+  // "It replaced a bridge built in 1990" and "a law that passed in 1990" date something else.
+  const verbs = text.match(/\b(?:[a-z]{2,}ed|built|made|held|born|found|written|won|lost|took|taken|gave|given|began|begun|became|sold|sent|led|left|set|put|shot|fell|broke|broken)\b/g) ?? [];
+  if (closing && verbs.length < 2 && !/\b(?:that|which|who|whose|when|where|since|until|before|after|by \d|than|not)\b|n't|\b[a-z]+ing\b/.test(text)) return Number(closing[1]);
+}
+
 const numbers = ["", "", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
 /** The words before the verb, when the sentence starts with a simple subject. */
@@ -21,18 +33,21 @@ function openingSubject(text: string) {
 }
 
 /** It, They, He or She for a subject the previous sentence just named. */
-function pronounFor(subject: { text: string; verb: string }, other: { verb: string }, card: string, sentences: readonly string[]) {
-  if (/^(?:It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text)) return;
-  if (/^(?:\p{Lu}[\p{L}’'.-]*(?: |$)){1,4}$/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !/\b(?:are|were|have|do)\b/.test(subject.verb + " " + other.verb)) {
+function pronounFor(subject: { text: string; verb: string }, other: { verb: string }, card: string, sentences: readonly string[], article: string) {
+  if (/^(?:I|It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text)) return;
+  const verbs = subject.verb + " " + other.verb, plural = /\b(?:are|were|have|do)\b/.test(verbs);
+  if (/^\p{Lu}/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !plural) {
     // "Shafak spent her teenage years" says who "she" is. A "his" after another name could be anyone's.
     const own = (words: string) => sentences.some(text => text.startsWith(subject.text + " ") && new RegExp(`^[^\\p{Lu}]*\\b(?:${words})\\b`, "u").test(text.slice(subject.text.length)));
-    const he = own("he|his|himself"), she = own("she|her|herself");
-    if (he !== she) return he ? "He" : "She";
+    const he = own("he|his|himself"), she = own("she|her|herself"), it = own("it|its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article);
+    // Without that proof the name stays: "Einstein ... It" would be wrong, and "Austria ... He" too.
+    return Number(he) + Number(she) + Number(it) === 1 ? he ? "He" : she ? "She" : "It" : undefined;
   }
   // "The president is ..." needs a he or a she that the text may not give.
-  if (/(?:er|or|ist|ian|dent|ant|king|queen|man|woman|child|chief|people|prince|princess|monk|judge|pope|baby|wife|husband|son|hero)$/i.test(subject.text) && !/(?:river|water|tower|paper|number|layer|power|letter|weather|winter|summer|order|chapter|plant|continent|elephant|spider|tiger|computer|motor|factor|sector|reactor|labor|colou?r|harbou?r|flower|copper|silver|crater|glacier|border|corridor)$/i.test(subject.text)) return;
-  const verbs = subject.verb + " " + other.verb;
-  if (/\b(?:are|were|have|do)\b/.test(verbs)) return /\b(?:is|was|has|does)\b/.test(verbs) ? undefined : "They";
+  if (/(?:er|or|ist|ian|dent|ant|king|queen|man|woman|child|chief|people|prince|princess|monk|judge|pope|baby|wife|husband|son|hero|assassin|captain|poet|boy|girl|bride|groom|widow|thief|athlete|pilot|cook|chef|nurse|patient|victim|champion|saint|general|sultan|shah|tsar|count|duke|duchess|knight|bishop|priest|expert|guest|host|guard|scribe|secretary|friend|deputy|clerk|critic|mechanic|architect|representative|private|sergeant|major|colonel|suspect|native|slave|nun|lord|lady|mother|sibling|twin|spy|maid|crew|couple|family|team|band)$/i.test(subject.text) && !/(?:river|water|tower|paper|number|layer|power|letter|weather|winter|summer|order|chapter|plant|continent|elephant|spider|tiger|computer|motor|factor|sector|reactor|labor|colou?r|harbou?r|flower|copper|silver|crater|glacier|border|corridor)$/i.test(subject.text)) return;
+  if (plural) return /\b(?:is|was|has|does)\b/.test(verbs) ? undefined : "They";
+  // "A sajal would be lord of a town": the word is new, but the role belongs to a person.
+  if (sentences.some(text => /\b(?:is|was|be|became|been|as) (?:an? |the )?(?:[a-z-]+ )?(?:lord|ruler|king|queen|leader|governor|noble\w*|priest\w*|born|married|appointed|crowned|hired|jailed|imprisoned|sentenced|executed|buried)\b/.test(text) && text.startsWith(subject.text + " "))) return;
   if (/\b(?:is|was|has|does)\b/.test(verbs)) return /\b(?:he|she|his|her)\b/i.test(card) ? undefined : "It";
 }
 
@@ -64,16 +79,17 @@ export function polishCard(input: readonly ProseLine[], article: string): ProseL
       seenAlso = true;
     }
     // "In 1990, ... In 1992, ..." reads like a table. Count the years instead.
-    const year = text.match(/^In (\d{4}), (?=\S)/);
-    const earlier = [...new Set(previous.match(/\b1\d{3}\b|\b20[0-3]\d\b/g) ?? [])];
-    if (year && earlier.length === 1 && !/\b(?:until|since|from|by|between|before)\b/i.test(previous)) {
-      const gap = Number(year[1]) - Number(earlier[0]);
+    // "In 2014, Albania is a candidate" needs its year.
+    const year = /^In \d{4}, [^,]*? (?:is|are|has|have) /.test(text) ? null : text.match(/^In (\d{4}), (?=\S)/);
+    const earlier = eventYear(previous);
+    if (year && earlier) {
+      const gap = Number(year[1]) - earlier;
       const link = gap === 0 ? "That same year, " : gap === 1 ? choose(text, ["A year later, ", "The next year, "]) : gap > 1 && gap <= 10 ? numbers[gap] + " years later, " : "";
       if (link) text = link + text.slice(year[0].length);
     }
     const before = openingSubject(previous), now = openingSubject(text);
     if (before && now && before.text === now.text) {
-      const pronoun = pronounFor(now, before, card, [previous, text]);
+      const pronoun = pronounFor(now, before, card, [previous, text], article);
       if (pronoun) text = pronoun + " " + now.rest;
     }
     if (firstWord(text) === firstWord(previous)) {
@@ -86,7 +102,7 @@ export function polishCard(input: readonly ProseLine[], article: string): ProseL
   for (let i = 1; i < lines.length; i++) {
     const before = openingSubject(lines[i - 1].text), now = openingSubject(lines[i].text);
     if (!before || !now || wordCount(lines[i - 1].text) + wordCount(lines[i].text) > 18 || /[,;:?!]| and /.test(lines[i - 1].text + lines[i].text)) continue;
-    const same = before.text === now.text || /^(?:It|They|He|She)$/.test(now.text) && pronounFor(before, before, lines[i].text + " " + lines[i - 1].text, [lines[i - 1].text, before.text + " " + now.rest]) === now.text;
+    const same = before.text === now.text || /^(?:It|They|He|She)$/.test(now.text) && pronounFor(before, before, lines[i].text + " " + lines[i - 1].text, [lines[i - 1].text, before.text + " " + now.rest], article) === now.text;
     if (!same) continue;
     lines.splice(i - 1, 2, { text: lines[i - 1].text.replace(/\.$/, "") + " and " + now.rest, quotes: [...new Set([...lines[i - 1].quotes, ...lines[i].quotes])] });
   }

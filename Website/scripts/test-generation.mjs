@@ -2182,6 +2182,18 @@ test("a card reads as one piece: openings, pronouns and time links", () => {
     ["Shafak spent her early years in a small town near Madrid.","She wrote the first of several novels about Istanbul there."]);
   assert.match(read("Republicans were successful in Maine, where Blaine gave his best speech.","Republicans were less successful in the rest of the country.")[1],/^(?:They|Republicans) were/);
   assert.match(read("Goguryeo grew under King Jangsu, who moved his court to the south.","Goguryeo was one of the great powers in the east of Asia.")[1],/^Goguryeo/);
+  // A name with no such proof stays. It may be a person.
+  assert.match(read("Albert Einstein was born in the German city of Ulm.","Albert Einstein was awarded the Nobel Prize for his work on light and matter.")[1],/^(?:He|Albert Einstein) was/);
+  assert.match(read("Albert Einstein was born in the German city of Ulm.","Albert Einstein was awarded the Nobel Prize for work on light and matter.")[1],/^Albert Einstein was/);
+  assert.match(read("The assassin was arrested by the police at the border.","The assassin was sent to a prison in the north of the country.")[1],/^The assassin/);
+  assert.match(read("Austria has kept its mountain forests for many hundreds of years.","Austria has more than a thousand lakes in the south of the country.")[1],/^It has/);
+  assert.match(read("Blaine asked Britain for a treaty, but it was never signed.","Blaine was no longer in office when his successor took up the plan again.")[1],/^(?:He|Blaine) was/);
+  assert.match(read("In 2012, Montenegro began its talks with the union.","In 2014, Albania is an official candidate for joining the union.")[1],/2014/);
+  assert.match(read("A sajal was the head of a small town.","A sajal was lord of a site and answered to a greater ruler in the capital.")[1],/^A sajal/);
+  // Only a year that dates the event counts.
+  for (const [first,second] of [["The bridge was built after 1990.","In 1992, the bridge carried thousands of trains across the river."],
+    ["It replaced an old bridge built in 1990.","In 1992, the first trains crossed the river on it."],
+    ["The town had about 500 people by 1990.","In 1992, the first trains crossed the river there."]]) assert.match(read(first,second)[1],/1992/,first);
   // "Since 1996" doesn't say what happened in 1996.
   assert.match(read("Since 1996, the islands have reported to the commission of the ocean.","In 2002, the islands asked to become a full member of it.")[1],/^In 2002/);
   // Two short sentences are joined, and keep both quotations.
@@ -2199,6 +2211,12 @@ test("titles come from the fact and never promise something else", () => {
   assert.equal(hook(["Because sea ice is less dense than water, it floats on the ocean's surface."],"Sea ice","Ocean"),"Why sea ice floats on the ocean's surface");
   assert.equal(hook(["He worked with Simmons to design a custom electronic drum kit."],"History","Def Leppard"),"A custom electronic drum kit");
   assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed");
+  // A title may not claim more than the sentence does.
+  for (const [body,wrong] of [["The temple is probably the oldest wooden building in Japan.",/oldest/i],["The island was the largest island in the world before the flood.",/largest/i],
+    ["In 1950, the tower was the tallest building in the whole country.",/tallest/i],["It is said that the town was the first place in the world to use stamps.",/first/i],
+    ["The lake is the largest body of water in the region that never freezes.",/largest/i],["The storm passed quickly and fewer than 100 people died.",/people died/i],
+    ["Historians think that between 10,000 and 20,000 people died.",/people died/i]]) assert.doesNotMatch(hook([body],"Overview"),wrong,body);
+  assert.equal(hook(["In 1886, the town became the first place in the world to use stamps."]),"The first place in the world to use stamps");
   // Without a better idea, the title stays grammatical.
   const plain=(title,article)=>excerptHook("Introduction",["Little is said here."],title,article);
   assert.match(plain("1796 United States presidential election","The election was held in 1796."),/^1796 United States presidential election(?: in|:)/);
@@ -2227,6 +2245,7 @@ test("the passage that reads best wins, and its opening stands alone", () => {
   assert.ok(excerptChoices({title:"Sesame Street",url:"u",extract:henson},"Sesame Street",2,5,"varied").some(choice=>choice.lines[0].text.startsWith("Jim Henson was reluctant")));
   // A sentence that lost its exponent, or that leans on something unseen, isn't used.
   assert.deepEqual(best("The mantle of the Mississippi River has a mass of 4.01×1024 kg and is hot. Known as Old Man River, it was mapped by two brothers. Even after this, the Mississippi River was hard to cross."),[]);
+  assert.deepEqual(best("Where h is the depth of the Mississippi River in feet."),[]);
   // Direct address and quotations of a whole paragraph aren't facts about the topic.
   assert.deepEqual(best("Once you were apes, and even now you are more of an ape than any ape on the Mississippi River."),[]);
 });

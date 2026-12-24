@@ -2807,7 +2807,7 @@ function* originalSentences(paragraph) {
         yield sentence;
     }
 }
-const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
 const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|sent|sold|shot|told|[a-z]{3,}ed)\b/;
 const mainVerb = new RegExp(`\\b(?:${plain_english_1.FINITE})\\b`);
 /** Wide on purpose: it only has to catch headings and lists without any verb. */
@@ -2974,6 +2974,9 @@ const pronoun = /\b(?:it|its|they|their|them|he|his|him|she|her|this|these|that|
 const dullPhrase = /\b(?:number|variety|range|part|form|kind|type|result|series|set|group|member|example|way|lot|term|name|list|period|process|system|role|case|means|factor|aspect|basis|view|sense|level|degree|time|year|century|decade|day|month|study|report|article|section|version|combination|majority|total|average|percentage|similar|different|particular|certain|specific|significant|important|major|main|general|various|new|same|other|single|given|large|small|great|high|low|strong|good|proper|key|common|separate|total|only|first|second|relatively|very|more|less|most|few|further)\b/i;
 const titleLength = (text) => { const words = (0, plain_english_1.wordCount)(text); return words >= 3 && words <= 11 && text.length <= 72; };
 const clean = (text) => (0, plain_english_1.capitalize)(text.trim().replace(/[.,;:]+$/, "").replace(/ (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also)$/, ""));
+/** Words that make a claim less than certain, or less than general. A title may not drop them. */
+const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
+const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
 /** Titles made from the fact itself, best first. Each one is checked against the wording it came from. */
 function factHooks(sentences, title) {
     const hooks = [], start = (0, fact_quality_1.normalizedText)(sentences[0] ?? "");
@@ -2986,9 +2989,11 @@ function factHooks(sentences, title) {
     for (const [at, text] of sentences.entries()) {
         const later = at * .3;
         // "Bhutan was the first nation in the world to ban tobacco."
-        const best = text.match(/\b(?:is|are|was|were|became|remains?|made it|makes it) (?:also |still |now |probably |widely seen as |considered )?((?:one of )?the (?:(?:world|country|region|continent)[’']s )?(?:second-|third-|fourth-)?(?:first|only|last|largest|smallest|oldest|longest|shortest|fastest|slowest|deadliest|tallest|deepest|heaviest|strongest|hottest|coldest|brightest|biggest|highest|lowest|earliest|worst|best|richest|rarest|driest|wettest|busiest|most [a-z]+) (?:[^,;:.]|[,.](?=\d)){6,70})/i);
-        const top = best?.[1].replace(/ (?:that|which|who|since|because|when|where|until|after|before|with|and|at) .*$/, "");
-        if (top && (0, plain_english_1.wordCount)(top) > 3 && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|^the \S+ to (?:be|have done) /i.test(top))
+        const best = text.match(/\b(?:is|are|was|were|became|remains?|made it|makes it) (?:also |still |now )?((?:one of )?the (?:(?:world|country|region|continent)[’']s )?(?:second-|third-|fourth-)?(?:first|only|last|largest|smallest|oldest|longest|shortest|fastest|slowest|deadliest|tallest|deepest|heaviest|strongest|hottest|coldest|brightest|biggest|highest|lowest|earliest|worst|best|richest|rarest|driest|wettest|busiest|most [a-z]+) (?:[^,;:.]|[,.](?=\d)){6,90}?)(?=[,;:.]|$| (?:because|and) )(?!\.\d)/i);
+        const top = best?.[1], ahead = best ? text.slice(0, best.index) : "", behind = best ? text.slice(best.index + best[0].length) : "";
+        // "Probably the oldest", "the largest before the flood" and "in 1950, the tallest" claim less than the title would.
+        if (top && (0, plain_english_1.wordCount)(top) > 3 && !hedge.test(ahead) && !hedge.test(top) && !limited.test(top) && !limited.test(behind.slice(0, 40)) && (!/^[^,]*,/.test(ahead) || /^(?:one of )?the (?:first|last)\b/i.test(top))
+            && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|^the \S+ to (?:be|have done) /i.test(top))
             add(top, 6 + later);
         // "People leave the hills because ..." The card then gives the reason.
         const because = text.match(/^([^,;:]{12,75}?) because /), next = /^That's because /.test(sentences[at + 1] ?? "") && text.match(/^([^,;:]{12,75})\.$/);
@@ -3005,8 +3010,9 @@ function factHooks(sentences, title) {
             if (rest)
                 add("How " + rest, 5 + later);
         }
-        const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|records|copies|bees|birds|bottles|coins|books|letters|paintings|miles|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
-        if (toll && (0, plain_english_1.wordCount)(toll[1]) > 2)
+        const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|records|copies|bees|birds|bottles|coins|books|letters|paintings|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
+        // "Fewer than 100 people died" and "between 10 and 20 ships" are not about 100 people or 20 ships.
+        if (toll && (0, plain_english_1.wordCount)(toll[1]) > 2 && !hedge.test(text) && !/(?:\b(?:than|and|to|or|as|another|further|additional|estimated|around|roughly|some|least|most|only|of)|[–-]|\d) ?$/i.test(text.slice(0, toll.index)))
             add(toll[1], 3.4 + later);
         // "Because sea ice is less dense than water, it floats ..."
         const reason = text.match(/^Because ((?:[\p{L}’'-]+ ){1,4}?)(?:is|are|was|were|has|have|had|can|lacks?|[a-z]+s|[a-z]+ed) [^,]{4,80}, (?:it|they|he|she) ([^,;:.]{6,60})\.$/u);
@@ -3196,6 +3202,20 @@ const everyday_words_1 = require("./everyday-words");
 const plain_english_1 = require("./plain-english");
 const verb = new RegExp(`^(?:${plain_english_1.FINITE})$`);
 const firstWord = (text) => text.split(/[ ,]/, 1)[0];
+/** The year an event happened in, if the sentence says so plainly: "In 1986, ..." or "... was built in 1856." */
+function eventYear(text) {
+    if (/\bBCE?\b/.test(text) || (text.match(/\b(?:1\d{3}|20[0-3]\d)\b/g)?.length ?? 0) !== 1)
+        return;
+    const month = "(?:(?:early|late|mid|January|February|March|April|May|June|July|August|September|October|November|December) )?";
+    const opening = text.match(new RegExp(`^In ${month}(\\d{4}), `));
+    if (opening)
+        return Number(opening[1]);
+    const closing = text.match(new RegExp(`^[^,;:]+ in ${month}(\\d{4})\\.$`));
+    // "It replaced a bridge built in 1990" and "a law that passed in 1990" date something else.
+    const verbs = text.match(/\b(?:[a-z]{2,}ed|built|made|held|born|found|written|won|lost|took|taken|gave|given|began|begun|became|sold|sent|led|left|set|put|shot|fell|broke|broken)\b/g) ?? [];
+    if (closing && verbs.length < 2 && !/\b(?:that|which|who|whose|when|where|since|until|before|after|by \d|than|not)\b|n't|\b[a-z]+ing\b/.test(text))
+        return Number(closing[1]);
+}
 const numbers = ["", "", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 /** The words before the verb, when the sentence starts with a simple subject. */
 function openingSubject(text) {
@@ -3206,22 +3226,25 @@ function openingSubject(text) {
     return { text: words.slice(0, at).join(" "), verb: words[at], rest: words.slice(at).join(" ") };
 }
 /** It, They, He or She for a subject the previous sentence just named. */
-function pronounFor(subject, other, card, sentences) {
-    if (/^(?:It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text))
+function pronounFor(subject, other, card, sentences, article) {
+    if (/^(?:I|It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text))
         return;
-    if (/^(?:\p{Lu}[\p{L}’'.-]*(?: |$)){1,4}$/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !/\b(?:are|were|have|do)\b/.test(subject.verb + " " + other.verb)) {
+    const verbs = subject.verb + " " + other.verb, plural = /\b(?:are|were|have|do)\b/.test(verbs);
+    if (/^\p{Lu}/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !plural) {
         // "Shafak spent her teenage years" says who "she" is. A "his" after another name could be anyone's.
         const own = (words) => sentences.some(text => text.startsWith(subject.text + " ") && new RegExp(`^[^\\p{Lu}]*\\b(?:${words})\\b`, "u").test(text.slice(subject.text.length)));
-        const he = own("he|his|himself"), she = own("she|her|herself");
-        if (he !== she)
-            return he ? "He" : "She";
+        const he = own("he|his|himself"), she = own("she|her|herself"), it = own("it|its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article);
+        // Without that proof the name stays: "Einstein ... It" would be wrong, and "Austria ... He" too.
+        return Number(he) + Number(she) + Number(it) === 1 ? he ? "He" : she ? "She" : "It" : undefined;
     }
     // "The president is ..." needs a he or a she that the text may not give.
-    if (/(?:er|or|ist|ian|dent|ant|king|queen|man|woman|child|chief|people|prince|princess|monk|judge|pope|baby|wife|husband|son|hero)$/i.test(subject.text) && !/(?:river|water|tower|paper|number|layer|power|letter|weather|winter|summer|order|chapter|plant|continent|elephant|spider|tiger|computer|motor|factor|sector|reactor|labor|colou?r|harbou?r|flower|copper|silver|crater|glacier|border|corridor)$/i.test(subject.text))
+    if (/(?:er|or|ist|ian|dent|ant|king|queen|man|woman|child|chief|people|prince|princess|monk|judge|pope|baby|wife|husband|son|hero|assassin|captain|poet|boy|girl|bride|groom|widow|thief|athlete|pilot|cook|chef|nurse|patient|victim|champion|saint|general|sultan|shah|tsar|count|duke|duchess|knight|bishop|priest|expert|guest|host|guard|scribe|secretary|friend|deputy|clerk|critic|mechanic|architect|representative|private|sergeant|major|colonel|suspect|native|slave|nun|lord|lady|mother|sibling|twin|spy|maid|crew|couple|family|team|band)$/i.test(subject.text) && !/(?:river|water|tower|paper|number|layer|power|letter|weather|winter|summer|order|chapter|plant|continent|elephant|spider|tiger|computer|motor|factor|sector|reactor|labor|colou?r|harbou?r|flower|copper|silver|crater|glacier|border|corridor)$/i.test(subject.text))
         return;
-    const verbs = subject.verb + " " + other.verb;
-    if (/\b(?:are|were|have|do)\b/.test(verbs))
+    if (plural)
         return /\b(?:is|was|has|does)\b/.test(verbs) ? undefined : "They";
+    // "A sajal would be lord of a town": the word is new, but the role belongs to a person.
+    if (sentences.some(text => /\b(?:is|was|be|became|been|as) (?:an? |the )?(?:[a-z-]+ )?(?:lord|ruler|king|queen|leader|governor|noble\w*|priest\w*|born|married|appointed|crowned|hired|jailed|imprisoned|sentenced|executed|buried)\b/.test(text) && text.startsWith(subject.text + " ")))
+        return;
     if (/\b(?:is|was|has|does)\b/.test(verbs))
         return /\b(?:he|she|his|her)\b/i.test(card) ? undefined : "It";
 }
@@ -3254,17 +3277,18 @@ function polishCard(input, article) {
             seenAlso = true;
         }
         // "In 1990, ... In 1992, ..." reads like a table. Count the years instead.
-        const year = text.match(/^In (\d{4}), (?=\S)/);
-        const earlier = [...new Set(previous.match(/\b1\d{3}\b|\b20[0-3]\d\b/g) ?? [])];
-        if (year && earlier.length === 1 && !/\b(?:until|since|from|by|between|before)\b/i.test(previous)) {
-            const gap = Number(year[1]) - Number(earlier[0]);
+        // "In 2014, Albania is a candidate" needs its year.
+        const year = /^In \d{4}, [^,]*? (?:is|are|has|have) /.test(text) ? null : text.match(/^In (\d{4}), (?=\S)/);
+        const earlier = eventYear(previous);
+        if (year && earlier) {
+            const gap = Number(year[1]) - earlier;
             const link = gap === 0 ? "That same year, " : gap === 1 ? (0, plain_english_1.choose)(text, ["A year later, ", "The next year, "]) : gap > 1 && gap <= 10 ? numbers[gap] + " years later, " : "";
             if (link)
                 text = link + text.slice(year[0].length);
         }
         const before = openingSubject(previous), now = openingSubject(text);
         if (before && now && before.text === now.text) {
-            const pronoun = pronounFor(now, before, card, [previous, text]);
+            const pronoun = pronounFor(now, before, card, [previous, text], article);
             if (pronoun)
                 text = pronoun + " " + now.rest;
         }
@@ -3280,7 +3304,7 @@ function polishCard(input, article) {
         const before = openingSubject(lines[i - 1].text), now = openingSubject(lines[i].text);
         if (!before || !now || (0, plain_english_1.wordCount)(lines[i - 1].text) + (0, plain_english_1.wordCount)(lines[i].text) > 18 || /[,;:?!]| and /.test(lines[i - 1].text + lines[i].text))
             continue;
-        const same = before.text === now.text || /^(?:It|They|He|She)$/.test(now.text) && pronounFor(before, before, lines[i].text + " " + lines[i - 1].text, [lines[i - 1].text, before.text + " " + now.rest]) === now.text;
+        const same = before.text === now.text || /^(?:It|They|He|She)$/.test(now.text) && pronounFor(before, before, lines[i].text + " " + lines[i - 1].text, [lines[i - 1].text, before.text + " " + now.rest], article) === now.text;
         if (!same)
             continue;
         lines.splice(i - 1, 2, { text: lines[i - 1].text.replace(/\.$/, "") + " and " + now.rest, quotes: [...new Set([...lines[i - 1].quotes, ...lines[i].quotes])] });
