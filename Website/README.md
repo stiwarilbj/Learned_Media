@@ -15,14 +15,14 @@ To build the GitHub Pages version locally, run `npm run build:github-pages`. It 
 
 ## Use
 
-1. Select topics and press **Start learning**. Without a key, cards come from Wikipedia
+1. Select topics and press **Start learning**. Without a key, cards come from Wikipedia and [three other free websites](../README.md#where-facts-come-from)
 2. For cards written by Gemini and for questions, open **Settings**, paste a Gemini API key, and press **Connect Gemini**
 3. Use **Learn more** or ask questions on fact cards
 4. Open **Videos**, add a YouTube Data API v3 key in Settings, and import the approved creator library
 
-No demo facts are included. Every card comes from a Wikipedia article. Keys are remembered in encrypted browser storage and sync privately with your signed-in Google account; the Settings page links directly to [Google AI Studio](https://aistudio.google.com/app/apikey).
+No demo facts are included. Every card comes from an article on Wikipedia or one of those websites, and names it. Keys are remembered in encrypted browser storage and sync privately with your signed-in Google account; the Settings page links directly to [Google AI Studio](https://aistudio.google.com/app/apikey).
 
-On GitHub Pages, Gemini and Wikipedia requests run directly in your browser. API keys are sent to Google for provider requests and to the account-private credential table for sync. They are excluded from workspace snapshots and never committed to GitHub.
+On GitHub Pages, requests to Gemini, Wikipedia and the other reference websites run directly in your browser. API keys are sent to Google for provider requests and to the account-private credential table for sync. They are excluded from workspace snapshots and never committed to GitHub.
 
 The Videos workspace uses the same account-scoped storage for its YouTube key. Settings includes direct links to create a Google Cloud project, enable YouTube Data API v3, and create a restricted API key. The imported catalog is kept in IndexedDB and only approved creators and individually approved videos are used.
 
@@ -74,7 +74,7 @@ Prompt conflicts follow an explicit content priority: the current question/task,
 
 Standalone cards and question answers use separate compact builders. Cards retain exact sentence counts, topic difficulty, and evidence IDs. Answers use only relevant card context and question evidence, with preferred length that can expand to cover every requested part; card generation settings are excluded from answer context.
 
-The browser retrieves an article through the Wikipedia cache and ranks passages locally by topic, length and difficulty. The article title is normally the topic's own label. `lib/topic-articles.ts` lists the checked article for labels that mean something else on Wikipedia, such as Computer Architecture > Buses, and for labels with no article of their own, such as Floods > Other Flash Floods, keyed by the branch above them. Without an entry, a missing title falls back to the first search result for the label, which can be only loosely related. It sends one passage from one section to Gemini, with up to two adjacent paragraphs. A topic with no suitable passage costs no Gemini call.
+The browser retrieves an article through the Wikipedia cache and ranks passages locally by topic, length and difficulty. `lib/card-sources.ts` decides which other website may cover a topic. The article title is normally the topic's own label. `lib/topic-articles.ts` lists the checked article for labels that mean something else on Wikipedia, such as Computer Architecture > Buses, and for labels with no article of their own, such as Floods > Other Flash Floods, keyed by the branch above them. Without an entry, a missing title falls back to the first search result for the label, which can be only loosely related. It sends one passage from one section to Gemini, with up to two adjacent paragraphs. A topic with no suitable passage costs no Gemini call.
 
 Grounding responses contain sentence indexes and evidence IDs only. Local restoration checks every reference against the current card’s allowlist, restores exact quotation/section/source data, and runs citation validation. Unknown IDs, IDs assigned only to another card, empty ID lists, and out-of-range sentence indexes reject the affected card without discarding completed cards.
 

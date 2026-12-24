@@ -1,6 +1,6 @@
 # Learned Media
 
-Learn topics with Wikipedia-backed fact cards and a curated video library. Use the website or the native macOS app.
+Learn topics with fact cards drawn from Wikipedia and other free references, plus a curated video library. Use the website or the native macOS app.
 
 ## Website
 
@@ -16,11 +16,11 @@ The Learning URL serves the same app with the shared Project Lab navbar above it
 
 Cards appear one at a time. The website writes a card, shows it, then starts the next. After seven cards, press **Continue learning** for more. Topic and setting changes apply to the next card.
 
-Wikipedia limits how many requests a network can make each minute. When it asks for a pause, the feed says so, waits up to about a minute and carries on. After that, press **Try again**. This also applies to Gemini cards, because each one starts from a Wikipedia passage.
+Wikipedia limits how many requests a network can make each minute. During a pause, cards can come from the other websites below. If none of them covers your topic, the feed says so, waits up to about a minute and carries on. After that, press **Try again**. Gemini cards wait too, because each one starts from a Wikipedia passage.
 
 With a Gemini key, Gemini writes cards from a Wikipedia passage on both the website and the Mac app. One card takes one request:
 
-- The first card of a run is an edited Wikipedia excerpt, so reading starts right away.
+- The first card of a run is an edited excerpt, so reading starts right away.
 - If a Gemini card takes longer than 4 seconds, an excerpt about your next topic appears first. The Gemini card follows when it’s done, so its request isn’t wasted.
 - `gemini-3.6-flash` goes first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. The next model is tried only when one quickly reports a limit or an outage. A card that takes about 9 seconds is abandoned after that one request. An excerpt takes its place, and Gemini rests for 20 seconds. The rest gets longer each time this repeats.
 - A model that reaches its daily limit is left alone for up to an hour at a time, while the others carry on.
@@ -28,16 +28,30 @@ With a Gemini key, Gemini writes cards from a Wikipedia passage on both the webs
 
 Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
-Without a working key or model, the website and the Mac app edit Wikipedia excerpts on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It works in four steps:
+Without a working key or model, the website and the Mac app edit excerpts from real articles on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It works in four steps:
 
 1. **Pick a passage.** Every paragraph is scored on how it reads: things that happen, reasons, contrasts and records count for it, while jargon, lists, stock phrases and unexplained names count against it. One dull sentence in the middle may be left out.
 2. **Edit each sentence.** Formatting, asides and overly exact dates and figures go. Long sentences are split, stiff phrases become everyday ones, and “was written by” becomes “wrote” when a person is named.
 3. **Edit the card as a whole.** Repeated subjects become “it” or “they”, short sentences are joined, openings vary, and “In 1986 … In 1988 …” becomes “Two years later …”.
-4. **Write a title from the fact**, such as “Why sea ice floats on the ocean’s surface”.
+4. **Write a title from the fact**, such as “Why sea ice floats on the ocean’s surface” or “What led to the War of 1812”.
 
-The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
+The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage in the same article.
 
-To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Only use Wikipedia for fact cards**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
+### Where facts come from
+
+Cards written without Gemini take turns between Wikipedia and three other free websites:
+
+| Website | Used for | License |
+| --- | --- | --- |
+| [Simple English Wikipedia](https://simple.wikipedia.org/) | Any topic except diseases, where its numbers are often old | CC BY-SA 4.0 |
+| [Wikivoyage](https://en.wikivoyage.org/) | Geography topics, from the part of each guide that describes the place | CC BY-SA 4.0 |
+| [MedlinePlus](https://medlineplus.gov/) | Diseases and matching custom topics | Public domain |
+
+Another website is used only when its passage reads well, or when Wikipedia is busy or has no article. Every card names and links to its source. To stay with the main English Wikipedia, choose **Settings → Where facts come from → Only Wikipedia**. The choice is saved with your workspace.
+
+Browsers can’t read MedlinePlus directly, so the app carries a copy of its topic summaries in `Website/public/medlineplus.json`. To refresh that copy, run `npm run update:medlineplus` and then `npm run generate:native` from `Website`.
+
+To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Write cards without Gemini**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
 
 ### Run locally
 
@@ -63,7 +77,7 @@ Workspace saves and imports validate supported formats and required fields befor
 
 The website remembers API keys in encrypted browser storage. When you sign in with Google, Gemini and YouTube keys sync privately to the same account across devices and sessions, separately from workspace data. Signing out clears account keys from the active session; Remove clears that key from the account too. Offline edits remain saved locally and retry on reconnection. The imported YouTube catalog stays on the device. Keys are never committed to GitHub.
 
-On GitHub Pages, requests to Gemini, Wikipedia, and YouTube run directly from your browser.
+On GitHub Pages, requests to Gemini, YouTube, Wikipedia and the other reference websites run directly from your browser.
 
 Workspace saves keep one active write and only the latest waiting snapshot. New edits and workspace switches preserve active uploads; failed uploads retain their exact revision for retry. Recovery journals wait for local persistence and, when signed in, the corresponding cloud acknowledgment. Older writes cannot clear newer recovery entries.
 

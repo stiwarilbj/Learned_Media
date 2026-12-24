@@ -3,6 +3,7 @@ import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
 import { articleForTopic, matchingArticle } from "./topic-lookup";
+import { articleFromSite, originalArticle, otherSites, sourceSite } from "./card-sources";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
 import type { AnswerPresentation, AnswerStructure, CardGlossaryEntry, Difficulty, FactCard, FeedSettings, GeminiAccessIssue, GeminiModelCheck, GeminiModelOutcome, GeminiStatus, LearningMessage, QuestionInstructionPreference, ResolvedAnswerStructure, SavedCardGlossary, WikipediaSource } from "./types";
@@ -30,6 +31,13 @@ const MODEL_COOLDOWN_MS = 45_000;
 export const DEFAULT_CARD_GENERATION_COUNT = 7;
 const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
 const CARD_SOURCE_TIMEOUT_MS = 12_000;
+/** Other websites are a bonus, so a slow one shouldn't hold up the card. */
+const OTHER_SITE_TIMEOUT_MS = 5_000;
+/** After a timeout, cards start with Wikipedia for a while, so a slow website holds up one card and not every second one. */
+const OTHER_SITE_REST_MS = 60_000;
+let otherSitesRestUntil = 0;
+/** The score an excerpt from another website needs when Wikipedia could provide one instead. About three in four opening cards from Wikipedia reach it. */
+const GOOD_EXCERPT_SCORE = 2;
 /** How long the feed waits for Gemini before a Wikipedia card takes the turn. */
 export const CARD_PATIENCE_MS = 4_000;
 // Flash usually needs a few seconds for a card. After this long it has stalled.
@@ -918,7 +926,7 @@ type FactRequest = {
   factAngle?: FactAngle;
   /** Position in the feed. It only rotates the accent color. */
   index?: number;
-  /** Use a Wikipedia excerpt right away, without asking Gemini. */
+  /** Use an edited excerpt right away, without asking Gemini. */
   quick?: boolean;
   signal?: AbortSignal;
   onProgress?: (event: GeminiProgressEvent) => void;
@@ -929,9 +937,19 @@ export function generateGeminiFact(request: FactRequest) {
   return generateFact(request, false);
 }
 
-/** Write one card with Gemini, or from the same Wikipedia article when Gemini can’t. */
+/** Write one card with Gemini, or from a Wikipedia article or another free website when Gemini can’t. */
 export function generateFeedFact(request: FactRequest) {
   return generateFact(request, true);
+}
+
+/** A signal that also stops after a time limit. */
+function timeLimited(limitMs: number, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, limitMs);
+  return { signal: controller.signal, done() { clearTimeout(timer); signal?.removeEventListener("abort", stop); } };
 }
 
 async function generateFact({ apiKey, allowSavedKey = false, sessionId = "default-session", topic, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, index = 0, quick = false, signal, onProgress }: FactRequest, allowExcerpts: boolean): Promise<GeneratedCard> {
@@ -963,39 +981,55 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
   const useModel = Boolean(pool && !quick && (pool.ready || allowSavedKey && !pool.rejected) && !(allowExcerpts && (pool.cardPassage || pool.cardsPausedUntil > Date.now())));
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
 
-  // Bound the entire lookup, including any redirects and search fallback.
-  const lookup = new AbortController();
-  const stopLookup = () => lookup.abort();
-  signal?.addEventListener("abort", stopLookup, { once: true });
-  const lookupTimer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
-  let passages: CardPassage[];
-  let sources: WikipediaSource[];
-  try {
-    ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal,
-      useModel ? quote => allowExcerpts && pool!.spentPassages.has(factAngle + quote) : undefined));
-  } catch (error) {
-    if (signal?.aborted) throw abortError();
-    if (!lookup.signal.aborted) throw error;
-    throw new GeminiFailure("Wikipedia took too long to load " + label + ". Check your connection and try again.");
-  } finally {
-    clearTimeout(lookupTimer);
-    signal?.removeEventListener("abort", stopLookup);
-  }
-  if (signal?.aborted) throw abortError();
-  let lastError = "Wikipedia had no suitable passage for " + label + ".";
-
-  const newExcerpt = () => {
+  const newExcerpt = (sources: readonly WikipediaSource[], minimumScore = -Infinity) => {
     // Leave the passage Gemini is working on to Gemini, so the two cards differ.
     const exclude = pool?.cardPassage ? [pool.cardPassage] : [];
     for (const source of sources) {
       for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude)) {
+        if (choice.score < minimumScore) break;
         const card = excerptCard(source, choice, slot);
         if (isNew(card)) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
       }
     }
   };
+  const excerptFromOtherSites = async (onlyGood: boolean) => {
+    const { signal: siteSignal, done } = timeLimited(OTHER_SITE_TIMEOUT_MS, signal);
+    try {
+      for (const site of otherSites(slot.path, index, settings.sources)) {
+        const source = await articleFromSite(site, slot.path, siteSignal).catch(() => undefined);
+        if (signal?.aborted) throw abortError();
+        if (siteSignal.aborted) {
+          otherSitesRestUntil = Date.now() + OTHER_SITE_REST_MS;
+          return;
+        }
+        const excerpt = source && newExcerpt([source], onlyGood ? GOOD_EXCERPT_SCORE : undefined);
+        if (excerpt) return excerpt;
+      }
+    } finally { done(); }
+  };
+  // Every second card starts with another website, so a feed doesn't lean on one source.
+  const startElsewhere = allowExcerpts && !useModel && index % 2 === 1 && Date.now() >= otherSitesRestUntil;
+  const elsewhere = startElsewhere ? await excerptFromOtherSites(true) : undefined;
+  if (elsewhere) return elsewhere;
+
+  // Bound the entire lookup, including any redirects and search fallback.
+  const lookup = timeLimited(CARD_SOURCE_TIMEOUT_MS, signal);
+  let passages: CardPassage[] = [];
+  let sources: WikipediaSource[] = [];
+  let lookupError: unknown;
+  try {
+    ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal,
+      useModel ? quote => allowExcerpts && pool!.spentPassages.has(factAngle + quote) : undefined));
+  } catch (error) {
+    if (signal?.aborted) throw abortError();
+    lookupError = lookup.signal.aborted ? new GeminiFailure("Wikipedia took too long to load " + label + ". Check your connection and try again.") : error;
+    if (!allowExcerpts) throw lookupError;
+  } finally { lookup.done(); }
+  if (signal?.aborted) throw abortError();
+  let lastError = "Wikipedia had no suitable passage for " + label + ".";
+
   // Gemini would mostly repeat an earlier card here, so ask it only when no excerpt is left.
-  const unused = allowExcerpts && passages[0]?.reused === 1 ? newExcerpt() : undefined;
+  const unused = allowExcerpts && passages[0]?.reused === 1 ? newExcerpt(sources) : undefined;
   if (unused) return unused;
 
   if (useModel && passages.length) {
@@ -1054,11 +1088,13 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
   }
   if (signal?.aborted) throw abortError();
   if (allowExcerpts) {
-    const excerpt = newExcerpt();
-    if (excerpt) return excerpt;
     const busy = sources.length ? undefined : wikipediaBusyError();
+    // Waiting for Wikipedia beats a weak card. Without an article there, any readable passage will do.
+    const excerpt = newExcerpt(sources) ?? (busy && startElsewhere ? undefined : await excerptFromOtherSites(Boolean(busy)));
+    if (excerpt) return excerpt;
     if (busy) throw busy;
-    lastError = sources.length ? "No new readable Wikipedia passage for " + label + ". Try another topic."
+    if (lookupError) throw lookupError;
+    lastError = sources.length ? "No new readable passage for " + label + ". Try another topic."
       : "Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.";
   }
   const failure = new GeminiFailure(lastError, undefined, outcomes);
@@ -1080,13 +1116,13 @@ async function generateCardGlossary({ apiKey, sessionId = "default-session", car
         .map(item => `${item.section ? `[Section: ${item.section}]\n` : ""}${item.quote}`).join("\n\n");
     }
     if (!extract) {
-      const article = await resolveWikipediaArticle(source.title, signal);
+      const article = await originalArticle(source, signal);
       extract = article?.extract?.trim() ?? "";
     }
     return extract ? { source: { title: source.title, url: source.canonicalUrl ?? source.url, canonicalUrl: source.canonicalUrl ?? source.url }, originalIndex: sourceIndex, extract } : undefined;
   }));
   const available = resolved.filter((item): item is NonNullable<typeof item> => Boolean(item));
-  if (!available.length) throw new GeminiFailure("The cited Wikipedia passages could not be loaded to explain these terms.", undefined, [], undefined, true);
+  if (!available.length) throw new GeminiFailure("The cited passages could not be loaded to explain these terms.", undefined, [], undefined, true);
   const evidence = available.map((item, index) => ({ index, title: item.source.title, extract: item.extract.slice(0, 12_000) }));
   const prompt = buildLearningPrompt({ action: "glossary", card: { topicPath: card.topicPath, hook: card.hook, title: card.title, body: card.body, claim: card.claim }, evidence });
   const result = await requestStructured<{ entries?: Array<{ term?: unknown; definition?: unknown; citationIndexes?: unknown }> }>(apiKey, sessionId, prompt, {
@@ -1132,18 +1168,20 @@ export async function generateLearningResponse(request: GlossaryLearningRequest 
   if (!apiKey.trim()) throw new GeminiFailure("Add your Gemini API key in Settings before asking for more detail.", undefined, [], undefined, false);
   const cachedOriginals = card.sources.filter(source => source.extract?.trim());
   const cachedTitles = new Set(cachedOriginals.map(source => source.title.toLocaleLowerCase()));
-  const missingOriginalTitles = card.sources.filter(source => !cachedTitles.has(source.title.toLocaleLowerCase())).map(source => source.title);
-  const [fetchedOriginals, questionSources] = await Promise.all([
+  const missingOriginals = card.sources.filter(source => !cachedTitles.has(source.title.toLocaleLowerCase()));
+  const missingOriginalTitles = missingOriginals.filter(source => sourceSite(source).id === "wikipedia").map(source => source.title);
+  const [otherOriginals, fetchedOriginals, questionSources] = await Promise.all([
+    Promise.all(missingOriginals.filter(source => sourceSite(source).id !== "wikipedia").slice(0, 3).map(source => originalArticle(source, signal))),
     missingOriginalTitles.length ? resolveWikipediaSources(missingOriginalTitles, 3, signal, { includeImages: false }) : Promise.resolve([]),
     action === "question" && effectiveQuestion ? resolveWikipediaSources([effectiveQuestion], 2, signal, { includeImages: false }) : Promise.resolve([])
   ]);
   const originalSources = [
     ...cachedOriginals,
-    ...fetchedOriginals.map(source => ({ ...source, extract: selectEvidence(source.extract ?? "", card.title + " " + card.body, 5) }))
+    ...[...fetchedOriginals, ...otherOriginals.filter(source => source !== undefined)].map(source => ({ ...source, extract: selectEvidence(source.extract ?? "", card.title + " " + card.body, 5) }))
   ];
   const originalUrls = new Set(originalSources.map((source) => source.canonicalUrl ?? source.url));
   const sources = Array.from(new Map([...originalSources, ...questionSources].map((source) => [source.canonicalUrl ?? source.url, source])).values()).slice(0, 5);
-  if (!sources.length) throw new GeminiFailure("Wikipedia did not return the cited pages for this fact.", undefined, [], undefined, true);
+  if (!sources.length) throw new GeminiFailure("The cited pages for this fact could not be loaded.", undefined, [], undefined, true);
   sources.forEach(source => {
     if (!originalUrls.has(source.canonicalUrl ?? source.url)) source.extract = selectEvidence(source.extract ?? "", effectiveQuestion?.trim() ? effectiveQuestion : card.title, 5);
   });

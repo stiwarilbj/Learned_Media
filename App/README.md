@@ -2,9 +2,9 @@
 
 Download the repository ZIP, unzip it, open App, and double-click Learned Media.app. The app stores learning data in your normal macOS Application Support folder and remembers API keys securely in this Mac’s Keychain. Signing in with Google privately syncs Gemini and YouTube keys with the same account on the website and other devices. Sign out clears them from the active session; Remove also clears the account copy.
 
-Choose your topics and press Start learning. No API key is needed: the app downloads the matching Wikipedia article and rewrites a short passage in plainer English, one card at a time. **Learn more** adds another passage from the same article.
+Choose your topics and press Start learning. No API key is needed: the app downloads a matching article from Wikipedia or [another free website](../README.md#where-facts-come-from) and rewrites a short passage in plainer English, one card at a time. Settings has a choice to use only Wikipedia. **Learn more** adds another passage from the same article.
 
-For far better results, add a free Gemini key. Open Settings, paste the key, and press Connect Gemini. The AI Studio link is built into the app. Gemini then writes the cards, answers questions and explains terms. Each card takes one request. The first card of a run is always a Wikipedia passage, so you can start reading right away. If Gemini is slow or can’t finish a card, a Wikipedia passage takes its place. Opening the app doesn’t use any of your Gemini limit.
+For far better results, add a free Gemini key. Open Settings, paste the key, and press Connect Gemini. The AI Studio link is built into the app. Gemini then writes the cards, answers questions and explains terms. Each card takes one request. The first card of a run is always an edited excerpt, so you can start reading right away. If Gemini is slow or can’t finish a card, an excerpt takes its place. Opening the app doesn’t use any of your Gemini limit.
 
 Google sign-in is included through Supabase and returns through the app’s learnedmedia:// callback. The dedicated Supabase project is ready; the remaining owner step is to add a Google Cloud OAuth client ID and secret under Authentication > Providers and allow the callback URL learnedmedia://auth/callback.
 

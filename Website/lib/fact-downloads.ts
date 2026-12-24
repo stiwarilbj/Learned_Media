@@ -177,7 +177,7 @@ export function exportText(
       `Hook: ${card.hook}`,
       `Fact: ${card.body}`,
       `Topic path: ${card.topicPath.join(" / ")}`,
-      "Wikipedia Sources:",
+      "Sources:",
     );
     (card.sources ?? []).forEach((source) =>
       lines.push(`- ${source.title}`, `  ${source.url}`),

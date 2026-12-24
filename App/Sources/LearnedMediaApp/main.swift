@@ -974,11 +974,24 @@ private final class LocalWorkspaceStore {
     }
 }
 
+/// Wikimedia sites that share one API.
+private enum WikiSite: String, Sendable {
+    case wikipedia, simple, wikivoyage
+    var api: String {
+        switch self {
+        case .wikipedia: "https://en.wikipedia.org/w/api.php"
+        case .simple: "https://simple.wikipedia.org/w/api.php"
+        case .wikivoyage: "https://en.wikivoyage.org/w/api.php"
+        }
+    }
+}
+
 private final class WikipediaClient: @unchecked Sendable {
     private let session = BoundedURLSession()
     private let limiter = WikipediaRequestLimiter()
     private let retryAfterDateParser = RetryAfterDateParser()
     private let pageCache = WikipediaPageCache()
+    private let otherPageCaches: [WikiSite: WikipediaPageCache] = [.simple: WikipediaPageCache(), .wikivoyage: WikipediaPageCache()]
     private let downloads = ConditionalDownloadCache()
     private func request<T: Decodable>(_ url: URL, priority: Int = 0) async throws -> T {
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -1085,14 +1098,18 @@ private final class WikipediaClient: @unchecked Sendable {
         }
         return false
     }
-    private func apiURL(_ values: [String: String]) -> URL? {
-        var components = URLComponents(string: "https://en.wikipedia.org/w/api.php")
+    private func apiURL(_ values: [String: String], site: WikiSite = .wikipedia) -> URL? {
+        var components = URLComponents(string: site.api)
         components?.queryItems = ([URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "origin", value: "*")] + values.map { URLQueryItem(name: $0.key, value: $0.value) }).sorted { $0.name < $1.name }
         return components?.url
     }
-    private func fetchPage(_ title: String) async -> WikipediaPageResponse.Query.Page? {
-        guard !Task.isCancelled, let url = apiURL(["action": "query", "titles": title, "redirects": "1", "prop": "pageimages|info|extracts", "inprop": "url", "explaintext": "1", "exsectionformat": "wiki", "piprop": "thumbnail|name", "pilicense": "free", "pithumbsize": "1200"]) else { return nil }
-        return await pageCache.pageOrLoad(title) { [weak self] in
+    private func fetchPage(_ title: String, site: WikiSite = .wikipedia) async -> WikipediaPageResponse.Query.Page? {
+        // Other sites only provide text. Their lists of meanings are marked, so none is mistaken for an article.
+        let details = site == .wikipedia ? ["prop": "pageimages|info|extracts", "piprop": "thumbnail|name", "pilicense": "free", "pithumbsize": "1200"]
+            : ["prop": "info|extracts|pageprops", "ppprop": "disambiguation"]
+        let shared = ["action": "query", "titles": title, "redirects": "1", "inprop": "url", "explaintext": "1", "exsectionformat": "wiki"]
+        guard !Task.isCancelled, let url = apiURL(shared.merging(details) { first, _ in first }, site: site) else { return nil }
+        return await (otherPageCaches[site] ?? pageCache).pageOrLoad(title) { [weak self] in
             guard let self, !Task.isCancelled,
                   let response: WikipediaPageResponse = try? await self.request(url),
                   !Task.isCancelled, response.error == nil else { return nil }
@@ -1149,10 +1166,10 @@ private final class WikipediaClient: @unchecked Sendable {
     }
 
     /// With `searching`, the first search match stands in for a title that has no article.
-    func article(title: String, searching: Bool = false) async -> [String: Any]? {
-        var match = await fetchPage(title)
-        if match == nil, searching, !Task.isCancelled, let found = await searchTitles(title).first { match = await fetchPage(found) }
-        guard !Task.isCancelled, let page = match,
+    func article(title: String, searching: Bool = false, site: WikiSite = .wikipedia) async -> [String: Any]? {
+        var match = await fetchPage(title, site: site)
+        if match == nil, searching, site == .wikipedia, !Task.isCancelled, let found = await searchTitles(title).first { match = await fetchPage(found) }
+        guard !Task.isCancelled, let page = match, page.pageprops?.disambiguation?.isSet != true,
               let canonicalTitle = page.title, let url = page.fullurl, let extract = page.extract else { return nil }
         return ["title": canonicalTitle, "url": url, "canonicalUrl": url, "extract": extract]
     }
@@ -1202,9 +1219,11 @@ private final class WikipediaClient: @unchecked Sendable {
     }
 
     func image(for source: [String: Any]) async -> [String: Any]? {
-        guard let sourceTitle = source["title"] as? String,
-              let page = await pageCache.page(sourceTitle),
-              let sourceURL = page.fullurl else { return nil }
+        guard let sourceTitle = source["title"] as? String else { return nil }
+        // A card from another website hasn't loaded the Wikipedia article that holds the picture.
+        let address = source["canonicalUrl"] as? String ?? source["url"] as? String ?? ""
+        let match = address.hasPrefix("https://en.wikipedia.org/") ? await pageCache.page(sourceTitle) : await fetchPage(sourceTitle)
+        guard let page = match, let sourceURL = page.fullurl else { return nil }
         if let pageimage = page.pageimage,
            let info = await fetchImageInfo(fileName: pageimage, size: 1400) {
             let credit = info.extmetadata?["Artist"]?.value ?? info.extmetadata?["Credit"]?.value ?? "Wikipedia image"
@@ -1410,8 +1429,8 @@ private final class GeminiClient {
         await wikipedia.image(for: source)
     }
 
-    func wikipediaArticle(title: String, searching: Bool) async -> [String: Any]? {
-        await wikipedia.article(title: title, searching: searching)
+    func wikipediaArticle(title: String, searching: Bool, site: WikiSite) async -> [String: Any]? {
+        await wikipedia.article(title: title, searching: searching, site: site)
     }
 
     func wikipediaCoordinates(titles: [String]) async -> [[String: Any]]? {
@@ -1698,7 +1717,7 @@ private final class GeminiClient {
                 if !sourceArray.contains(where: { (($0["canonicalUrl"] as? String) ?? ($0["url"] as? String)) == sourceURL }) { sourceArray.append(source) }
             }
         }
-        guard !sourceArray.isEmpty else { throw NativeError(message: "Wikipedia did not return the cited pages for this fact.") }
+        guard !sourceArray.isEmpty else { throw NativeError(message: "The cited pages for this fact could not be loaded.") }
         sourceArray = sourceArray.map { original in
             var source = original
             if !originalURLs.contains((original["canonicalUrl"] as? String) ?? (original["url"] as? String ?? "")) {
@@ -2076,9 +2095,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
         case "wikipediaArticle":
             let title = payload["title"] as? String ?? ""
             let searching = payload["search"] as? Bool ?? false
+            let site = WikiSite(rawValue: payload["site"] as? String ?? "") ?? .wikipedia
             let task = Task { [weak self] in
                 guard let self else { return }
-                let article = await gemini.wikipediaArticle(title: title, searching: searching)
+                let article = await gemini.wikipediaArticle(title: title, searching: searching, site: site)
                 guard !Task.isCancelled else { return }
                 respond(id: id, result: article.map { $0 as Any } ?? NSNull())
                 activeTasks[id] = nil
@@ -2093,14 +2113,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                 activeTasks[id] = nil
             }
             activeTasks[id] = task
-        case "countryOutlineData":
-            guard let url = Bundle.main.url(forResource: "country-outlines", withExtension: "json", subdirectory: "frontend"),
+        case "countryOutlineData", "healthTopicData":
+            let name = action == "healthTopicData" ? "medlineplus" : "country-outlines"
+            guard let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "frontend"),
                   let data = try? Data(contentsOf: url),
-                  let outlines = try? JSONSerialization.jsonObject(with: data) else {
-                respond(id: id, error: "The bundled country outlines could not be loaded.")
+                  let contents = try? JSONSerialization.jsonObject(with: data) else {
+                respond(id: id, error: "The bundled \(name) data could not be loaded.")
                 return
             }
-            respond(id: id, result: outlines)
+            respond(id: id, result: contents)
         case "learn":
             let card = payload["card"] as? [String: Any] ?? [:]
             let actionName = payload["action"] as? String ?? "learn"
@@ -2220,7 +2241,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func allowedExternal(_ url: URL) -> Bool {
         guard url.scheme == "https" else { return false }
         let host = url.host ?? ""
-        return host == "aistudio.google.com" || host == "console.cloud.google.com" || host == "www.youtube.com" || host == "youtube.com" || host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikimedia.org") || host.hasSuffix(".supabase.co")
+        return host == "aistudio.google.com" || host == "console.cloud.google.com" || host == "www.youtube.com" || host == "youtube.com" || host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikimedia.org") || host == "en.wikivoyage.org" || host == "medlineplus.gov" || host == "creativecommons.org" || host.hasSuffix(".supabase.co")
     }
 
     private func cloudConfiguration() throws -> (URL, String) {

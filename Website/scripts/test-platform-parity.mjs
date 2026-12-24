@@ -519,18 +519,18 @@ function geminiReply({model,body}){
  return {status:200,retryAfter:'',body:JSON.stringify({modelVersion:model,candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(card)}]}}]})};
 }
 /** Runs the app's own batch code with its native side and screen replaced. */
-function nativeBatch({topics,article,gemini}){
+function nativeBatch({topics,article,gemini,sources='wikipedia',health}){
  const calls=[],frames=[],requests=[],replay={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/batch-replay.js',import.meta.url),'utf8'),replay);
  const novelty={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/fact-novelty.js',import.meta.url),'utf8'),novelty);
- const state={key:gemini?'fixture-'+Math.random():'',geminiStatus:gemini?'saved':'not-configured',modelChecks:[],workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false},factMemory:[],rabbitHole:null,started:true};
+ const state={key:gemini?'fixture-'+Math.random():'',geminiStatus:gemini?'saved':'not-configured',modelChecks:[],workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false,sources},factMemory:[],rabbitHole:null,started:true};
  const context={state,performance,Set,Map,Promise,Error,Object,Array,Response,DOMException,AbortController,setTimeout,window:{setTimeout,clearTimeout,LEARNED_MEDIA_CARD_WRITER:nativeCardWriterFactory()},requestAnimationFrame(){},generationToken:0,cardRun:null,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
   batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,factNovelty:novelty.LEARNED_MEDIA_FACT_NOVELTY,wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
   factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
   ALLOWED_GEMINI_MODELS:require('../lib/gemini.ts').ALLOWED_GEMINI_MODELS,factFingerprint:card=>card.id,claimMemoryFingerprint:card=>card.claim,
   render(){frames.push({cards:state.cards.length,loading:state.loading});},
   acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);state.factMemory.push(context.normalizeMemory(card));return true;},
-  bridge(action,payload){calls.push(action==='wikipediaArticle'?payload.title+(payload.search?' (search)':''):action);if(action==='geminiRequest')requests.push(payload);let cancel;
-   const task=Promise.race([new Promise((_,reject)=>{cancel=()=>reject(new Error('Request canceled.'));}),Promise.resolve().then(()=>action==='geminiRequest'?gemini(payload):article(payload.title,payload.search))]);task.cancel=()=>{calls.push('cancel '+action);cancel();};return task;}};
+  bridge(action,payload){calls.push(action==='wikipediaArticle'?(payload.site?payload.site+': ':'')+payload.title+(payload.search?' (search)':''):action);if(action==='geminiRequest')requests.push(payload);let cancel;
+   const task=Promise.race([new Promise((_,reject)=>{cancel=()=>reject(new Error('Request canceled.'));}),Promise.resolve().then(()=>action==='geminiRequest'?gemini(payload):action==='healthTopicData'?health:article(payload.title,payload.search,payload.site))]);task.cancel=()=>{calls.push('cancel '+action);cancel();};return task;}};
  runInNewContext(native.slice(native.indexOf('  function memoryEvidence('),native.indexOf('  const app ='))+nativeCardWriterAdapter+native.slice(native.indexOf('  /** Limits and outages'),native.indexOf('  async function testKey('))+';api={generateBatch};normalizeMemory=normalizeMemory;',context);
  return {state,calls,frames,requests,run:()=>context.api.generateBatch(0,7)};
 }
@@ -562,6 +562,36 @@ test('the Mac app waits out a busy Wikipedia, and another topic replaces one wit
  assert.equal(missing.calls.filter(call=>call.startsWith('Nothing here')).length,3,'a topic that failed is not asked for again');
  const offline=nativeBatch({topics:[['Science','Volcano']],article:()=>null});await offline.run();
  assert.match(offline.state.generationError,/didn’t return an article for Volcano/);assert.equal(offline.state.loading,false);
+});
+test('the Mac app takes turns between Wikipedia and other websites, unless only Wikipedia is chosen',async()=>{
+ const elsewhere={title:'Volcano',url:'https://simple.wikipedia.org/wiki/Volcano',canonicalUrl:'https://simple.wikipedia.org/wiki/Volcano',extract:volcanoArticle.extract.replaceAll('People built','Farmers planted').replaceAll('Volcano watchers use','Volcano pilots use')};
+ const article=(_title,_search,site)=>site==='simple'?elsewhere:site?null:volcanoArticle;
+ const both=nativeBatch({topics:[['Science','Volcano']],article,sources:'all'});await both.run();
+ assert.equal(both.state.cards.length,7);
+ assert.match(both.state.cards[0].sources[0].url,/^https:\/\/en\.wikipedia\.org/);assert.match(both.state.cards[1].sources[0].url,/^https:\/\/simple\.wikipedia\.org/);
+ const one=nativeBatch({topics:[['Science','Volcano']],article,sources:'wikipedia'});await one.run();
+ assert.ok(one.calls.every(call=>call==='Volcano'));
+ const saved=JSON.parse(readFileSync(new URL('../public/medlineplus.json',import.meta.url),'utf8'));
+ const health=nativeBatch({topics:[['Science','Diseases','Cholera']],article:()=>null,sources:'all',health:saved});await health.run();
+ assert.ok(health.state.cards.length>0);assert.ok(health.state.cards.every(card=>card.sources[0].url.startsWith('https://medlineplus.gov/')));
+ assert.deepEqual(JSON.parse(readFileSync(new URL('../../App/Resources/frontend/medlineplus.json',import.meta.url),'utf8')),saved);
+});
+test('the Mac app never sends a request that is already canceled',async()=>{
+ let sent=0;const start=native.indexOf('  async function requestWikipediaArticle('),context={DOMException,bridge(){sent++;return Promise.resolve({});},withWikipediaTimeout:task=>task};
+ runInNewContext(native.slice(start,native.indexOf('\n  }\n',start)+5)+';api=requestWikipediaArticle;',context);
+ const run=new AbortController();run.abort();
+ await assert.rejects(context.api({title:'Volcano',site:'simple'},run.signal),{name:'AbortError'});assert.equal(sent,0);
+ assert.ok(await context.api({title:'Volcano'},new AbortController().signal));assert.equal(sent,1);
+});
+test('both apps offer the same choice of sources and name the website a card came from',()=>{
+ const view=readFileSync(new URL('../components/learned-media/SettingsView.tsx',import.meta.url),'utf8'),swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
+ for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);
+ const {sourceSite}=nativeCardWriter();
+ for(const [url,name] of [['https://en.wikipedia.org/wiki/A','Wikipedia'],['https://simple.wikipedia.org/wiki/A','Simple English Wikipedia'],['https://en.wikivoyage.org/wiki/A','Wikivoyage'],['https://medlineplus.gov/a.html','MedlinePlus']])assert.equal(sourceSite({url}).name,name);
+ for(const host of ['simple.wikipedia.org','en.wikivoyage.org'])assert.ok(swift.includes(`"https://${host}/w/api.php"`),host);
+ const {validateSnapshot}=require('../lib/snapshot-validation.ts'),snapshot=sources=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),cards:[],settings:{obscurity:5,displayMode:'text',sentenceLength:3,...(sources?{sources}:{})}});
+ for(const sources of [undefined,'all','wikipedia'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));
+ assert.equal(validateSnapshot(snapshot('anything'),'state','read'),false);
 });
 test('a changed key cancels the open Wikipedia request, and the running batch asks again',async()=>{
  let cancellations=3;

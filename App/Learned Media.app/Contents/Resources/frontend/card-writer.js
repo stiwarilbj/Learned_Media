@@ -2753,6 +2753,89 @@ function placeArticle(subject, place) {
 }
 
 },
+"card-sources": function(module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.sourceSite = sourceSite;
+exports.referenceKey = referenceKey;
+exports.otherSites = otherSites;
+exports.articleFromSite = articleFromSite;
+exports.originalArticle = originalArticle;
+const fact_quality_1 = require("./fact-quality");
+const topic_lookup_1 = require("./topic-lookup");
+const wikipedia_1 = require("./wikipedia");
+const catalogRoots = new Set(["History", "Science", "Geography", "Entertainment"]);
+const wikipedia = { id: "wikipedia", name: "Wikipedia", credit: "Wikipedia contributors", license: "CC BY-SA 4.0" };
+const extraSites = [
+    ["https://simple.wikipedia.org/", { id: "simple", name: "Simple English Wikipedia", credit: "Simple English Wikipedia contributors", license: "CC BY-SA 4.0" }],
+    ["https://en.wikivoyage.org/", { id: "wikivoyage", name: "Wikivoyage", credit: "Wikivoyage contributors", license: "CC BY-SA 4.0" }],
+    ["https://medlineplus.gov/", { id: "medlineplus", name: "MedlinePlus", credit: "MedlinePlus, National Library of Medicine", license: "Public domain" }]
+];
+/** The website a saved source came from. Its address says so, which also covers cards saved before there were several. */
+function sourceSite(source) {
+    const url = source?.canonicalUrl ?? source?.url ?? "";
+    return extraSites.find(([prefix]) => url.startsWith(prefix))?.[1] ?? wikipedia;
+}
+/** "Tick-Borne Encephalitis (TBE)" and "tick borne encephalitis" are the same topic. So are "Allergies" and "Allergy". */
+function referenceKey(name) {
+    return (0, fact_quality_1.normalizedText)(name.replace(/\([^)]*\)/g, " ")).replace(/^the /, "").split(" ")
+        .map(word => word.length > 4 ? word.replace(/ies$/, "y").replace(/(?<![sui])s$/, "") : word).join(" ");
+}
+/** Other websites that may cover the topic, closest match first. Each card starts with a different one. */
+function otherSites(path, index, sources = "all") {
+    if (sources === "wikipedia")
+        return [];
+    const custom = !catalogRoots.has(path[0]), sites = [];
+    if (custom || path.includes("Diseases"))
+        sites.push("medlineplus");
+    if (path[0] === "Geography")
+        sites.push("wikivoyage");
+    // Simple English articles on diseases often give death counts from decades ago.
+    if (!path.includes("Diseases"))
+        sites.push("simple");
+    const first = Math.floor(index / 2) % sites.length;
+    return [...sites.slice(first), ...sites.slice(0, first)];
+}
+/** Most of a travel guide is about hotels and buses. Its "Understand" part covers the place itself. */
+function aboutThePlace(extract) {
+    const part = extract.split(/^(?===[^=])/m).find(text => /^== *Understand *==/.test(text));
+    return part?.replace(/^== *Understand *==\s*/, "").replace(/^=(==+.*?==+)=$/gm, "$1");
+}
+async function healthArticle(names) {
+    const keys = names.map(referenceKey), topic = (await (0, wikipedia_1.loadHealthTopics)()).find(item => keys.some(key => item.names.includes(key)));
+    return topic && { title: topic.title, url: topic.url, canonicalUrl: topic.url, extract: topic.extract };
+}
+/** Smaller sites redirect missing topics to broad ones, such as "Western Europe" to "Europe" or "Hail" to "Ice pellets". */
+function sameSubject(asked, title) {
+    const words = (name) => (0, fact_quality_1.normalizedText)(name.replace(/\([^)]*\)/g, " ")).split(" ").filter(word => word.length > 2 && !/^(?:the|and|for|history)$/.test(word));
+    const found = words(title);
+    return words(asked).every(word => found.some(other => word === other || word.length > 3 && other.startsWith(word.slice(0, Math.max(4, Math.min(6, word.length - 1))))));
+}
+/** Volunteers write Simple English articles, sometimes in a hurry. Stray spaces, doubled words and missing capitals are a sign to look elsewhere. */
+function careless(extract) {
+    const slips = extract.match(/[a-z] [,.](?=\s)|[a-z]{2}\.[A-Z][a-z]|[a-z],[a-zA-Z]|[a-z]{3}\. [a-z]{3}|\bi\b|\b([a-z]{2,}) \1\b|\b(?:king|queen|president|prince) [A-Z]/g)?.length ?? 0;
+    return slips > 1 && slips / extract.length > .0005;
+}
+async function wikiArticle(site, title, signal) {
+    const article = await (0, wikipedia_1.resolveWikipediaArticle)(title, signal, undefined, true, site);
+    if (article?.extract && (!sameSubject(title, article.title) || site === "simple" && careless(article.extract)))
+        return;
+    const extract = article?.extract && site === "wikivoyage" ? aboutThePlace(article.extract) : article?.extract;
+    return article && extract ? { ...article, extract } : undefined;
+}
+/** One website's article on a topic, or nothing when it has none or can't be reached. */
+function articleFromSite(site, path, signal) {
+    return site === "medlineplus" ? healthArticle([path.at(-1), (0, topic_lookup_1.articleForTopic)(path)]) : wikiArticle(site, (0, topic_lookup_1.articleForTopic)(path), signal);
+}
+/** The full article behind a card's source, from the website it came from. */
+function originalArticle(source, signal, skipCooldown = false) {
+    const { id } = sourceSite(source);
+    if (id === "wikipedia")
+        return (0, wikipedia_1.resolveWikipediaArticle)(source.title, signal, undefined, skipCooldown);
+    return id === "medlineplus" ? healthArticle([source.title]) : wikiArticle(id, source.title, signal);
+}
+
+},
 "wikipedia-excerpts": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2764,6 +2847,7 @@ exports.excerptCard = excerptCard;
 exports.moreFromWikipedia = moreFromWikipedia;
 exports.cardDetails = cardDetails;
 const fact_quality_1 = require("./fact-quality");
+const card_sources_1 = require("./card-sources");
 const card_prose_1 = require("./card-prose");
 const plain_english_1 = require("./plain-english");
 const wikipedia_1 = require("./wikipedia");
@@ -2779,15 +2863,15 @@ const angles = {
     "failed-experiment": /\b(failed|failure|abandoned|unsuccessful|did not work)\b/i,
     "overlooked-detail": /\b(rarely|also|only|unusual|lesser.known|contains?|includes?)\b/i
 };
-const dependent = /^(?:Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
+const dependent = /^(?:(?:At first|Initially|Originally),? only (?:one|two|three|some|a few),|An example of (?:such|this|these)\b|(?:A|The) similar\b|The same\b|(?:Some|Others|Many|Most|Several|Few)(?:,| (?:are|were|have|had|also|still|now|can|could|will|would|do|did|may|might)) |And|Or|Yet|Besides|Meanwhile|Eventually|Soon|Next|Alternatively|Conversely|For instance|In particular|Particularly|Specifically|In turn|In other words|In fact|Overall|Finally|Lastly|Subsequently|Ultimately|Again|Otherwise|Similar|Others?|Second|Third|Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
 /** "In parts of the region, they ..." and "Scholars argue that it ..." name nobody. */
-const unnamed = /^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b|^The (?:last|first|second|third|fourth|others?|same|two|three|largest|smallest|biggest|rest|remainder) (?:is|are|was|were|can|could|has|had|have|may|will|would)\b|^(?:The|An?|Little|Few|Much|No|Some|Many|Most|Several|All|Evidence|Traces|Details|Part|One|Two|Three|Other) (?:(?!(?:is|are|was|were|has|had|have|can|may|would|could|will|[a-z]+ed)\b)[a-z-]+ ){0,3}(?:of|about|to|for|from|by|behind|against) (?:their|his|her|its|them|him|it|these|this|those)\b/;
+const unnamed = /^Because of [^,]*\b(?:they|it|he|she)\b|(?:^| )(?:go|live|work|moved|went|arrived|stayed|settled|lived|worked) there\.$|^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b|^The (?:last|first|second|third|fourth|others?|same|two|three|largest|smallest|biggest|rest|remainder) (?:is|are|was|were|can|could|has|had|have|may|will|would)\b|^(?:The|An?|Little|Few|Much|No|Some|Many|Most|Several|All|Evidence|Traces|Details|Part|One|Two|Three|Other) (?:(?!(?:is|are|was|were|has|had|have|can|may|would|could|will|[a-z]+ed)\b)[a-z-]+ ){0,3}(?:of|about|to|for|from|by|behind|against) (?:their|his|her|its|them|him|it|these|this|those)\b/;
 const pointsBack = /^(?:\S+ ){1,7}(?:this|these|those) (?!(?:day|days|year|years|century|planet)\b)/i;
 const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b|\b(?:by|of|to|after|with|about|for|despite|from|do|did|does|doing) (?:this|that)(?=[,.;]| and\b| but\b)/i;
 /** A first sentence can't lean on something the reader hasn't seen. */
 const poorOpening = /\b(?:resulting|ensuing|subsequent|also|another|other|further|again|as well|similarly|the same|such|then|later|former|respectively|these|those)\b/i;
 const drySection = /^(?:etymology|terminology|classification|taxonomy|nomenclature|historiography|scholarship|methodology|definitions?|administrat\w+|governance|government|politics|demographics|economy|administrative .+|awards.*|honou?rs.*|reception|critical .+|legacy|in popular culture|popular culture|research|theor(?:y|ies).*|education|overview|geography|cast.*|ratings|soundtrack|release|home (?:media|video).*|accolades|marketing|box office|members|discography|tenure|cabinet|foreign relations|transport\w*|infrastructure|sports?|media|models?|types?|mathematic\w*|formula\w*|see also|gallery|tracks?.*|statistics)$/i;
-const ignore = /^(?:references|notes|citations|sources|bibliography|external links|further reading|see also|works cited|footnotes|publications|selected works|discography|filmography|awards and nominations)\b/i;
+const ignore = /^(?:references|notes|citations|sources|bibliography|external links|further reading|see also|related (?:pages|articles|websites)|other (?:websites|pages)|more reading|works cited|footnotes|publications|selected works|discography|filmography|awards and nominations)\b/i;
 /** Flesch reading ease: about 70 is plain English, below 40 is academic. The subject's own name doesn't count. */
 function readingEase(lines, subject) {
     const words = lines.flatMap(line => line.text.toLowerCase().match(/\p{L}+/gu) ?? []);
@@ -2807,19 +2891,23 @@ function* originalSentences(paragraph) {
         yield sentence;
     }
 }
-const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+/** Encyclopedias rarely speak to the reader, so these words mark a quotation or a how-to. */
+const toReader = /\b(?:[Yy]ou|[Yy]ours?|[Yy]ourself)\b/;
+/** MedlinePlus does speak to the reader. Explaining is fine, but a fact card shouldn't give medical advice. */
+const advice = /^(?:If|Ask|Call|Talk|Tell|Get|See|Make|Take|Try|Use|Avoid|Wash|Don['’]t|Do not|Check|Keep|Learn|Find|Contact|Eat|Be|Stay|Wear|Work|Follow|Remember|Know|Practice|Cook|Clean|Cover|Limit|Choose|Stop|Quit|Go|Seek) (?!.*\b(?:causes?|happens?)\b)|\byou(?:['’]ll| (?:should|must|need|may need|might need|will need|may want|can (?:do|take|help|try|also|use|reduce|lower|prevent)|have to))\b|\b[Yy]our (?:(?:health ?care )?(?:provider|professional|doctor|team)|child|baby)\b|\b(?:talk|speak) (?:to|with)\b|\bshould\b/;
+const badText = /\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
 const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|sent|sold|shot|told|[a-z]{3,}ed)\b/;
 const mainVerb = new RegExp(`\\b(?:${plain_english_1.FINITE})\\b`);
 /** Wide on purpose: it only has to catch headings and lists without any verb. */
-const hasVerb = new RegExp(`\\b(?:${plain_english_1.FINITE}|(?:feed|hunt|live|swim|fly|eat|drink|sleep|breed|nest|hatch|call|play|speak|hold|turn|shift|form|store|carry|send|receive|reflect|absorb|release|react|differ|vary|range|extend|run|lead|connect|protect|support|control|measure|describe|explain|argue|claim|state|suggest|believe|study|teach|learn|write|read|sing|build|sell|buy|pay|cost|open|close|start|stop|end|change|increase|decrease|expand|shrink|melt|freeze|boil|burn|erupt|explode|spread|cause|create|destroy|kill|attack|defend|rule|govern|elect|vote|serve|join|leave|enter|reach|cross|orbit|spin|rotate|shine|emit|detect|attract|repel|mean|refer|represent|express|tend|help|try|want|like|love|hate|fear|feel|look|sound|taste|smell|touch|push|pull|lift|drop|throw|catch|hit|cut|break|fix|search|compare|match|skip|scan|check|process|compute|encode|convert|combine|mix|separate|split|fill|cover|surround|border|face|celebrate|mark|honou?r|remember|forget)s?|(?:[a-z]+(?:ches|shes|sses|fies|izes|ises|ates)))\\b`);
+const hasVerb = new RegExp(`\\b(?:${plain_english_1.FINITE}|(?:feed|hunt|live|swim|fly|eat|drink|sleep|breed|nest|hatch|call|play|speak|hold|turn|shift|form|store|carry|send|receive|reflect|absorb|release|react|differ|vary|range|extend|run|lead|connect|protect|support|control|measure|describe|explain|argue|claim|state|suggest|believe|study|teach|learn|write|read|sing|build|sell|buy|pay|cost|open|close|start|stop|end|change|increase|decrease|expand|shrink|melt|freeze|boil|burn|erupt|explode|spread|cause|create|destroy|kill|attack|defend|rule|govern|elect|vote|serve|join|leave|enter|reach|cross|orbit|spin|rotate|shine|emit|detect|attract|repel|mean|refer|represent|express|tend|help|try|want|like|love|hate|fear|feel|look|sound|taste|smell|touch|push|pull|lift|drop|throw|catch|hit|cut|break|fix|search|compare|match|skip|scan|check|process|compute|encode|convert|combine|mix|separate|split|fill|cover|surround|border|face|celebrate|mark|honou?r|remember|forget|keep|trap|wrap|bring|get|find|know|think|tell|ask|say|feed|average|arrive|involve|correspond|define|account for|dominate|attack|surrender|disappear|survive|replace|refuse|prefer|deserve|weigh|resemble)s?|var(?:y|ies)|undergo(?:es)?|brought|put|bought|caught|felt|wore|shook|struck|swept|swam|slept|sang|rode|hid|dug|bred|bore|lay|laid|meant|hung|woke|stole|tore|understood|(?:[a-z]+(?:ches|shes|sses|fies|izes|ises|ates)))\\b`);
 /** The usable sentences of one paragraph, already in plain English. A gap ends a run. */
-function* paragraphRuns(paragraph, subject, exclude) {
+function* paragraphRuns(paragraph, subject, exclude, unusable) {
     let run = [];
     for (const quote of originalSentences(paragraph)) {
         const edited = (0, plain_english_1.plainSentences)(quote, paragraph);
         if (edited.join(" ").split(" ").length < 5 || edited.some(text => {
             const words = (0, plain_english_1.wordCount)(text);
-            return words < 4 || words > 34 || text.length > 230 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text) || badText.test(text) || !hasVerb.test(text) || !hasVerb.test(text.replace(/, (?:which|who|whose|where) [^,]*/g, "")) || !mainVerb.test(text) && /^(?:With|In|On|At|After|Before|During|By|From|For|Of|Including|Such)\b[^,]*$/.test(text)
+            return words < 4 || words > 34 || text.length > 230 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text) || badText.test(text) || unusable(text) || !hasVerb.test(text) || !hasVerb.test(text.replace(/, (?:which|who|whose|where) [^,]*/g, "")) || !mainVerb.test(text) && /^(?:With|In|On|At|After|Before|During|By|From|For|Of|Including|Such)\b[^,]*$/.test(text)
                 || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
                 || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text));
         })) {
@@ -2912,6 +3000,10 @@ function excerptChoices(source, topic, count, difficulty, angle, exclude = []) {
     const subject = (0, fact_quality_1.normalizedText)(source.title).split(" ").filter(word => word.length > 3);
     const sizes = fact_quality_1.SENTENCE_LENGTH_OPTIONS.filter(size => size <= count);
     const choices = [], names = new Map();
+    const spoken = (0, card_sources_1.sourceSite)(source).id === "medlineplus" ? advice : toReader;
+    // Plain text drops the raised digits of powers, so "10⁸" arrives as "108". Once an article has written one, no such number is safe.
+    const powers = /[×x]\s?10[−–-]?\d/.test(source.extract);
+    const unusable = (text) => spoken.test(text) || powers && /(?<![\d.,]|\b[Ii]n )10(?!00?\b)[−–-]?\d{1,2}(?![\d%]|[.,]\d)/.test(text);
     let section = "Introduction", plot = false;
     for (const part of source.extract.split(/\n+/)) {
         const heading = part.trim().match(/^=+\s*(.*?)\s*=+$/);
@@ -2932,7 +3024,7 @@ function excerptChoices(source, topic, count, difficulty, angle, exclude = []) {
             // Don't give away the ending.
             - (plot ? 40 : 0)
             - (/\b(?:marriages?|children|personal life|family|tourism)\b/i.test(section) && !focus.some(term => sectionWords.includes(term)) ? 3 : 0);
-        for (const run of paragraphRuns(paragraph, subject, exclude)) {
+        for (const run of paragraphRuns(paragraph, subject, exclude, unusable)) {
             for (const [start, opener] of run.entries()) {
                 if (opener.dependent)
                     continue;
@@ -2977,7 +3069,7 @@ const sectionHooks = [
     [/^(?:treatments?|management|treatment and .+)$/i, "how it’s treated"],
     [/^(?:prevention)$/i, "how to prevent it"],
     [/^(?:uses?|applications?|usage)$/i, "what it’s used for"],
-    [/^(?:distribution|habitat|range|distribution and habitat|habitat and .+)$/i, "where it lives"],
+    [/^(?:distribution|habitat|range|distribution and habitat|habitat and .+)$/i, "where it’s found"],
     [/^(?:diet|feeding|food and feeding)$/i, "what’s on the menu"],
     [/^(?:legacy|impact|influence|aftermath|significance)$/i, "the lasting mark"],
     [/^(?:construction|building)$/i, "how it was built"],
@@ -2988,12 +3080,16 @@ const sectionHooks = [
 ];
 const linking = new RegExp(`^(?:${plain_english_1.FINITE}|of|to|in|and|or|as|for|be|been|than|not|on|at|by|from|with|who|which|that|where|when|while|why|how|if|but|so|soon|then|also|it|its)$`);
 const pronoun = /\b(?:it|its|they|their|them|he|his|him|she|her|this|these|that|those|which|who|we|our|us|you|former|latter)\b/i;
-const dullPhrase = /\b(?:number|variety|range|part|form|kind|type|result|series|set|group|member|example|way|lot|term|name|list|period|process|system|role|case|means|factor|aspect|basis|view|sense|level|degree|time|year|century|decade|day|month|study|report|article|section|version|combination|majority|total|average|percentage|similar|different|particular|certain|specific|significant|important|major|main|general|various|new|same|other|single|given|large|small|great|high|low|strong|good|proper|key|common|separate|total|only|first|second|relatively|very|more|less|most|few|further)\b/i;
+const dullPhrase = /\b(?:vast|age|number|variety|range|part|form|kind|type|result|series|set|group|member|example|way|lot|term|name|list|period|process|system|role|case|means|factor|aspect|basis|view|sense|level|degree|time|year|century|decade|day|month|study|report|article|section|version|combination|majority|total|average|percentage|similar|different|particular|certain|specific|significant|important|major|main|general|various|new|same|other|single|given|large|small|great|high|low|strong|good|proper|key|common|separate|total|only|first|second|relatively|very|more|less|most|few|further)\b/i;
 const titleLength = (text) => { const words = (0, plain_english_1.wordCount)(text); return words >= 3 && words <= 11 && text.length <= 72; };
 const clean = (text) => (0, plain_english_1.capitalize)(text.trim().replace(/[.,;:]+$/, "").replace(/ (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also)$/, ""));
 /** Words that make a claim less than certain, or less than general. A title may not drop them. */
 const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
 const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
+/** "The smallest yet the most populous", "one of the fastest growing in the world" and "the largest economy in the region" leave out what they are about. */
+const vague = /\b(?:also|still|however|but|yet|then|thus|too|again|now|today|later|soon|eventually|instead|therefore|finally|another|others?|such|both|same|similar|respectively|former|latter|here|there|above|below|first|last|only|most|least|as well|[a-z]{3,}est|this|that|these|those|which|who|it|they|them|him|he|she)\b/i;
+const vagueRecord = /(?:\bmost [a-z]+|[a-z]{3,}est|\b(?:first|last|only|best|worst))(?: growing)? (?:yet|and|at|in|on|by|for|of all|among)\b|\b(?:in|of) the (?:region|country|city|area|state|province|district|group|family|series|season|league|company|school|university|town|village|island)$/i;
+const gerund = (verb) => /(?:^|[^aeiou])[aeiou](?:[bdgmnpt]|ll?)$/.test(verb) && verb.length < 5 ? verb + verb.at(-1) + "ing" : /[^aeiou]ie$/.test(verb) ? verb.slice(0, -2) + "ying" : /[^eoy]e$/.test(verb) ? verb.slice(0, -1) + "ing" : verb + "ing";
 /** Titles made from the fact itself, best first. Each one is checked against the wording it came from. */
 function factHooks(sentences, title) {
     const hooks = [], start = (0, fact_quality_1.normalizedText)(sentences[0] ?? "");
@@ -3010,8 +3106,12 @@ function factHooks(sentences, title) {
         const top = best?.[1], ahead = best ? text.slice(0, best.index) : "", behind = best ? text.slice(best.index + best[0].length) : "";
         // "Probably the oldest", "the largest before the flood" and "in 1950, the tallest" claim less than the title would.
         if (top && (0, plain_english_1.wordCount)(top) > 3 && !hedge.test(ahead) && !hedge.test(top) && !limited.test(top) && !limited.test(behind.slice(0, 40)) && (!/^[^,]*,/.test(ahead) || /^(?:one of )?the (?:first|last)\b/i.test(top))
-            && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason|such)$|\bknown of\b|^the \S+ to (?:be|have done) /i.test(top))
-            add(top, 6 + later);
+            && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|\bsuch\b|\bknown of\b|^the \S+ to (?:be|have done) /i.test(top) && !vagueRecord.test(top) && !/\b(?:this|that)$/i.test(ahead.trim()))
+            add(top.replace(/^((?:one of )?the first .* to .*) (?:in|on) (?:[A-Z][a-z]+ )?\d{4}$/, "$1"), 6 + later);
+        // "He was only the second prime minister to die in office."
+        const place = text.match(/\b(?:is|was|became) (?:only )?(the (?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)) [^,;:.]{8,60}?)(?=[,;:.]|$| (?:because|and|from|until) )/);
+        if (place && (0, plain_english_1.wordCount)(place[1]) > 3 && !hedge.test(text) && !limited.test(place[1]) && !vagueRecord.test(place[1]) && !vague.test(place[1].slice(4)) && !/^the \S+ (?:time|one|day|year|century|half|part|volume|season|episode|album|single|book)\b/.test(place[1]))
+            add(place[1], 4.8 + later);
         // "People leave the hills because ..." The card then gives the reason.
         const because = text.match(/^([^,;:]{12,75}?) because /), next = /^That's because /.test(sentences[at + 1] ?? "") && text.match(/^([^,;:]{12,75})\.$/);
         const claim = because || next;
@@ -3027,7 +3127,7 @@ function factHooks(sentences, title) {
             if (rest)
                 add("How " + rest, 5 + later);
         }
-        const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|records|copies|bees|birds|bottles|coins|books|letters|paintings|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
+        const toll = text.match(/\b((?:(?:more than|over|about|nearly|almost|at least|up to) )?\d[\d,.]*(?: (?:million|billion))? (?:active volcanoes|volcanoes|ships|homes|houses|languages|species|islands|bees|birds|bottles|coins|books|letters|paintings|kilometres (?:long|deep|wide|high)|kilometers (?:long|deep|wide|high)|miles (?:long|deep|wide|high)|met(?:er|re)s (?:long|deep|wide|high|tall))|(?:more than |over |about |nearly |almost |at least )?\d[\d,.]*(?: (?:million|billion))? people (?:died|drowned|starved|were killed|were left homeless|lost their homes))\b/i);
         // "Fewer than 100 people died" and "between 10 and 20 ships" are not about 100 people or 20 ships.
         if (toll && (0, plain_english_1.wordCount)(toll[1]) > 2 && !hedge.test(text) && !/(?:\b(?:than|and|to|or|as|another|further|additional|estimated|around|roughly|some|least|most|only|of)|[–-]|\d) ?$/i.test(text.slice(0, toll.index)))
             add(toll[1], 3.4 + later);
@@ -3035,6 +3135,17 @@ function factHooks(sentences, title) {
         const reason = text.match(/^Because ((?:[\p{L}’'-]+ ){1,4}?)(?:is|are|was|were|has|have|had|can|lacks?|[a-z]+s|[a-z]+ed) [^,]{4,80}, (?:it|they|he|she) ([^,;:.]{6,60})\.$/u);
         if (reason && !/^(?:there|it|they|he|she|of) /.test(reason[1]))
             add(`Why ${reason[1]}${reason[2]}`, 5.6 + later);
+        // "That led to the capture of Sidhu." The sentence before it gives the cause.
+        const outcome = at ? text.match(/^(?:That|This) (?:later |eventually |in turn )?(led to|leads to|caused|causes|sparked|ended) ([^,;:.]{8,60}?)(?=[,.]| (?:by|in|on|from|after|during|when|where|who|which|that|and) )/) : null;
+        if (outcome && !vague.test(outcome[2]))
+            add(`What ${outcome[1]} ${outcome[2]}`, 4.6 + later);
+        // "To deal with the famine, the government started relief kitchens."
+        const aim = text.match(/^To ([a-z]{3,}) ([^,;:.]{6,45}), /);
+        if (aim && !vague.test(aim[2]) && !/^(?:this|date|some|many|all)$/.test(aim[1]))
+            add(`${gerund(aim[1])} ${aim[2]}`, 4.4 + later);
+        if (/\b(?:named (?:after|for|in honou?r of)|(?:gets|got|takes|took) its name|name (?:comes?|came|derives?|is derived|was derived|means|meant))\b/.test(text) && !/\b(?:was|were) (?:later )?renamed\b/.test(text)
+            && (0, fact_quality_1.normalizedText)(title).split(" ").some(word => word.length > 3 && (0, fact_quality_1.normalizedText)(text).includes(word) || /^(?:The|Its) name\b/.test(text)))
+            add("Where the name comes from", 4.2 + later);
         // "The first railroad bridge across the Mississippi was built in 1856."
         const named = text.match(new RegExp(`^((?:The|One of the) (?:first|last|only|oldest|largest|longest|tallest|deepest|worst|deadliest|earliest|biggest|smallest|fastest) [^,;:.]{6,60}?) (?:is|are|was|were|became|has|have|had)\\b`));
         if (named && !/\b(?:that|which|who|and|problem|thing|reason|question|way|difference|exception|ones?|such)\b/.test(named[1]))
@@ -3053,11 +3164,17 @@ function factHooks(sentences, title) {
         const setting = text.match(/^((?:After|Before|During|Without|Despite) (?:the|an?) (?:[a-z’'-]+ ){0,3}[a-z’'-]+), /);
         if (setting && (0, plain_english_1.wordCount)(setting[1]) > 3 && !dullPhrase.test(setting[1]) && !/\b(?:years|months|weeks|days|hours|minutes|decades|centuries)$/.test(setting[1]))
             add(setting[1], 2.8 + later);
+        // "Belgium is a small country. It's a founding member of the European Union and is home to ..."
+        const role = text.match(roleOf);
+        // The topic itself has to hold the role, not somebody else in its article.
+        const holder = role && (/^(?:It|He|She|They)$/.test(role[1]) ? sentences.slice(0, at).every((line, place) => /^(?:It|He|She|They)\b/.test(line) && place > 0 || opensWith(line, title) || (0, fact_quality_1.normalizedText)(line).endsWith(" " + (0, fact_quality_1.normalizedText)(title))) && at > 0 : opensWith(role[1], title));
+        if (role && holder && (0, plain_english_1.wordCount)(role[2]) > 3 && (0, plain_english_1.wordCount)(role[2]) < 11 && !hedge.test(text) && !limited.test(role[2]) && !vague.test(role[2].replace(/^an? /, "")) && !roleOfNothing.test(role[2]) && !linking.test(role[2].split(" ").at(-1)))
+            add(role[2], 2.6 + later);
         // The most telling thing in a sentence often makes the best title: "a custom electronic drum kit".
         for (const { 1: article, 2: thing, index } of text.matchAll(/ (an?) ((?:[a-z][a-z’'-]+ ){1,3}[a-z][a-z’'-]+)(?=[,.]| (?:in|on|at|from|to|for|with|near|under|that|which|who|when|by|after|during|because|inside|across|over)\b)/g)) {
             const words = thing.split(" ");
-            // "Unlike a sand storm" is not about a sand storm.
-            if (/\b(?:unlike|not|never|than|without|no|instead of)\b[^,.]*$|n't\b[^,.]*$/i.test(text.slice(0, index)) || dullPhrase.test(thing) || words.some((word, place) => place > 0 && /(?:ly|ing|ed|n't)$/.test(word) || linking.test(word) || place < words.length - 1 && /[a-z]{3}s$/.test(word)) || /(?:tion|ment|ity|ism|ance|ence|ness)$/.test(words.at(-1)))
+            // "Unlike a sand storm" is not about a sand storm. "A baby sleeps" is a sentence.
+            if (/\b(?:never|always|often|usually|rarely|is|are|was|were)\b/.test(thing) || /\b(?:unlike|not|never|than|without|no|instead of)\b[^,.]*$|n't\b[^,.]*$/i.test(text.slice(0, index)) || /[^sui]s$/.test(thing) || dullPhrase.test(thing) || words.some((word, place) => place > 0 && /(?:ly|ing|ed|n't)$/.test(word) || linking.test(word) || place < words.length - 1 && /[a-z]{3}s$/.test(word)) || /(?:tion|ment|ity|ism|ance|ence|ness)$/.test(words.at(-1)))
                 continue;
             const interest = (0, card_prose_1.sentenceInterest)(`${article} ${thing}`, []) + .6;
             // "A stinging letter" or "a custom electronic drum kit", but not "a strong candidate".
@@ -3067,6 +3184,51 @@ function factHooks(sentences, title) {
     }
     return hooks.sort((a, b) => b.value - a.value);
 }
+const roleOf = /^(It|He|She|They|[^,;:.]{3,45}?)(?: (?:is|was|became|remains)|'s) (?:also |still |now |once )?(an? (?:[\p{L}\d’'-]+ ){1,4}(?:of|for|to|in|from|with|against) [^,;:.]{3,45}?)(?=\.$|,? (?:and|but) (?:is|was|has|had|an?|the|its|his|her|home|one)\b|,? (?:who|which|that|because|since|where|while|until|after|before|as|by|so)\b)/u;
+/** "A type of bird" or "a town in Ohio" is no more telling than the topic's own name. */
+const roleOfNothing = /^an? (?:\S+ ){0,3}(?:number|variety|range|part|form|kind|type|result|series|set|group|example|instance|way|lot|lack|difference|term|name|list|period|process|system|case|matter|bit|combination|collection|subset|genus|species|family|class|province|(?:sub-?)?region|area|city|town|village|municipality|district|country|state|county|community|commune|river|peninsula|island|islands|atoll|archipelago|mountain|lake|ocean|sea|body|person|man|woman|word|unit|measure|mixture|(?:sub-?)?branch|field|method|function|property|concept|theory|science|study|place|one|few|film|movie|band|album|song|novel|book|singer|writer|poet|actor|actress|politician|player|team|club|company|website|game|program|programme|war|battle|disease|infection|animal|bird|mammal|plant|element|event|tournament) (?:of|for|to|in|from|with|against|by) /i;
+/** "The Danube flows ..." and "Bellow wrote ..." are about the Danube and Saul Bellow. "Danube Island is ..." is not. */
+function opensWith(line, title) {
+    const start = (0, fact_quality_1.normalizedText)(line).replace(/^the /, "") + " ", name = (0, fact_quality_1.normalizedText)(title.replace(/ \([^()]*\)$/, "")).replace(/^the /, ""), last = name.split(" ").at(-1);
+    return [name, last].some(word => word.length > 2 && start.startsWith(word + " ") && (start === word + " " || /^(?:is|was|are|were|has|have|had|can|does|did|[a-z]+s|[a-z]+ed|began|became|made|grew|went|took|won|led|left|wrote|built)\b/.test(start.slice(word.length + 1))));
+}
+const purpose = /^.*\b(?:formed|built|founded|created|established|launched|set up|signed|passed|opened|sent|hired|bought|sold|invented|developed|introduced|wrote|published|dug|joined|left|raised|crossed|gathered|invaded|attacked|moved|travelled|traveled) .*?(?= to (?!the |an? |all |two |three |several |many |his |her |its |their )[a-z]+ )/;
+const date = /(?:early|late|mid|the|\d{1,2}(?:st|nd|rd|th)?|January|February|March|April|May|June|July|August|September|October|November|December|spring|summer|autumn|winter|century|\d{4}s?)/.source;
+const endDate = new RegExp(` (?:in|on|by|from|until|since|around|about) ${date}(?:[ -]${date})*$`);
+/** "In 1886," or "Because of various armed conflicts,". "At first," and "In the film," stay, since they change what is claimed. */
+const setting = /^(?!At (?:first|least|most|best|times)\b|In (?:theory|principle|practice|general|some|many|most|one|other|his|her|its|their|this|that|the (?:film|movie|novel|book|story|play|game|episode|series|show))\b|On (?:paper|average)\b)(?:In|On|At|By|During|Around|Since|After|Before|Following|Because of|Despite|Throughout|Over) (?![^,]*\b(?:his|her|its|their|my|accounts?|opinion|view)\b)[^,]{2,60}, (?=\p{Lu}|the |an? |\d)/u;
+/**
+ * A headline cut from a longer sentence: "France ceded nearly all of its colonies in North America". It leaves out
+ * a date, a purpose or an aside, but never a condition, so it claims nothing the sentence doesn't.
+ */
+function headline(sentences, subject) {
+    let best;
+    for (const sentence of sentences) {
+        if (/[“”()\[\]:;?]/.test(sentence))
+            continue;
+        const text = sentence.replace(/\.$/, "").replace(setting, ""), happened = past.test(text) && !/\b(?:is|are|has|have|can)\b/.test(text);
+        // "The lake freezes in winter" needs its last two words. "The lake froze in 1963" still holds without them.
+        if (!happened && text.length < sentence.length - 1)
+            continue;
+        const asides = text.replace(/, (?:which|who|where|and|with|including|such as|like|[a-z]+ing) .*$/, "");
+        const firstAct = asides.replace(/ and (?:then |later )?(?:was|were|had|took|led|won|lost|became|began|built|wrote|made|found|left|gave|came|went|held|kept|sold|sent|brought|[a-z]{2,}ed)\b.*$/, "");
+        for (const cut of happened ? [text, asides, firstAct, firstAct.replace(endDate, ""), asides.replace(endDate, ""), asides.match(purpose)?.[0] ?? "", asides.replace(/ (?:after|before|because|when|while|during|following) [^,]*$/, "").replace(endDate, "")] : [asides]) {
+            const words = (0, plain_english_1.wordCount)(cut);
+            // A doubt has to stay in the title.
+            if (hedge.test(sentence.replace(cut, "")))
+                continue;
+            if (words < 4 || words > 10 || cut.length > 70 || words > (0, plain_english_1.wordCount)(sentence) - 2 || cut.includes(",") || (cut.split('"').length - 1) % 2 || vague.test(cut) || !(happened ? past : mainVerb).test(cut) || !hasVerb.test(cut)
+                || linking.test(cut.split(" ").at(-1)) || /^(?:Its|Their|His|Her|What|How|While|When|If|As|After|Before|Although|Because|With|Without|Despite) /.test(cut) || unexplained(cut, subject))
+                continue;
+            const value = (0, card_prose_1.sentenceInterest)(cut + ".", subject) + (/\p{Lu}/u.test(cut.slice(1)) ? .4 : 0);
+            if (!best || value > best.value)
+                best = { text: (0, plain_english_1.capitalize)(cut), value };
+        }
+    }
+    return best && best.value > 0 ? best.text : undefined;
+}
+/** Headings that say nothing about the passage below them. */
+const plainSection = /^(?:introduction|overview|background|description|history|(?:early |later |personal )?(?:life|career|years|history)(?: and .+)?|biography|characteristics|features|general|summary|other.*|\d.*)$/i;
 const ofPlace = /^(?:geography|climate|economy|geology|history|culture|demographics|population|government|politics|government and politics|ecology|cuisine|architecture|etymology|art|structure|composition)$/i;
 const inPlace = /^(?:religions?|sports?|languages?|transport\w*|infrastructure|education|health\w*|media|film|music|dance|tourism|agriculture|farming|mining|fishing|forestry|wildlife|biodiversity|fauna|flora|energy|crime|food|festivals?|literature|theatre|television|science|climate change|women|slavery|trade|industry|hospitality|textiles|telecommunications?|nature)\b/i;
 /** The film "In Bruges" would give "What is in Bruges?" */
@@ -3089,9 +3251,13 @@ function sectionTitle(section, title, article) {
     return ofPlace.test(section) ? `The ${section.toLowerCase()} of ${place}` : `${section} in ${place}`;
 }
 function excerptHook(heading, body, fullTitle, article = "") {
-    const section = heading.replace(/ \([^()]*\)$/, "");
+    // "2001–2004: Laundry Service" is about the album, and the card already gives the years that matter.
+    const section = heading.replace(/ \([^()]*\)$/, "").replace(/^\d{3,4}(?:s|[–-](?:\d{2,4}|present))?: (?=.{4})/, "");
     const title = (0, plain_english_1.capitalize)(fullTitle.replace(/ \([^()]*\)$/, "").replace(/^List of /, ""));
     const sentences = typeof body === "string" ? [body] : body, first = sentences[0] ?? "";
+    // MedlinePlus headings already ask what a reader would.
+    if (section.endsWith("?") && titleLength(section))
+        return section;
     const best = factHooks(sentences, title)[0];
     if (best && best.value >= 5)
         return best.text;
@@ -3099,7 +3265,7 @@ function excerptHook(heading, body, fullTitle, article = "") {
     if (discoveryDate)
         return "Who discovered " + discoveryDate[1] + "?";
     const ability = first.match(/^([\p{Lu}][\p{L}’'-]*(?: [\p{L}’'-]+){0,3}) can (?!be |also be |not |only |lead |result |occur |happen )(?:also )?[a-z]+ /u);
-    const able = ability && !/^(?:It|They|He|She|This|These) ?$/.test(ability[1]) && (0, plain_english_1.uncapitalize)(ability[1] + " ", first)?.trim();
+    const able = ability && !/^(?:It|They|He|She|This|These) ?$|\b(?:people|person|users?|players?|anyone|someone|members?|visitors?|citizens?) ?\b| of /i.test(ability[1]) && (0, plain_english_1.uncapitalize)(ability[1] + " ", first)?.trim();
     if (able)
         return "What can " + able + " do?";
     const mechanism = first.match(/^((?:Most |Many |Some )[a-z-]+) use [a-z -]{2,35}? to ((?:send|move|find|get|make|keep|catch|store|build|produce|protect|create|carry|hold) [a-z -]{2,38})\.$/);
@@ -3119,6 +3285,11 @@ function excerptHook(heading, body, fullTitle, article = "") {
         return "How many people " + proportion[1] + " " + proportion[2] + "?";
     if (best)
         return best.text;
+    const terms = (0, fact_quality_1.normalizedText)(fullTitle).split(" ").filter(word => word.length > 3);
+    // Later sentences come first, so the title doesn't simply repeat the opening.
+    const news = headline(sentences.slice(1), terms) ?? (plainSection.test(section) ? headline(sentences.slice(0, 1), terms) : undefined);
+    if (news)
+        return news;
     if (/\b(?:nest|nests|nesting)\b/i.test(first))
         return "A look inside the nest";
     if (/\bcan be seen from\b/.test(first))
@@ -3129,20 +3300,20 @@ function excerptHook(heading, body, fullTitle, article = "") {
     const asked = topic && topic[1].toLowerCase() === section.toLowerCase() && (0, plain_english_1.uncapitalize)(topic[1] + " ", article)?.trim();
     // "What is the Mission Extension Vehicle?"
     if (asked && !preposition.test(asked))
-        return `What ${topic[2]} ${/^The /.test(first) ? "the " : ""}${asked}?`;
+        return `What ${topic[2]} ${first.match(/^(?:The|An?) /)?.[0].toLowerCase() ?? ""}${asked}?`;
     const angle = sectionHooks.find(([pattern]) => pattern.test(section))?.[1];
     if (angle && title.length <= 34)
         return title + ": " + angle;
     const placed = / \([^()]*\)$/.test(fullTitle) ? undefined : sectionTitle(section, title, article);
     if (placed && titleLength(placed))
         return placed;
-    if (section !== "Overview" && section !== "Introduction" && section.length <= 46 && !(0, fact_quality_1.normalizedText)(title).includes((0, fact_quality_1.normalizedText)(section)))
+    if (section !== "Overview" && section !== "Introduction" && section.length <= 60 && !(0, fact_quality_1.normalizedText)(title).includes((0, fact_quality_1.normalizedText)(section)))
         return (0, plain_english_1.wordCount)(section) > 2 || title.length > 34 ? section : `${title}: ${section}`;
     if (/\bwas born\b/.test(first))
         return "Where the story began";
-    const definition = first.match(/^((?:The |An? )?.{3,40}?) (is|are) (?:an? |the |one of |any )/);
+    const definition = first.match(/^((?:The |An? )?.{3,40}?) (is|are) (?:an? |the |one of |any |[a-z]+s (?:that|whose|which|defined|used|made|found|of) |[a-z]+ [a-z]+s (?:that|whose|which|defined|used|made|found|of) )/);
     const defined = definition && (0, fact_quality_1.normalizedText)(definition[1]).includes((0, fact_quality_1.normalizedText)(title)) && (0, plain_english_1.uncapitalize)(definition[1] + " ", article)?.trim();
-    if (defined && (0, plain_english_1.wordCount)(defined) > 1 && !preposition.test(defined))
+    if (defined && ((0, plain_english_1.wordCount)(defined) > 1 || /^\p{Ll}/u.test(defined)) && !preposition.test(defined))
         return `What ${definition[2]} ${defined}?`;
     // "neutron stars", if that is what the article calls them.
     const lower = title.charAt(0).toLowerCase() + title.slice(1);
@@ -3173,7 +3344,7 @@ function excerptCard(source, excerpt, slot) {
     };
 }
 async function moreFromWikipedia(card, signal) {
-    const source = card.sources[0] && await (0, wikipedia_1.resolveWikipediaArticle)(card.sources[0].title, signal, undefined, true);
+    const source = card.sources[0] && await (0, card_sources_1.originalArticle)(card.sources[0], signal, true);
     if (!source)
         throw new Error((0, wikipedia_1.wikipediaBusyMessage)() ?? "The source article is unavailable. Try again later.");
     const [excerpt] = excerptChoices(source, card.evidence?.[0]?.section || card.title, 3, card.difficulty, "varied", [card.body, ...(card.evidence ?? []).map(item => item.quote)]);
@@ -3600,7 +3771,7 @@ function standsAlone(text) {
 }
 /** Past or present, or neither when the clause mixes them. */
 function tense(clause) {
-    const present = /\b(?:is|are|has|have|can|does|do|will|may|contains?|remains?|makes?|takes?|gives?|grows?|begins?|becomes?|covers|carries|carry|eats?|flows?|happens?|occurs?|tends?|exists?)\b/.test(clause);
+    const present = /\b(?:is|are|has|have|can|does|do|will|may|contains?|remains?|makes?|takes?|gives?|grows?|begins?|becomes?|covers|carries|carry|eats?|flows?|happens?|occurs?|tends?|exists?|depends?|varies|vary|includes?|consists?|refers?|requires?|allows?|provides?|produces?|affects?|lies|belongs?|involves?)\b/.test(clause);
     const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|fell|rose|broke|sank|struck|sent|spent|sold)\b/.test(clause) || !present && /[a-z]{3}ed\b/.test(clause);
     return present === past ? undefined : past ? "past" : "present";
 }
@@ -3632,7 +3803,9 @@ function reshape(text, paragraph) {
         // "This" and "That" stand for everything the first half says.
         const ending = text.match(new RegExp(`^([^;:]{35,}?),? (?:and )?(?:thus |thereby |therefore |eventually |effectively )?(${Object.keys(endings).join("|")}) ([^;:]{12,}\\.)$`));
         const when = ending && tense(ending[1]);
-        if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
+        if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1])
+            // "New Orleans, which had been flooded, resulting in ...": "This" would point at the wrong half.
+            && !/, (?:which|who|whose|whom|where|when)\b/.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
             && !/, [^,]*$/.test(ending[1].slice(-12)) && !/(?:,| and) (?:and )?[a-z]+ing |,.*,/.test(ending[3])) {
             const verb = endings[ending[2]][when === "past" ? 0 : 1];
             let rest = ending[3];
@@ -3947,6 +4120,7 @@ const performance_diagnostics_1 = require("./performance-diagnostics");
 const validation_diagnostics_1 = require("./validation-diagnostics");
 const output_capacity_1 = require("./output-capacity");
 const topic_lookup_1 = require("./topic-lookup");
+const card_sources_1 = require("./card-sources");
 const prompts_1 = require("./prompts");
 const topic_suggestions_1 = require("./topic-suggestions");
 const recommendations_1 = require("./recommendations");
@@ -3970,6 +4144,13 @@ const MODEL_COOLDOWN_MS = 45_000;
 exports.DEFAULT_CARD_GENERATION_COUNT = 7;
 const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
 const CARD_SOURCE_TIMEOUT_MS = 12_000;
+/** Other websites are a bonus, so a slow one shouldn't hold up the card. */
+const OTHER_SITE_TIMEOUT_MS = 5_000;
+/** After a timeout, cards start with Wikipedia for a while, so a slow website holds up one card and not every second one. */
+const OTHER_SITE_REST_MS = 60_000;
+let otherSitesRestUntil = 0;
+/** The score an excerpt from another website needs when Wikipedia could provide one instead. About three in four opening cards from Wikipedia reach it. */
+const GOOD_EXCERPT_SCORE = 2;
 /** How long the feed waits for Gemini before a Wikipedia card takes the turn. */
 exports.CARD_PATIENCE_MS = 4_000;
 // Flash usually needs a few seconds for a card. After this long it has stalled.
@@ -4889,9 +5070,19 @@ function publishableCard(fact, slot, passage, sentenceCount, model) {
 function generateGeminiFact(request) {
     return generateFact(request, false);
 }
-/** Write one card with Gemini, or from the same Wikipedia article when Gemini can’t. */
+/** Write one card with Gemini, or from a Wikipedia article or another free website when Gemini can’t. */
 function generateFeedFact(request) {
     return generateFact(request, true);
+}
+/** A signal that also stops after a time limit. */
+function timeLimited(limitMs, signal) {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    if (signal?.aborted)
+        stop();
+    signal?.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, limitMs);
+    return { signal: controller.signal, done() { clearTimeout(timer); signal?.removeEventListener("abort", stop); } };
 }
 async function generateFact({ apiKey, allowSavedKey = false, sessionId = "default-session", topic, settings, learningProfile, avoid, rabbitHole, factAngle: requestedFactAngle, index = 0, quick = false, signal, onProgress }, allowExcerpts) {
     if (!allowExcerpts && !apiKey.trim())
@@ -4927,43 +5118,67 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     const useModel = Boolean(pool && !quick && (pool.ready || allowSavedKey && !pool.rejected) && !(allowExcerpts && (pool.cardPassage || pool.cardsPausedUntil > Date.now())));
     if (!useModel && !allowExcerpts)
         throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
-    // Bound the entire lookup, including any redirects and search fallback.
-    const lookup = new AbortController();
-    const stopLookup = () => lookup.abort();
-    signal?.addEventListener("abort", stopLookup, { once: true });
-    const lookupTimer = setTimeout(stopLookup, CARD_SOURCE_TIMEOUT_MS);
-    let passages;
-    let sources;
-    try {
-        ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal, useModel ? quote => allowExcerpts && pool.spentPassages.has(factAngle + quote) : undefined));
-    }
-    catch (error) {
-        if (signal?.aborted)
-            throw abortError();
-        if (!lookup.signal.aborted)
-            throw error;
-        throw new GeminiFailure("Wikipedia took too long to load " + label + ". Check your connection and try again.");
-    }
-    finally {
-        clearTimeout(lookupTimer);
-        signal?.removeEventListener("abort", stopLookup);
-    }
-    if (signal?.aborted)
-        throw abortError();
-    let lastError = "Wikipedia had no suitable passage for " + label + ".";
-    const newExcerpt = () => {
+    const newExcerpt = (sources, minimumScore = -Infinity) => {
         // Leave the passage Gemini is working on to Gemini, so the two cards differ.
         const exclude = pool?.cardPassage ? [pool.cardPassage] : [];
         for (const source of sources) {
             for (const choice of (0, wikipedia_excerpts_1.excerptChoices)(source, label, sentenceCount, slot.target, factAngle, exclude)) {
+                if (choice.score < minimumScore)
+                    break;
                 const card = (0, wikipedia_excerpts_1.excerptCard)(source, choice, slot);
                 if (isNew(card))
                     return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
             }
         }
     };
+    const excerptFromOtherSites = async (onlyGood) => {
+        const { signal: siteSignal, done } = timeLimited(OTHER_SITE_TIMEOUT_MS, signal);
+        try {
+            for (const site of (0, card_sources_1.otherSites)(slot.path, index, settings.sources)) {
+                const source = await (0, card_sources_1.articleFromSite)(site, slot.path, siteSignal).catch(() => undefined);
+                if (signal?.aborted)
+                    throw abortError();
+                if (siteSignal.aborted) {
+                    otherSitesRestUntil = Date.now() + OTHER_SITE_REST_MS;
+                    return;
+                }
+                const excerpt = source && newExcerpt([source], onlyGood ? GOOD_EXCERPT_SCORE : undefined);
+                if (excerpt)
+                    return excerpt;
+            }
+        }
+        finally {
+            done();
+        }
+    };
+    // Every second card starts with another website, so a feed doesn't lean on one source.
+    const startElsewhere = allowExcerpts && !useModel && index % 2 === 1 && Date.now() >= otherSitesRestUntil;
+    const elsewhere = startElsewhere ? await excerptFromOtherSites(true) : undefined;
+    if (elsewhere)
+        return elsewhere;
+    // Bound the entire lookup, including any redirects and search fallback.
+    const lookup = timeLimited(CARD_SOURCE_TIMEOUT_MS, signal);
+    let passages = [];
+    let sources = [];
+    let lookupError;
+    try {
+        ({ passages, sources } = await findCardPassages(slot, sentenceCount, used, lookup.signal, useModel ? quote => allowExcerpts && pool.spentPassages.has(factAngle + quote) : undefined));
+    }
+    catch (error) {
+        if (signal?.aborted)
+            throw abortError();
+        lookupError = lookup.signal.aborted ? new GeminiFailure("Wikipedia took too long to load " + label + ". Check your connection and try again.") : error;
+        if (!allowExcerpts)
+            throw lookupError;
+    }
+    finally {
+        lookup.done();
+    }
+    if (signal?.aborted)
+        throw abortError();
+    let lastError = "Wikipedia had no suitable passage for " + label + ".";
     // Gemini would mostly repeat an earlier card here, so ask it only when no excerpt is left.
-    const unused = allowExcerpts && passages[0]?.reused === 1 ? newExcerpt() : undefined;
+    const unused = allowExcerpts && passages[0]?.reused === 1 ? newExcerpt(sources) : undefined;
     if (unused)
         return unused;
     if (useModel && passages.length) {
@@ -5035,13 +5250,16 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     if (signal?.aborted)
         throw abortError();
     if (allowExcerpts) {
-        const excerpt = newExcerpt();
+        const busy = sources.length ? undefined : (0, wikipedia_1.wikipediaBusyError)();
+        // Waiting for Wikipedia beats a weak card. Without an article there, any readable passage will do.
+        const excerpt = newExcerpt(sources) ?? (busy && startElsewhere ? undefined : await excerptFromOtherSites(Boolean(busy)));
         if (excerpt)
             return excerpt;
-        const busy = sources.length ? undefined : (0, wikipedia_1.wikipediaBusyError)();
         if (busy)
             throw busy;
-        lastError = sources.length ? "No new readable Wikipedia passage for " + label + ". Try another topic."
+        if (lookupError)
+            throw lookupError;
+        lastError = sources.length ? "No new readable passage for " + label + ". Try another topic."
             : "Wikipedia didn’t return an article for " + label + ". Check your connection or try another topic.";
     }
     const failure = new GeminiFailure(lastError, undefined, outcomes);
@@ -5058,14 +5276,14 @@ async function generateCardGlossary({ apiKey, sessionId = "default-session", car
                 .map(item => `${item.section ? `[Section: ${item.section}]\n` : ""}${item.quote}`).join("\n\n");
         }
         if (!extract) {
-            const article = await (0, wikipedia_1.resolveWikipediaArticle)(source.title, signal);
+            const article = await (0, card_sources_1.originalArticle)(source, signal);
             extract = article?.extract?.trim() ?? "";
         }
         return extract ? { source: { title: source.title, url: source.canonicalUrl ?? source.url, canonicalUrl: source.canonicalUrl ?? source.url }, originalIndex: sourceIndex, extract } : undefined;
     }));
     const available = resolved.filter((item) => Boolean(item));
     if (!available.length)
-        throw new GeminiFailure("The cited Wikipedia passages could not be loaded to explain these terms.", undefined, [], undefined, true);
+        throw new GeminiFailure("The cited passages could not be loaded to explain these terms.", undefined, [], undefined, true);
     const evidence = available.map((item, index) => ({ index, title: item.source.title, extract: item.extract.slice(0, 12_000) }));
     const prompt = (0, prompts_1.buildLearningPrompt)({ action: "glossary", card: { topicPath: card.topicPath, hook: card.hook, title: card.title, body: card.body, claim: card.claim }, evidence });
     const result = await requestStructured(apiKey, sessionId, prompt, {
@@ -5111,19 +5329,21 @@ async function generateLearningResponse(request) {
         throw new GeminiFailure("Add your Gemini API key in Settings before asking for more detail.", undefined, [], undefined, false);
     const cachedOriginals = card.sources.filter(source => source.extract?.trim());
     const cachedTitles = new Set(cachedOriginals.map(source => source.title.toLocaleLowerCase()));
-    const missingOriginalTitles = card.sources.filter(source => !cachedTitles.has(source.title.toLocaleLowerCase())).map(source => source.title);
-    const [fetchedOriginals, questionSources] = await Promise.all([
+    const missingOriginals = card.sources.filter(source => !cachedTitles.has(source.title.toLocaleLowerCase()));
+    const missingOriginalTitles = missingOriginals.filter(source => (0, card_sources_1.sourceSite)(source).id === "wikipedia").map(source => source.title);
+    const [otherOriginals, fetchedOriginals, questionSources] = await Promise.all([
+        Promise.all(missingOriginals.filter(source => (0, card_sources_1.sourceSite)(source).id !== "wikipedia").slice(0, 3).map(source => (0, card_sources_1.originalArticle)(source, signal))),
         missingOriginalTitles.length ? (0, wikipedia_1.resolveWikipediaSources)(missingOriginalTitles, 3, signal, { includeImages: false }) : Promise.resolve([]),
         action === "question" && effectiveQuestion ? (0, wikipedia_1.resolveWikipediaSources)([effectiveQuestion], 2, signal, { includeImages: false }) : Promise.resolve([])
     ]);
     const originalSources = [
         ...cachedOriginals,
-        ...fetchedOriginals.map(source => ({ ...source, extract: (0, fact_quality_1.selectEvidence)(source.extract ?? "", card.title + " " + card.body, 5) }))
+        ...[...fetchedOriginals, ...otherOriginals.filter(source => source !== undefined)].map(source => ({ ...source, extract: (0, fact_quality_1.selectEvidence)(source.extract ?? "", card.title + " " + card.body, 5) }))
     ];
     const originalUrls = new Set(originalSources.map((source) => source.canonicalUrl ?? source.url));
     const sources = Array.from(new Map([...originalSources, ...questionSources].map((source) => [source.canonicalUrl ?? source.url, source])).values()).slice(0, 5);
     if (!sources.length)
-        throw new GeminiFailure("Wikipedia did not return the cited pages for this fact.", undefined, [], undefined, true);
+        throw new GeminiFailure("The cited pages for this fact could not be loaded.", undefined, [], undefined, true);
     sources.forEach(source => {
         if (!originalUrls.has(source.canonicalUrl ?? source.url))
             source.extract = (0, fact_quality_1.selectEvidence)(source.extract ?? "", effectiveQuestion?.trim() ? effectiveQuestion : card.title, 5);
@@ -9514,6 +9734,6 @@ scope.LEARNED_MEDIA_CARD_WRITER = function({ wikipedia, fetchGemini }) {
     }
     return cache[name];
   }
-  return { ...load('topic-lookup'), ...load('wikipedia-excerpts'), ...load('gemini'), ...load('card-run') };
+  return { ...load('topic-lookup'), ...load('card-sources'), ...load('wikipedia-excerpts'), ...load('gemini'), ...load('card-run') };
 };
 })(globalThis);

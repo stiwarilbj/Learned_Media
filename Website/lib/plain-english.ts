@@ -184,7 +184,7 @@ function standsAlone(text: string) {
 
 /** Past or present, or neither when the clause mixes them. */
 function tense(clause: string) {
-  const present = /\b(?:is|are|has|have|can|does|do|will|may|contains?|remains?|makes?|takes?|gives?|grows?|begins?|becomes?|covers|carries|carry|eats?|flows?|happens?|occurs?|tends?|exists?)\b/.test(clause);
+  const present = /\b(?:is|are|has|have|can|does|do|will|may|contains?|remains?|makes?|takes?|gives?|grows?|begins?|becomes?|covers|carries|carry|eats?|flows?|happens?|occurs?|tends?|exists?|depends?|varies|vary|includes?|consists?|refers?|requires?|allows?|provides?|produces?|affects?|lies|belongs?|involves?)\b/.test(clause);
   const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|fell|rose|broke|sank|struck|sent|spent|sold)\b/.test(clause) || !present && /[a-z]{3}ed\b/.test(clause);
   return present === past ? undefined : past ? "past" : "present";
 }
@@ -217,7 +217,9 @@ function reshape(text: string, paragraph: string): string[] {
     // "This" and "That" stand for everything the first half says.
     const ending = text.match(new RegExp(`^([^;:]{35,}?),? (?:and )?(?:thus |thereby |therefore |eventually |effectively )?(${Object.keys(endings).join("|")}) ([^;:]{12,}\\.)$`));
     const when = ending && tense(ending[1]);
-    if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
+    if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1])
+      // "New Orleans, which had been flooded, resulting in ...": "This" would point at the wrong half.
+      && !/, (?:which|who|whose|whom|where|when)\b/.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
       && !/, [^,]*$/.test(ending[1].slice(-12)) && !/(?:,| and) (?:and )?[a-z]+ing |,.*,/.test(ending[3])) {
       const verb = endings[ending[2]][when === "past" ? 0 : 1];
       let rest = ending[3];

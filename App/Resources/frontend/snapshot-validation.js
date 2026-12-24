@@ -118,6 +118,7 @@ function stateFailure(value) {
         || !optional(settings.obscurity, number) || !optional(settings.sentenceLength, number)
         || !optional(settings.displayMode, v => v === "text" || v === "picture-text")
         || !optional(settings.surpriseMe, v => typeof v === "boolean")
+        || !optional(settings.sources, v => v === "all" || v === "wikipedia")
         || !optional(value.theme, v => v === "light" || v === "dark")
         || !optional(value.savedAt, date) || !optional(value.feedStarted, v => typeof v === "boolean") || !optional(value.started, v => typeof v === "boolean"))
         return "fields";
