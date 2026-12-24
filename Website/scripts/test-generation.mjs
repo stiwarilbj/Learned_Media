@@ -2137,6 +2137,7 @@ test("excerpts read naturally without a model", () => {
     "The canal joined the two rivers near the old harbour, enabling access to clean water for the whole of the northern valley.": ["The canal joined the two rivers near the old harbour.", "That allowed access to clean water for the whole of the northern valley."],
     "About 10% of people with the condition have multiple sclerosis.": ["About 10% of people with the condition have multiple sclerosis."],
     "The museum bought an additional series of paintings.": ["The museum bought an additional series of paintings."],
+    "Although the area is only a tenth of Europe, the Alps provide most of the water for the lowlands in the summer.": ["Although the area is only a tenth of Europe, the Alps provide most of the water for the lowlands in the summer."],
     // These must stay as they are.
     "The runner won the 100 m race and a 28 m rope climb.": ["The runner won the 100 m race and a 28 m rope climb."],
     "The company paid $30 m for the mill.": ["The company paid $30 m for the mill."],
@@ -2248,6 +2249,27 @@ test("the passage that reads best wins, and its opening stands alone", () => {
   assert.deepEqual(best("Where h is the depth of the Mississippi River in feet."),[]);
   // Direct address and quotations of a whole paragraph aren't facts about the topic.
   assert.deepEqual(best("Once you were apes, and even now you are more of an ape than any ape on the Mississippi River."),[]);
+});
+
+test("a title never ends on a joining word", () => {
+  const {excerptHook}=require("../lib/wikipedia-excerpts.ts");
+  const title=excerptHook("Definition",["Scholars distinguish empires from nation-states.","In an empire, there is a hierarchy where by one group of people has control over other groups of people."],"Empire");
+  assert.doesNotMatch(title,/ (?:where|when|while|why|how|if)$/i);
+});
+
+test("a sentence is only left out when nothing after it needs it", () => {
+  const {excerptChoices,originalSentences}=require("../lib/wikipedia-excerpts.ts");
+  // The first army was disbanded. The second one controls the east.
+  const extract="== Military ==\nLibya's old army was defeated in the First Libyan Civil War and disbanded. The parliament claims that an institution of general significance, the Libyan National Army, represents various administrative responsibilities. Led by Khalifa Haftar, it controls much of eastern Libya. In May 2012, about 35,000 soldiers had joined its ranks.";
+  const all=[...originalSentences(extract.split("\n")[1])];
+  for (const count of [2,3,4]) for (const choice of excerptChoices({title:"Libya",url:"u",extract},"Libya",count,5,"varied")) {
+    const at=[...new Set(choice.lines.flatMap(line=>line.quotes))].map(quote=>all.indexOf(quote));
+    if (at.includes(2)) assert.ok(at.includes(1),choice.lines.map(line=>line.text).join(" "));
+    if (at.includes(3)) assert.ok(at.includes(2),choice.lines.map(line=>line.text).join(" "));
+  }
+  // The same for "the trade", which only the missing sentence explains.
+  const team="The team changed a lot during the winter of 1969. Its management exchanged an institutionally significant outfielder in a trade with Montreal. The owner asked the league to stop the trade before the season.";
+  for (const choice of excerptChoices({title:"Team",url:"u",extract:team},"Team",2,5,"varied")) assert.doesNotMatch(choice.lines.map(line=>line.text).join(" "),/winter of 1969\. The owner/);
 });
 
 test("an edited excerpt keeps its order, evidence and every number from the source", () => {
