@@ -2781,7 +2781,7 @@ const angles = {
 };
 const dependent = /^(?:Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
 /** "In parts of the region, they ..." and "Scholars argue that it ..." name nobody. */
-const unnamed = /^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b/;
+const unnamed = /^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b|^The (?:last|first|second|third|fourth|others?|same|two|three|largest|smallest|biggest|rest|remainder) (?:is|are|was|were|can|could|has|had|have|may|will|would)\b|^(?:The|An?|Little|Few|Much|No|Some|Many|Most|Several|All|Evidence|Traces|Details|Part|One|Two|Three|Other) (?:(?!(?:is|are|was|were|has|had|have|can|may|would|could|will|[a-z]+ed)\b)[a-z-]+ ){0,3}(?:of|about|to|for|from|by|behind|against) (?:their|his|her|its|them|him|it|these|this|those)\b/;
 const pointsBack = /^(?:\S+ ){1,7}(?:this|these|those) (?!(?:day|days|year|years|century|planet)\b)/i;
 const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b|\b(?:by|of|to|after|with|about|for|despite|from|do|did|does|doing) (?:this|that)(?=[,.;]| and\b| but\b)/i;
 /** A first sentence can't lean on something the reader hasn't seen. */
@@ -2807,7 +2807,7 @@ function* originalSentences(paragraph) {
         yield sentence;
     }
 }
-const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+const badText = /\b(?:[Yy]ou|[Yy]ours?|I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
 const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|sent|sold|shot|told|[a-z]{3,}ed)\b/;
 const mainVerb = new RegExp(`\\b(?:${plain_english_1.FINITE})\\b`);
 /** Wide on purpose: it only has to catch headings and lists without any verb. */
@@ -2862,6 +2862,10 @@ function* passagesFrom(run, start, count, subject) {
             const last = picked.at(-1), known = new Set(picked.flatMap(index => run[index].words));
             for (let next = last + 1; next <= Math.min(last + 3, run.length - 1); next++) {
                 const line = run[next];
+                // "This landmass", when the card doesn't show the words that introduced the landmass.
+                const before = picked.map(index => run[index]);
+                if ([...line.text.matchAll(/\b(?:[Tt]his|[Tt]hese|[Tt]hat|[Tt]hose) ([a-z]{4,})/g)].some(([, noun]) => run.slice(0, next).some(part => part.quote.toLowerCase().includes(noun)) && !before.some(part => part.text.toLowerCase().includes(noun))))
+                    continue;
                 // Keep both halves of a split sentence, and leave nothing out that the next line leans on.
                 if (next > last + 1 && (line.dependent || run.slice(next).some(part => part.quote === line.quote && leansOn(part.text, run.slice(last + 1, next), known, subject)) || !line.words.some(word => known.has(word)) || run[last + 1].quote === run[last].quote))
                     continue;
@@ -3006,7 +3010,7 @@ function factHooks(sentences, title) {
         const top = best?.[1], ahead = best ? text.slice(0, best.index) : "", behind = best ? text.slice(best.index + best[0].length) : "";
         // "Probably the oldest", "the largest before the flood" and "in 1950, the tallest" claim less than the title would.
         if (top && (0, plain_english_1.wordCount)(top) > 3 && !hedge.test(ahead) && !hedge.test(top) && !limited.test(top) && !limited.test(behind.slice(0, 40)) && (!/^[^,]*,/.test(ahead) || /^(?:one of )?the (?:first|last)\b/i.test(top))
-            && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason)$|^the \S+ to (?:be|have done) /i.test(top))
+            && !/\b(?:time|ones?|thing|kind|type|example|way|problem|reason|such)$|\bknown of\b|^the \S+ to (?:be|have done) /i.test(top))
             add(top, 6 + later);
         // "People leave the hills because ..." The card then gives the reason.
         const because = text.match(/^([^,;:]{12,75}?) because /), next = /^That's because /.test(sentences[at + 1] ?? "") && text.match(/^([^,;:]{12,75})\.$/);
@@ -3033,7 +3037,7 @@ function factHooks(sentences, title) {
             add(`Why ${reason[1]}${reason[2]}`, 5.6 + later);
         // "The first railroad bridge across the Mississippi was built in 1856."
         const named = text.match(new RegExp(`^((?:The|One of the) (?:first|last|only|oldest|largest|longest|tallest|deepest|worst|deadliest|earliest|biggest|smallest|fastest) [^,;:.]{6,60}?) (?:is|are|was|were|became|has|have|had)\\b`));
-        if (named && !/\b(?:that|which|who|and|problem|thing|reason|question|way|difference|exception|ones?)\b/.test(named[1]))
+        if (named && !/\b(?:that|which|who|and|problem|thing|reason|question|way|difference|exception|ones?|such)\b/.test(named[1]))
             add(named[1], 5.2 + later);
         // "When the crops failed, ..." and "In 1944, the army captured the island."
         const moment = text.match(/(?:^|, |[a-z] )([Ww]hen (?:the|an?|\p{Lu}[\p{L}’'-]+) [^,;:.]{6,50})(?=[,.])/u);
@@ -3123,8 +3127,9 @@ function excerptHook(heading, body, fullTitle, article = "") {
         return section.replace(/^(the )?(aftermath|consequences) of /i, "What followed ");
     const topic = first.match(/^(?:The |An? )?(.{3,40}?) (is|are) /);
     const asked = topic && topic[1].toLowerCase() === section.toLowerCase() && (0, plain_english_1.uncapitalize)(topic[1] + " ", article)?.trim();
+    // "What is the Mission Extension Vehicle?"
     if (asked && !preposition.test(asked))
-        return `What ${topic[2]} ${asked}?`;
+        return `What ${topic[2]} ${/^The /.test(first) ? "the " : ""}${asked}?`;
     const angle = sectionHooks.find(([pattern]) => pattern.test(section))?.[1];
     if (angle && title.length <= 34)
         return title + ": " + angle;
@@ -3238,6 +3243,7 @@ function openingSubject(text) {
         return;
     return { text: words.slice(0, at).join(" "), verb: words[at], rest: words.slice(at).join(" ") };
 }
+const personal = /^(?:(?:had|has|have|also|later|first|then|once|soon|never|even|often) ){0,2}(?:propos|travel|writ|wrot|argu|believ|thought|think|said|says|stat|not(?:ed|es)\b|claim|suggest|describ|explain|remark|recall|marri|met\b|born|died|dies|learn|studi|taught|teach|discover|explor|sail|walk|visit|return|retir|resign|join|paint|compos|sang|sing|direct|invent|observ|conclud|comment|call|nam|refer|recogni|decid|want|tr(?:y|ied|ies)|ask|told|tell|spoke|speak|play)/;
 /** It, They, He or She for a subject the previous sentence just named. */
 function pronounFor(subject, other, card, sentences, article) {
     if (/^(?:I|It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text))
@@ -3246,7 +3252,9 @@ function pronounFor(subject, other, card, sentences, article) {
     if (/^\p{Lu}/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !plural) {
         // "Shafak spent her teenage years" says who "she" is. A "his" after another name could be anyone's.
         const own = (words) => sentences.some(text => text.startsWith(subject.text + " ") && new RegExp(`^[^\\p{Lu}]*\\b(?:${words})\\b`, "u").test(text.slice(subject.text.length)));
-        const he = own("he|his|himself"), she = own("she|her|herself"), it = own("it|its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article);
+        const he = own("he|his|himself"), she = own("she|her|herself"), it = own("its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article)
+            // "Marquette proposed calling it the River ...": that "it" is the river, and only people propose, travel or write.
+            && !sentences.some(text => text.startsWith(subject.text + " ") && personal.test(text.slice(subject.text.length + 1)));
         // Without that proof the name stays: "Einstein ... It" would be wrong, and "Austria ... He" too.
         return Number(he) + Number(she) + Number(it) === 1 ? he ? "He" : she ? "She" : "It" : undefined;
     }
@@ -3505,7 +3513,7 @@ function spellUnits(text, paragraph) {
     const british = /metre|colour|centre|harbour/.test(paragraph);
     const spell = (word) => british ? word.replace(/meter$/, "metre") : word;
     return text.replace(/~(?=\d)|\bcirca (?=\d)/g, "about ")
-        .replace(/(?<![\d,.])(\d{1,3}(?:\.\d+)?) ([MG])a\b(?! ago| \p{Lu})/gu, (_, value, size) => `${value} ${size === "M" ? "million" : "billion"} years ago`)
+        .replace(/(?<![\d,.])(?<!\b(?:for|lasted|lasting|every|within|another) (?:about |around |nearly |over )?)(\d{1,3}(?:,\d{3})?(?:\.\d+)?) (?:([MG])a|([Mm])ya|kya)\b(?: ago)?(?! \p{Lu})/gu, (match, value, size, mya) => `${value} ${size === "G" ? "billion" : size || mya ? "million" : "thousand"} years ago`)
         .replace(/\b(?:In|in) (?=[\d.]+ [mb]illion years ago)/g, "").replace(/\b(\d) ft (\d+) in\b/g, "$1 feet $2 inches")
         // "The 100 m" is a race and "a 28 m tower" is already easy to read.
         .replace(/(?<![\d,.$€£])(?<!\b(?:[Aa]n?|[Tt]he) )([$€£]?)(\d[\d,.]*(?: (?:million|billion|thousand))?) ?(km\/h|mph|(?:km|cm|mm|m|mi|ft)[23]?|kg|lb)(?=[.,;:)!?]|$| (?:tall|high|wide|long|deep|thick|across|away|apart|below|above|beneath|under|over|of|in|on|at|from|to|and|or|per|by|between|with|for|than|as|while|but|before|after|during|into|off|out|up|down|along|around|inland|upstream|downstream|upriver|north\w*|south\w*|east\w*|west\w*|is|are|was|were|has|had|each|every|a|an|the|larger|smaller|longer|shorter|higher|lower|taller|deeper|wider|more|less)\b)/g, (whole, currency, value, unit) => {
@@ -3660,7 +3668,17 @@ const rules = [...plain_phrases_1.phrases, ...plain_phrases_1.contractions];
 const anyRule = new RegExp(rules.map(([pattern]) => `(?:${pattern.source})`).join("|"), "i");
 /** Returns one sentence, or a few when a long one was split. */
 function plainSentences(quote, paragraph = quote) {
-    let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,.!?;:])/g, "$1").trim()
+    return editedSentences(quote, paragraph).map(sentence => fixArticles(sentence, quote));
+}
+/** "An extremely cold climate" becomes "a very cold climate", and "an (acidic) film" becomes "a film". Only edited words are touched. */
+function fixArticles(text, quote) {
+    const edited = (words) => !quote.toLowerCase().includes(words.toLowerCase());
+    return text
+        .replace(/(?<![\p{L}\p{M}’'-])([Aa])n (?!h(?:our|onest|onou?r|eir))[bcdfghjklmnpqrstvwxyz][\p{L}-]*/gu, (match, a) => edited(match) ? a + match.slice(2) : match)
+        .replace(/(?<![\p{L}\p{M}’'-])([Aa]) (?!one\b|one-|once|eu|and\b|are\b)[aeio][\p{L}-]{2,}(?![’'])/gu, (match, a) => edited(match) ? a + "n" + match.slice(1) : match);
+}
+function editedSentences(quote, paragraph) {
+    let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,!?;:]|\.(?!\d))/g, "$1").trim()
         .replace(/(?<!\.)\.\.$/, ".");
     let sentences = [text];
     // Rules that move or cut whole clauses need a sentence without direct speech or quoted names.

@@ -102,7 +102,7 @@ function spellUnits(text: string, paragraph: string) {
   const british = /metre|colour|centre|harbour/.test(paragraph);
   const spell = (word: string) => british ? word.replace(/meter$/, "metre") : word;
   return text.replace(/~(?=\d)|\bcirca (?=\d)/g, "about ")
-    .replace(/(?<![\d,.])(\d{1,3}(?:\.\d+)?) ([MG])a\b(?! ago| \p{Lu})/gu, (_, value: string, size: string) => `${value} ${size === "M" ? "million" : "billion"} years ago`)
+    .replace(/(?<![\d,.])(?<!\b(?:for|lasted|lasting|every|within|another) (?:about |around |nearly |over )?)(\d{1,3}(?:,\d{3})?(?:\.\d+)?) (?:([MG])a|([Mm])ya|kya)\b(?: ago)?(?! \p{Lu})/gu, (match, value: string, size?: string, mya?: string) => `${value} ${size === "G" ? "billion" : size || mya ? "million" : "thousand"} years ago`)
     .replace(/\b(?:In|in) (?=[\d.]+ [mb]illion years ago)/g, "").replace(/\b(\d) ft (\d+) in\b/g, "$1 feet $2 inches")
     // "The 100 m" is a race and "a 28 m tower" is already easy to read.
     .replace(/(?<![\d,.$€£])(?<!\b(?:[Aa]n?|[Tt]he) )([$€£]?)(\d[\d,.]*(?: (?:million|billion|thousand))?) ?(km\/h|mph|(?:km|cm|mm|m|mi|ft)[23]?|kg|lb)(?=[.,;:)!?]|$| (?:tall|high|wide|long|deep|thick|across|away|apart|below|above|beneath|under|over|of|in|on|at|from|to|and|or|per|by|between|with|for|than|as|while|but|before|after|during|into|off|out|up|down|along|around|inland|upstream|downstream|upriver|north\w*|south\w*|east\w*|west\w*|is|are|was|were|has|had|each|every|a|an|the|larger|smaller|longer|shorter|higher|lower|taller|deeper|wider|more|less)\b)/g, (whole, currency: string, value: string, unit: string) => {
@@ -252,7 +252,19 @@ const anyRule = new RegExp(rules.map(([pattern]) => `(?:${pattern.source})`).joi
 
 /** Returns one sentence, or a few when a long one was split. */
 export function plainSentences(quote: string, paragraph = quote): string[] {
-  let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,.!?;:])/g, "$1").trim()
+  return editedSentences(quote, paragraph).map(sentence => fixArticles(sentence, quote));
+}
+
+/** "An extremely cold climate" becomes "a very cold climate", and "an (acidic) film" becomes "a film". Only edited words are touched. */
+function fixArticles(text: string, quote: string) {
+  const edited = (words: string) => !quote.toLowerCase().includes(words.toLowerCase());
+  return text
+    .replace(/(?<![\p{L}\p{M}’'-])([Aa])n (?!h(?:our|onest|onou?r|eir))[bcdfghjklmnpqrstvwxyz][\p{L}-]*/gu, (match, a) => edited(match) ? a + match.slice(2) : match)
+    .replace(/(?<![\p{L}\p{M}’'-])([Aa]) (?!one\b|one-|once|eu|and\b|are\b)[aeio][\p{L}-]{2,}(?![’'])/gu, (match, a) => edited(match) ? a + "n" + match.slice(1) : match);
+}
+
+function editedSentences(quote: string, paragraph: string): string[] {
+  let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,!?;:]|\.(?!\d))/g, "$1").trim()
     .replace(/(?<!\.)\.\.$/, ".");
   let sentences = [text];
   // Rules that move or cut whole clauses need a sentence without direct speech or quoted names.

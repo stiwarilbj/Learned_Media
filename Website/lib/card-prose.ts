@@ -32,6 +32,8 @@ function openingSubject(text: string) {
   return { text: words.slice(0, at).join(" "), verb: words[at], rest: words.slice(at).join(" ") };
 }
 
+const personal = /^(?:(?:had|has|have|also|later|first|then|once|soon|never|even|often) ){0,2}(?:propos|travel|writ|wrot|argu|believ|thought|think|said|says|stat|not(?:ed|es)\b|claim|suggest|describ|explain|remark|recall|marri|met\b|born|died|dies|learn|studi|taught|teach|discover|explor|sail|walk|visit|return|retir|resign|join|paint|compos|sang|sing|direct|invent|observ|conclud|comment|call|nam|refer|recogni|decid|want|tr(?:y|ied|ies)|ask|told|tell|spoke|speak|play)/;
+
 /** It, They, He or She for a subject the previous sentence just named. */
 function pronounFor(subject: { text: string; verb: string }, other: { verb: string }, card: string, sentences: readonly string[], article: string) {
   if (/^(?:I|It|They|He|She|This|That|These|Those|There|Some|Many|Most|One|Both|All|Another|Each)\b/.test(subject.text)) return;
@@ -39,7 +41,9 @@ function pronounFor(subject: { text: string; verb: string }, other: { verb: stri
   if (/^\p{Lu}/u.test(subject.text) && !/^(?:The|An?) /.test(subject.text) && !plural) {
     // "Shafak spent her teenage years" says who "she" is. A "his" after another name could be anyone's.
     const own = (words: string) => sentences.some(text => text.startsWith(subject.text + " ") && new RegExp(`^[^\\p{Lu}]*\\b(?:${words})\\b`, "u").test(text.slice(subject.text.length)));
-    const he = own("he|his|himself"), she = own("she|her|herself"), it = own("it|its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article);
+    const he = own("he|his|himself"), she = own("she|her|herself"), it = own("its|itself") && !/\b(?:he|she|his|her|him)\b/i.test(article)
+      // "Marquette proposed calling it the River ...": that "it" is the river, and only people propose, travel or write.
+      && !sentences.some(text => text.startsWith(subject.text + " ") && personal.test(text.slice(subject.text.length + 1)));
     // Without that proof the name stays: "Einstein ... It" would be wrong, and "Austria ... He" too.
     return Number(he) + Number(she) + Number(it) === 1 ? he ? "He" : she ? "She" : "It" : undefined;
   }

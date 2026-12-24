@@ -2251,6 +2251,42 @@ test("the passage that reads best wins, and its opening stands alone", () => {
   assert.deepEqual(best("Once you were apes, and even now you are more of an ape than any ape on the Mississippi River."),[]);
 });
 
+test("an explorer never becomes it, and a or an fits the word after it", () => {
+  const {polishCard}=require("../lib/card-prose.ts"), {plainSentences}=require("../lib/plain-english.ts");
+  const card=(first,second,paragraph=first+" "+second)=>polishCard([{text:first,quotes:["a"]},{text:second,quotes:["b"]}],paragraph).map(line=>line.text);
+  const [,marquette]=card("Marquette traveled with a Sioux Indian who named it Ne Tongo in 1673.","Marquette proposed calling it the River of the Immaculate Conception.");
+  assert.match(marquette,/^Marquette /);
+  // "Its" can belong to something else too, so what the person does decides.
+  assert.match(card("Marquette explored the river and its banks in 1673.","Marquette had a small crew.")[1],/^Marquette /);
+  // A country with "its" still reads naturally.
+  assert.match(card("Peru is home to many kinds of wildlife because of its deserts and forests.","Peru has a population of over 32 million.")[1],/^It /);
+  const plain=text=>plainSentences(text).join(" ");
+  assert.match(plain("The northern peaks have an extremely cold climate in winter."),/ a very cold climate/);
+  assert.match(plain("The plate attracts an (acidic) film of water."),/ a film of water/);
+  assert.match(plain("The Singing Revolution is a commonly used name for the events."),/ an often used name| a commonly used name/);
+  // Untouched wording stays: "a one-way street", "an hour", "a European".
+  for (const same of ["The town has a one-way street.","The trip takes an hour by train.","She was a European champion."]) assert.equal(plain(same),same);
+});
+
+test("a card never opens on, or refers to, something it left out", () => {
+  const {excerptChoices,excerptHook}=require("../lib/wikipedia-excerpts.ts"), {plainSentences}=require("../lib/plain-english.ts");
+  const cards=(title,extract)=>[2,3,4].flatMap(count=>excerptChoices({title,url:"u",extract},title,count,5,"varied")).map(choice=>choice.lines.map(line=>line.text).join(" "));
+  const maldives=cards("Maldives","The Maldives has a tropical monsoon climate under the Köppen climate classification, which is affected by the large landmass of South Asia to the north. Because the Maldives has the lowest elevation of any country in the world, the temperature is constantly hot and often humid. The presence of this landmass causes differential heating of land and water in the Maldives.");
+  assert.ok(maldives.length);
+  for (const text of maldives) assert.ok(!/this landmass/.test(text)||/large landmass/.test(text),text);
+  for (const text of cards("Japan","Hunter-gatherers arrived in Japan in ancient times. Little evidence of their presence remains, as Japan's acidic soils tend to destroy bones. The last can only be found on the northern islands of Japan.")) assert.doesNotMatch(text,/^(?:Little evidence of their|The last can)/);
+  assert.equal(excerptHook("Mission Extension Vehicle",["The Mission Extension Vehicle is a robotic spacecraft designed to prolong the life of another spacecraft."],"Spacecraft"),"What is the Mission Extension Vehicle?");
+  const plain=text=>plainSentences(text).join(" ");
+  assert.equal(plain("The Archean represents the time period from 4,031 to 2,500 Ma."),"The Archean represents the time period from 4,031 to 2,500 million years ago.");
+  assert.match(plain("The eon lasted from 2.5 Ga to 538.8 Ma ago."),/from 2\.5 billion years ago to 538\.8 million years ago\.$/);
+  assert.match(plain("José Cruz became the left fielder and hit .303 with 28 stolen bases."),/hit \.303 with/);
+  for (const text of cards("Entanglement","Is a valid joint state that isn't separable. States that aren't separable are called entangled states.")) assert.doesNotMatch(text,/^Is a/);
+  assert.doesNotMatch(excerptHook("Spaceplanes",["Spaceplanes are spacecraft that are built in the shape of airplanes.","The first example of such was the North American X-15 spaceplane."],"Spacecraft"),/such$/);
+  // A length of time isn't a date, and "Ma" is a name too.
+  assert.doesNotMatch(plain("The ice age lasted 12 Ma in the southern regions."),/years ago/);
+  assert.doesNotMatch(plain("In 1937 Ma Bufang led his army to the north."),/years ago/);
+});
+
 test("a title never ends on a joining word", () => {
   const {excerptHook}=require("../lib/wikipedia-excerpts.ts");
   const title=excerptHook("Definition",["Scholars distinguish empires from nation-states.","In an empire, there is a hierarchy where by one group of people has control over other groups of people."],"Empire");
