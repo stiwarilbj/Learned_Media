@@ -2781,7 +2781,7 @@ const angles = {
 };
 const dependent = /^(?:Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
 /** "In parts of the region, they ..." and "Scholars argue that it ..." name nobody. */
-const unnamed = /^(?:(?:Known|Born|Built|Made|Written|[A-Z][a-z]+ed)\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b/;
+const unnamed = /^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b/;
 const pointsBack = /^(?:\S+ ){1,7}(?:this|these|those) (?!(?:day|days|year|years|century|planet)\b)/i;
 const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b|\b(?:by|of|to|after|with|about|for|despite|from|do|did|does|doing) (?:this|that)(?=[,.;]| and\b| but\b)/i;
 /** A first sentence can't lean on something the reader hasn't seen. */
@@ -2837,8 +2837,22 @@ function* paragraphRuns(paragraph, subject, exclude) {
     if (run.length)
         yield run;
 }
+const reference = /\b(?:it|its|itself|they|their|them|themselves|he|his|him|himself|she|her|hers|herself|this|these|those|such|both|others?|another|either|neither|latter|former|same|ones?)\b|\bthat (?:year|time|day|month|period|war|point|era|century|event)\b|^(?:In other words|In turn|In fact|In particular|Particularly|In contrast|By contrast|Conversely|Instead|Similarly|Likewise|Meanwhile|However|But|Still|Even so|So|Thus|Then|Hence|Therefore|As a result|As such|For example|For instance|That|Also|Further|Finally|Later|Afterwards?|Soon|Eventually|Again|Nevertheless|Otherwise|Consequently|Accordingly)\b|^(?:An? |The )?(?:smaller|greater|larger|bigger|higher|lower|later|earlier|newer|older|further|more|fewer|less|additional|extra|similar|different|comparable|equivalent|corresponding|subsequent|next|second|third|fourth|last|remaining|resulting)\b/i;
+/** Whether a line needs one of the lines left out before it: "Led by Haftar, it controls ..." says nothing about the army named earlier. */
+function leansOn(text, skipped, known, subject) {
+    if (reference.test(text))
+        return true;
+    // "The work was ..." needs its introduction, unless it is the topic itself.
+    const opening = text.match(/^The (\p{Ll}[\p{Ll}-]*(?: \p{Ll}+)?)/u);
+    if (opening && !subject.some(term => opening[1].includes(term.slice(0, 5))))
+        return true;
+    const missing = new Set(skipped.flatMap(line => line.words).filter(word => !known.has(word)));
+    // "The trade" or "Zara", when only the missing line told the reader about them.
+    const named = text.match(/\b[Tt]he (?:[\p{Ll}-]+ ){0,2}[\p{Ll}-]+|\p{Lu}[\p{L}’'-]+/gu) ?? [];
+    return (0, card_prose_1.contentWords)(named.join(" ")).some(word => missing.has(word));
+}
 /** Sentences for one card, starting at a line that needs no introduction. A dull line in the middle may be left out. */
-function* passagesFrom(run, start, count) {
+function* passagesFrom(run, start, count, subject) {
     let paths = [{ picked: [start], total: run[start].interest }];
     yield paths[0].picked;
     // One more than asked for, because two short sentences may be joined.
@@ -2848,9 +2862,8 @@ function* passagesFrom(run, start, count) {
             const last = picked.at(-1), known = new Set(picked.flatMap(index => run[index].words));
             for (let next = last + 1; next <= Math.min(last + 3, run.length - 1); next++) {
                 const line = run[next];
-                // "It" and "This" stand for the line just before them. Keep both, and the two halves of a split sentence.
-                if (next > last + 1 && (line.dependent || !line.words.some(word => known.has(word)) || run[last + 1].quote === run[last].quote
-                    || /^The [a-z]/.test(line.text) && !known.has(line.words[0])))
+                // Keep both halves of a split sentence, and leave nothing out that the next line leans on.
+                if (next > last + 1 && (line.dependent || run.slice(next).some(part => part.quote === line.quote && leansOn(part.text, run.slice(last + 1, next), known, subject)) || !line.words.some(word => known.has(word)) || run[last + 1].quote === run[last].quote))
                     continue;
                 longer.push({ picked: [...picked, next], total: total + line.interest - (next - last - 1) * .4 });
             }
@@ -2920,7 +2933,7 @@ function excerptChoices(source, topic, count, difficulty, angle, exclude = []) {
                 if (opener.dependent)
                     continue;
                 const introduced = fullName(opener.text, source.extract, source.title, names);
-                for (const picked of passagesFrom(run, start, count)) {
+                for (const picked of passagesFrom(run, start, count, subject)) {
                     const lines = (0, card_prose_1.polishCard)(picked.map((index, at) => ({ text: at ? run[index].text : introduced, quotes: [run[index].quote] })), paragraph);
                     if (!sizes.includes(lines.length))
                         continue;
@@ -2969,7 +2982,7 @@ const sectionHooks = [
     [/^(?:reaction|reactions|reception|response)$/i, "how people reacted"],
     [/^(?:risks?|risk factors|dangers|safety)$/i, "what the risks are"]
 ];
-const linking = new RegExp(`^(?:${plain_english_1.FINITE}|of|to|in|and|or|as|for|be|been|than|not|on|at|by|from|with|who|which|that|but|so|soon|then|also|it|its)$`);
+const linking = new RegExp(`^(?:${plain_english_1.FINITE}|of|to|in|and|or|as|for|be|been|than|not|on|at|by|from|with|who|which|that|where|when|while|why|how|if|but|so|soon|then|also|it|its)$`);
 const pronoun = /\b(?:it|its|they|their|them|he|his|him|she|her|this|these|that|those|which|who|we|our|us|you|former|latter)\b/i;
 const dullPhrase = /\b(?:number|variety|range|part|form|kind|type|result|series|set|group|member|example|way|lot|term|name|list|period|process|system|role|case|means|factor|aspect|basis|view|sense|level|degree|time|year|century|decade|day|month|study|report|article|section|version|combination|majority|total|average|percentage|similar|different|particular|certain|specific|significant|important|major|main|general|various|new|same|other|single|given|large|small|great|high|low|strong|good|proper|key|common|separate|total|only|first|second|relatively|very|more|less|most|few|further)\b/i;
 const titleLength = (text) => { const words = (0, plain_english_1.wordCount)(text); return words >= 3 && words <= 11 && text.length <= 72; };
@@ -3597,6 +3610,9 @@ function reshape(text, paragraph) {
     const contrast = text.match(/^(?:Although|Even though|Though) ([^,;:]+), ([^;:]+\.)$/);
     if (contrast && standsAlone(contrast[1]) && standsAlone(contrast[2]) && !/^(?:it|he|she|they|its|his|her|their|this|these|not|both|neither)\b/i.test(contrast[1])) {
         const [, a, b] = contrast;
+        // "Although the area is small, the Alps ...": only the second half says whose area.
+        if (/^the \p{Ll}/u.test(a) && /^(?:the )?\p{Lu}/u.test(b))
+            return [text];
         if (words < 17 || (0, exports.wordCount)(a) < 5 || (0, exports.wordCount)(b) < 5)
             return [`${(0, exports.capitalize)(a)}, but ${b}`];
         return [(0, exports.capitalize)(a) + ".", (/\bstill\b/.test(b) ? "Even so, " : (0, exports.choose)(text, ["Even so, ", "Still, "])) + b];

@@ -204,6 +204,8 @@ function reshape(text: string, paragraph: string): string[] {
   const contrast = text.match(/^(?:Although|Even though|Though) ([^,;:]+), ([^;:]+\.)$/);
   if (contrast && standsAlone(contrast[1]) && standsAlone(contrast[2]) && !/^(?:it|he|she|they|its|his|her|their|this|these|not|both|neither)\b/i.test(contrast[1])) {
     const [, a, b] = contrast;
+    // "Although the area is small, the Alps ...": only the second half says whose area.
+    if (/^the \p{Ll}/u.test(a) && /^(?:the )?\p{Lu}/u.test(b)) return [text];
     if (words < 17 || wordCount(a) < 5 || wordCount(b) < 5) return [`${capitalize(a)}, but ${b}`];
     return [capitalize(a) + ".", (/\bstill\b/.test(b) ? "Even so, " : choose(text, ["Even so, ", "Still, "])) + b];
   }
