@@ -2680,6 +2680,10 @@ test("a heading that fits any article gives way to a line from the passage", () 
   assert.equal(excerptHook("Climate", ["The average winter snow cover ranges from 10 to 30 centimeters.", "Avalanches are common from November to April."], "Caucasus Mountains", article), "Avalanches are common from November to April");
   assert.equal(excerptHook("Moons", ["Mars has two small moons, Phobos and Deimos, that may be captured asteroids.", "They are potato-shaped because they have too little mass."], "Mars", "Mars is a planet."), "Mars has two small moons");
   assert.equal(excerptHook("Family", ["Tyler lived quietly in Virginia.", "He was the first president to get married while in office."], "John Tyler", "John Tyler was a president."), "Tyler was the first president to get married while in office");
+  // A limit is part of the fact, so a title keeps it or does without the number.
+  for (const [line, wrong] of [["The ruins contain no more than 20 stone columns.", /^(?:more than )?20 stone/i], ["The ruins contain up to 20 stone columns.", /^20 stone/], ["Most ruins have 10 to 20 stone columns.", /^20 stone/], ["The ruins never had 20 stone columns.", /^20 stone/], ["Mammoths lived on the island until about 4,000 years ago.", /until$/], ["Mammoths didn't live on the island 4,000 years ago.", /island$/]])
+    assert.doesNotMatch(excerptHook("Description", [line], "Old Ruins", "Old Ruins is a site."), wrong, line);
+  assert.match(excerptHook("Description", ["The ruins contain more than 20 stone columns."], "Old Ruins", "Old Ruins is a site."), /more than 20 stone columns$/i);
   // A list may lose its end, but "made up of" needs every part.
   assert.doesNotMatch(excerptHook("Military", ["The Tatmadaw is made up of the Army, the Navy and the Air Force."], "Myanmar", "Myanmar is a country in Asia."), /made up of the Army$/);
 });

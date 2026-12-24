@@ -4213,9 +4213,12 @@ function phraseHooks(sentences, title, article, terms) {
                 add(`${verb} ${rest}`, 3.1 + later + (/\p{Lu}|\d/u.test(rest) ? .5 : 0));
         }
         // "10 hooked arms" or "300 different plant species"
-        for (const number of text.matchAll(new RegExp(`(?<![\\d.,$€£–-]|[\\p{L}] of |than |and )\\b((?:over |more than |about |nearly |almost |around )?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d[\\d,]*(?:\\.\\d+)?(?: (?:million|billion|thousand))?)) ((?:[a-z][a-z’-]+ ){1,3}?[a-z][a-z’-]+s)${nounEnd}`, "gu"))) {
-            const words = number[2].split(" ");
-            if (doubtful && !/^(?:over|more than|about|nearly|almost|around) /.test(number[1]) || words.some(word => dullNoun.test(word)) || /^(?:1\d|20)\d\d$/.test(number[1]) || /ly$/.test(words[0]))
+        for (const number of text.matchAll(new RegExp(`(?<![\\d.,$€£–-]|[\\p{L}] of |than |and )\\b((?:[Aa]t least |over |more than |about |nearly |almost |around )?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d[\\d,]*(?:\\.\\d+)?(?: (?:million|billion|thousand))?)) ((?:[a-z][a-z’-]+ ){1,3}?[a-z][a-z’-]+s)${nounEnd}`, "gu"))) {
+            const words = number[2].split(" "), before = text.slice(0, number.index);
+            // "No more than 20 columns", "up to 20" and "10 to 20" all say something else than "20 columns".
+            if (/n't\b|\b(?:not|no|never|without|neither|nor|unless|if)\b/i.test(before) || /(?:\b(?:up to|at (?:least|most)|(?:fewer|less|more|other|rather) than|as (?:many|few|much|little) as|between|under|below|above|some|roughly|approximately|every|each|(?:maximum|minimum|limit) of)|(?:\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|billion)) (?:to|or)|[–-]) ?$/i.test(before) || /^ or (?:more|fewer|less|so)\b/.test(text.slice(number.index + number[0].length)))
+                continue;
+            if (doubtful && !/^(?:[Aa]t least|over|more than|about|nearly|almost|around) /.test(number[1]) || words.some(word => dullNoun.test(word)) || /^(?:1\d|20)\d\d$/.test(number[1]) || /ly$/.test(words[0]))
                 continue;
             add(`${number[1]} ${number[2]}`, 2.7 + later);
         }
@@ -4381,7 +4384,9 @@ function shortLine(sentences, subject, title) {
         for (const cut of new Set([whole, listed ?? "", clause && !/\b(?:that|which|who|if|when)\b|^\S+(?:ed|ing)\b/.test(clause) ? clause : ""])) {
             if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut)))
                 continue;
-            const text = cut.replace(/ (?:(?:more|less) than |about |around |over |nearly |almost )?[\d,.]+ (?:million |billion )?years ago$/, ""), words = (0, plain_english_1.wordCount)(text);
+            const undated = cut.replace(/ (?:(?:more|less) than |about |around |over |nearly |almost )?[\d,.]+ (?:million |billion )?years ago$/, "");
+            // "Mammoths lived here until 10,000 years ago" needs its date.
+            const text = /n't\b|\b(?:not|no|never|only|still)\b|\b(?:until|since|before|from|by|between|than|as|for)$/.test(undated) ? cut : undated, words = (0, plain_english_1.wordCount)(text);
             // "Polk kept his promise" says whose promise it was.
             const own = (surname && text.match(new RegExp(`^(?:President |\\p{Lu}[\\p{L}.]* )*${escaped(surname)} `, "u")) ? text.replace(/\b(?:his|her) (?!(?:with|as|in|on|at|to|for|from|by|and|that|when|while|after|before|until|because)\b)/g, "") : text).replace(hedge, "").replace(/^It takes (?=.* to (?:travel|reach|get|cross|fly|walk|drive|climb)\b.* )/i, "");
             // "The city was in Achaea" leaves the reader asking which city.
