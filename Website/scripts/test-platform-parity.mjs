@@ -576,6 +576,13 @@ test('the Mac app takes turns between Wikipedia and other websites, unless only 
  assert.ok(health.state.cards.length>0);assert.ok(health.state.cards.every(card=>card.sources[0].url.startsWith('https://medlineplus.gov/')));
  assert.deepEqual(JSON.parse(readFileSync(new URL('../../App/Resources/frontend/medlineplus.json',import.meta.url),'utf8')),saved);
 });
+test('the Mac app never sends a request that is already canceled',async()=>{
+ let sent=0;const start=native.indexOf('  async function requestWikipediaArticle('),context={DOMException,bridge(){sent++;return Promise.resolve({});},withWikipediaTimeout:task=>task};
+ runInNewContext(native.slice(start,native.indexOf('\n  }\n',start)+5)+';api=requestWikipediaArticle;',context);
+ const run=new AbortController();run.abort();
+ await assert.rejects(context.api({title:'Volcano',site:'simple'},run.signal),{name:'AbortError'});assert.equal(sent,0);
+ assert.ok(await context.api({title:'Volcano'},new AbortController().signal));assert.equal(sent,1);
+});
 test('both apps offer the same choice of sources and name the website a card came from',()=>{
  const view=readFileSync(new URL('../components/learned-media/SettingsView.tsx',import.meta.url),'utf8'),swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
  for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);

@@ -4146,6 +4146,9 @@ const MAX_CONCURRENT_GEMINI_REQUESTS = 1;
 const CARD_SOURCE_TIMEOUT_MS = 12_000;
 /** Other websites are a bonus, so a slow one shouldn't hold up the card. */
 const OTHER_SITE_TIMEOUT_MS = 5_000;
+/** After a timeout, cards start with Wikipedia for a while, so a slow website holds up one card and not every second one. */
+const OTHER_SITE_REST_MS = 60_000;
+let otherSitesRestUntil = 0;
 /** The score an excerpt from another website needs when Wikipedia could provide one instead. About three in four opening cards from Wikipedia reach it. */
 const GOOD_EXCERPT_SCORE = 2;
 /** How long the feed waits for Gemini before a Wikipedia card takes the turn. */
@@ -5135,6 +5138,10 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
                 const source = await (0, card_sources_1.articleFromSite)(site, slot.path, siteSignal).catch(() => undefined);
                 if (signal?.aborted)
                     throw abortError();
+                if (siteSignal.aborted) {
+                    otherSitesRestUntil = Date.now() + OTHER_SITE_REST_MS;
+                    return;
+                }
                 const excerpt = source && newExcerpt([source], onlyGood ? GOOD_EXCERPT_SCORE : undefined);
                 if (excerpt)
                     return excerpt;
@@ -5145,7 +5152,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
         }
     };
     // Every second card starts with another website, so a feed doesn't lean on one source.
-    const startElsewhere = allowExcerpts && !useModel && index % 2 === 1;
+    const startElsewhere = allowExcerpts && !useModel && index % 2 === 1 && Date.now() >= otherSitesRestUntil;
     const elsewhere = startElsewhere ? await excerptFromOtherSites(true) : undefined;
     if (elsewhere)
         return elsewhere;

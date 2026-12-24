@@ -8,8 +8,8 @@
   <key>CFBundleName</key><string>Learned Media</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleVersion</key><string>20261224145703</string>
-  <key>LMReleaseIdentifier</key><string>349116fce15d38f0f44cb8bdeb33e813a2e3f2ba2147cba51a61bc68924b734d</string>
+  <key>CFBundleVersion</key><string>20261224150658</string>
+  <key>LMReleaseIdentifier</key><string>99ed459a11ec2b6f5a52d02335e69914c8e6b7ec2ebaf7bfa1614a23be4f4d0c</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>

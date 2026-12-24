@@ -4122,6 +4122,7 @@
   }
   async function requestWikipediaArticle(request, signal) {
     while (true) {
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
       const task = bridge("wikipediaArticle", request);
       const cancel = function () { task.cancel(); };
       if (signal) signal.addEventListener("abort", cancel, { once: true });

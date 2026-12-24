@@ -2537,6 +2537,26 @@ test("another website fills in when Wikipedia has no article", async () => {
   assert.match((await generateFeedFact(noKey(["Science","Missing otter"], 0))).card.sources[0].url, /^https:\/\/simple\.wikipedia\.org\//);
 });
 
+test("a website that doesn't answer in time holds up one card, and no other website is asked after it", async t => {
+  const asked = mockSites({"en.wikipedia.org Slow otter":`${riverFacts}\n${restFacts("Slow otter")}\nSlow otters eat fish, crabs and frogs. They crush the shells with their back teeth. One otter can eat a kilogram of food each day.`}), answer = globalThis.fetch;
+  globalThis.fetch = (input, init) => new URL(input).hostname === "en.wikipedia.org" ? answer(input) : new Promise((_, reject) => {
+    asked.push(new URL(input).hostname);
+    init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {once:true});
+  });
+  // Set in the past, so the rest after a timeout is over before the next test.
+  t.mock.timers.enable({apis:["setTimeout","Date"], now:Date.now() - 120_000});
+  const avoid = [];
+  for (const index of [1, 3]) {
+    let settled = false;
+    const pending = generateFeedFact(noKey(["Geography","Slow otter"], index, {avoid:[...avoid]})).finally(() => { settled = true; });
+    for (let step = 0; step < 200 && !settled; step++) { t.mock.timers.tick(100); await new Promise(resolve => setImmediate(resolve)); }
+    const {card} = await pending;
+    assert.match(card.sources[0].url, /^https:\/\/en\.wikipedia\.org\//);
+    avoid.push(rememberFact(card));
+  }
+  assert.deepEqual(asked.filter(item => !item.startsWith("en.wikipedia.org")), ["en.wikivoyage.org"]);
+});
+
 test("Wikivoyage only covers places, and only through its description of the place", async () => {
   const guide = `Otterland is a great place to visit.\n\n== Understand ==\n${riverFacts}\n\n=== Climate ===\nWinter brings heavy snow to the northern hills of Otterland. The snow melts in April and fills every river in the country.\n\n== Sleep ==\nThe Grand Hotel was built in 1901 and rents forty rooms by the river. Its owners painted the walls red after the war.`;
   const {articleFromSite, otherSites} = require("../lib/card-sources.ts");
