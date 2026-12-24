@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -2213,15 +2213,15 @@ test("titles come from the fact and never promise something else", () => {
   assert.equal(hook(["He worked with Simmons to design a custom electronic drum kit."],"History","Def Leppard"),"A custom electronic drum kit");
   assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed");
   // A title may not claim more than the sentence does.
-  for (const [body,wrong] of [["The temple is probably the oldest wooden building in Japan.",/oldest/i],["The island was the largest island in the world before the flood.",/largest/i],
+  for (const [body,wrong] of [["The temple is probably the oldest wooden building in Japan.",/^(?!.*probably).*oldest/i],["The island was the largest island in the world before the flood.",/^(?!.*before the flood).*largest/i],
     ["In 1950, the tower was the tallest building in the whole country.",/tallest/i],["It is said that the town was the first place in the world to use stamps.",/first/i],
-    ["The lake is the largest body of water in the region that never freezes.",/largest/i],["The storm passed quickly and fewer than 100 people died.",/people died/i],
+    ["The lake is the largest body of water in the region that never freezes.",/largest/i],["The storm passed quickly and fewer than 100 people died.",/^(?!.*fewer than).*people died/i],
     ["Historians think that between 10,000 and 20,000 people died.",/people died/i]]) assert.doesNotMatch(hook([body],"Overview"),wrong,body);
   assert.equal(hook(["In 1886, the town became the first place in the world to use stamps."]),"The first place in the world to use stamps");
   // Without a better idea, the title stays grammatical.
   const plain=(title,article)=>excerptHook("Introduction",["Little is said here."],title,article);
-  assert.match(plain("1796 United States presidential election","The election was held in 1796."),/^1796 United States presidential election(?: in|:)/);
-  assert.match(plain("Manufacturing","A manufacturing plant. Most manufacturing is done by machines, and manufacturing needs power."),/^Manufacturing(?: in|:)/);
+  assert.match(plain("1796 United States presidential election","The election was held in 1796."),/^Little is said here$/);
+  assert.match(plain("Manufacturing","A manufacturing plant. Most manufacturing is done by machines, and manufacturing needs power."),/^Little is said here$/);
   assert.doesNotMatch(excerptHook("Introduction",["In Bruges is a 2008 crime film."],"In Bruges","In Bruges is a 2008 crime film."),/^What/);
   // This sentence says the cloud was not like a sand storm.
   assert.doesNotMatch(hook(["Unlike a sudden sand storm, the cloud was black and rolled across the ground."],"Causes","Dust Bowl"),/sand storm/i);
@@ -2571,7 +2571,7 @@ test("Wikivoyage only covers places, and only through its description of the pla
   assert.ok(!otherSites(["History","Otterland"], 1).includes("wikivoyage"));
   assert.deepEqual(otherSites(["Geography","Otterland"], 1, "wikipedia"), []);
   // Simple English death counts for diseases can be decades old.
-  assert.deepEqual(otherSites(["Science","Biology","Diseases","Malaria"], 1), ["medlineplus"]);
+  assert.deepEqual(otherSites(["Science","Biology","Diseases","Malaria"], 1), ["library", "medlineplus"]);
 });
 
 test("a smaller website's broad redirect, list of meanings or careless article is not used", async () => {
@@ -2584,7 +2584,7 @@ test("a smaller website's broad redirect, list of meanings or careless article i
 });
 
 test("health cards use the saved MedlinePlus topics and leave out medical advice", async t => {
-  const {setHealthTopicReader} = require("../lib/wikipedia.ts"), {sourceSite, referenceKey} = require("../lib/card-sources.ts"), {moreFromWikipedia} = require("../lib/wikipedia-excerpts.ts");
+  const {setSavedFileReader} = require("../lib/wikipedia.ts"), {sourceSite, referenceKey} = require("../lib/card-sources.ts"), {moreFromWikipedia} = require("../lib/wikipedia-excerpts.ts");
   const saved = JSON.parse(readFileSync(new URL("../public/medlineplus.json", import.meta.url), "utf8"));
   assert.ok(saved.articles.length >= 100);
   for (const topic of saved.articles) {
@@ -2592,8 +2592,8 @@ test("health cards use the saved MedlinePlus topics and leave out medical advice
     assert.ok(topic.names.includes(referenceKey(topic.title)), topic.title);
     assert.doesNotMatch(topic.extract, /<|&\w+;/, topic.title);
   }
-  setHealthTopicReader(async () => saved);
-  t.after(() => setHealthTopicReader(async () => undefined));
+  setSavedFileReader(async name => name === "medlineplus.json" ? JSON.stringify(saved) : undefined);
+  t.after(() => setSavedFileReader(async () => undefined));
   const asked = mockSites({});
   const {card} = await generateFeedFact(noKey(["Science","Biology","Diseases","Chagas Disease"], 1));
   assert.deepEqual(asked, []);
@@ -2606,6 +2606,42 @@ test("health cards use the saved MedlinePlus topics and leave out medical advice
     assert.doesNotMatch(choice.lines.map(line => line.text).join(" "), /\byou (?:should|must|need to)\b|\byour (?:doctor|provider)\b|^(?:Ask|Call|Talk to|Avoid|Wash)\b/, topic.title);
 });
 
+test("saved VOA and NASA articles are clean, match their topics and come up in turn", async t => {
+  const {setSavedFileReader} = require("../lib/wikipedia.ts"), {sourceSite, articleFromSite, originalArticle, otherSites} = require("../lib/card-sources.ts"), {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const folder = new URL("../public/", import.meta.url), read = name => readFileSync(new URL(name, folder), "utf8");
+  const library = JSON.parse(read("library/index.json"));
+  assert.ok(library.length >= 200);
+  assert.deepEqual(readdirSync(new URL("library/", folder)).sort(), ["index.json", ...library.map(item => item.id + ".txt")].sort());
+  let empty = 0;
+  for (const {id, url, topics} of library) {
+    const text = read(`library/${id}.txt`);
+    assert.match(url, /^https:\/\/(?:learningenglish\.voanews\.com\/a\/|science\.nasa\.gov\/)/);
+    assert.ok(topics.length && text.length > 1000, id);
+    assert.doesNotMatch(text, /<|&\w+;|\bVOA\b|Learning English|Associated Press|Reuters|\bAFP\b|No media source|I['’]m [A-Z]/, id);
+    if (!excerptChoices({title:topics[0],url,extract:text}, topics[0], 3, 5, "varied").some(choice => choice.score >= 2)) empty++;
+  }
+  assert.ok(empty <= library.length * .1, `${empty} articles have no good passage`);
+  const loaded = [];
+  setSavedFileReader(async name => (loaded.push(name), read(name)));
+  t.after(() => setSavedFileReader(async () => undefined));
+  // A movie or a book with the same name is a different topic.
+  assert.equal(await articleFromSite("library", ["Entertainment","Movies","By Genre","Drama","Courtroom Drama","Philadelphia"]), undefined);
+  assert.match((await articleFromSite("library", ["Science","Space","Solar System","Mercury"])).url, /^https:\/\/science\.nasa\.gov\/mercury\//);
+  // A card downloads the list and one article, never the whole library.
+  assert.equal(loaded.length, 2);
+  const lincoln = await Promise.all([1, 3, 5].map(index => articleFromSite("library", ["Abraham Lincoln"], undefined, index)));
+  assert.equal(new Set(lincoln.map(article => article.url)).size, 3);
+  assert.deepEqual(otherSites(["Science","Space","Moon"], 1, "wikipedia"), []);
+  const asked = mockSites({});
+  const {card} = await generateFeedFact(noKey(["Science","Space","Solar System","Mars"], 1));
+  assert.deepEqual(asked, []);
+  assert.deepEqual({...sourceSite(card.sources[0])}, {id:"library", name:"NASA Science", credit:"NASA Science", license:"Public domain"});
+  assert.equal(sourceSite({url:"https://learningenglish.voanews.com/a/x/1.html"}).name, "VOA Learning English");
+  assert.equal((await originalArticle(card.sources[0])).url, "https://science.nasa.gov/mars/facts/");
+  // One address can start with another: "Learn more" on Pluto must not open the page on all dwarf planets.
+  for (const {url} of library) assert.equal((await originalArticle({title:"",url:url + "#:~:text=A%20sentence"})).url, url);
+});
+
 test("a number that lost its raised digits never reaches a card", () => {
   const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
   const read = extract => excerptChoices({title:"Neutron star",url:"https://en.wikipedia.org/wiki/Neutron_star",extract}, "Neutron star", 1, 5, "varied").map(choice => choice.lines[0].text).join(" ");
@@ -2616,6 +2652,40 @@ test("a number that lost its raised digits never reaches a card", () => {
   assert.match(text, /In 1054/);
   // Without a power anywhere in the article, 108 is just a number.
   assert.match(read("The temple of the neutron star has 108 bells and draws many visitors each winter."), /108 bells/);
+});
+
+test("formal wording becomes everyday English without changing the claim", () => {
+  const {plainSentences} = require("../lib/plain-english.ts"), plain = text => plainSentences(text).join(" ");
+  assert.equal(plain("The harbour was enlarged in the late 19th century."), "The harbour was enlarged in the late 1800s.");
+  // "The 1900s" could mean ten years, and a century before Christ counts backwards.
+  assert.match(plain("Many roads were paved in the 20th century."), /the 20th century/);
+  assert.match(plain("The temple was built in the 15th century BC."), /the 15th century BC/);
+  assert.match(plain("Farmers were required to give up a third of the harvest."), /^Farmers had to give up/);
+  assert.match(plain("The rebels sought to capture the capital before winter."), /^The rebels tried to capture/);
+  assert.match(plain("The first camp was destroyed by a subsequent flood."), /\ba later flood\b/i);
+});
+
+test("an old forecast or an opening that needs the line before it is left out", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const read = extract => excerptChoices({title:"Harbor Bridge",url:"https://en.wikipedia.org/wiki/Harbor_Bridge",extract}, "Harbor Bridge", 3, 5, "varied").map(choice => choice.lines.map(line => line.text));
+  const steady = "Harbor Bridge carries trains and buses across the bay. Workers finished its steel arch in 1932 after eight years.";
+  assert.ok(read(steady).length);
+  assert.ok(read(`Traffic on Harbor Bridge is expected to double by 2019. ${steady}`).flat().every(text => !/2019/.test(text)));
+  assert.ok(read(`A ferry once crossed here every hour. President Harding used it often when he visited the bay. ${steady}`).every(lines => !/^President Harding used it/.test(lines[0])));
+});
+
+test("a heading that fits any article gives way to a line from the passage", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const article = "The Caucasus Mountains rise between two seas. Avalanches are common in the Caucasus Mountains.";
+  assert.equal(excerptHook("Climate", ["The average winter snow cover ranges from 10 to 30 centimeters.", "Avalanches are common from November to April."], "Caucasus Mountains", article), "Avalanches are common from November to April");
+  assert.equal(excerptHook("Moons", ["Mars has two small moons, Phobos and Deimos, that may be captured asteroids.", "They are potato-shaped because they have too little mass."], "Mars", "Mars is a planet."), "Mars has two small moons");
+  assert.equal(excerptHook("Family", ["Tyler lived quietly in Virginia.", "He was the first president to get married while in office."], "John Tyler", "John Tyler was a president."), "Tyler was the first president to get married while in office");
+  // A limit is part of the fact, so a title keeps it or does without the number.
+  for (const [line, wrong] of [["The ruins contain no more than 20 stone columns.", /^(?:more than )?20 stone/i], ["The ruins contain up to 20 stone columns.", /^20 stone/], ["Most ruins have 10 to 20 stone columns.", /^20 stone/], ["The ruins never had 20 stone columns.", /^20 stone/], ["Mammoths lived on the island until about 4,000 years ago.", /until$/], ["Mammoths didn't live on the island 4,000 years ago.", /island$/]])
+    assert.doesNotMatch(excerptHook("Description", [line], "Old Ruins", "Old Ruins is a site."), wrong, line);
+  assert.match(excerptHook("Description", ["The ruins contain more than 20 stone columns."], "Old Ruins", "Old Ruins is a site."), /more than 20 stone columns$/i);
+  // A list may lose its end, but "made up of" needs every part.
+  assert.doesNotMatch(excerptHook("Military", ["The Tatmadaw is made up of the Army, the Navy and the Air Force."], "Myanmar", "Myanmar is a country in Asia."), /made up of the Army$/);
 });
 
 test("claims that go out of date stay off the cards", () => {
@@ -2648,11 +2718,30 @@ test("titles name what happened instead of announcing the topic", () => {
   assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /follower/);
   assert.doesNotMatch(hook(["Newborn babies sleep about 18 hours per day.","At 1 year, a baby sleeps for about 14 hours."], "Sleep"), /^A baby sleeps$/);
   assert.equal(hook(["A caldera is a basin-like feature formed by collapse of land."], "Volcano", "Caldera"), "What is a caldera?");
-  assert.equal(hook(["Lakes on Titan look like those on Earth."], "Lake", "Distribution"), "Lake: where it’s found");
+  assert.equal(hook(["Lakes on Titan look like those on Earth."], "Lake", "Distribution"), "Lake: Distribution");
   // A headline may not drop a condition, a doubt or whose view it is, or leave the reader asking "of what?"
-  for (const sentence of ["Avalanches are common in the northern valleys during the first warm weeks of the new year.", "The monks built the stone bridge in 1350, which some historians consider unlikely.", "From his accounts, the empire was a prosperous period in every way.",
-    "The district is the smallest yet the most populous of the four.", "Its aggregate economy is one of the fastest growing in the world."])
-    assert.match(hook(["It was a long year.", sentence]), /nutshell|quick look|Getting to know|short version|closer look/, sentence);
+  for (const [sentence, wrong] of [["Avalanches are common in the northern valleys during the first warm weeks of the new year.", /Avalanches are common/], ["The monks built the stone bridge in 1350, which some historians consider unlikely.", /monks/],
+    ["From his accounts, the empire was a prosperous period in every way.", /prosperous/], ["The district is the smallest yet the most populous of the four.", /smallest|most populous/], ["Its aggregate economy is one of the fastest growing in the world.", /fastest/]])
+    assert.doesNotMatch(hook(["It was a long year.", sentence]), wrong, sentence);
+});
+
+test("every title says something about its own passage", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title = "Paraguay", section = "Introduction", article = "") => excerptHook(section, sentences, title, article || sentences.join(" "));
+  assert.equal(hook(["Most people there speak both.", "Paraguay has two official languages: Spanish and Guarani."]), "Paraguay’s two official languages");
+  assert.equal(hook(["Work was hard to find.", "Kawabata moved to Kamakura in 1934."], "Yasunari Kawabata", "Career"), "Moving to Kamakura");
+  assert.equal(hook(["Trade slowed for years.", "It ended with the fall of Constantinople."], "Silk Road"), "The fall of Constantinople");
+  assert.equal(hook(["Food was scarce that winter.", "Its arms carry 10 hooked claws and it hunts at night."], "Colossal squid"), "10 hooked claws");
+  assert.equal(hook(["Few visitors came, but those who did were told of Edwin Hubble."], "Cosmology"), "Cosmology and Edwin Hubble");
+  assert.equal(hook(["Little is known, though records from 1959 describe it well."], "Cuba"), "Cuba in 1959");
+  // The article says how to write the name: "neutron stars", "the Danube".
+  const stars = "A neutron star is dense. Some neutron stars spin. Most neutron stars are small, and neutron stars are hot.";
+  assert.equal(hook(["Much is unknown."], "Neutron star", "Causes", stars), "What causes neutron stars");
+  // Blunt's article gives her first name, "The" only starts a sentence, and "U.S." is not the end of one.
+  assert.match(hook(["Critics liked it and praised Blunt for her role."], "A Quiet Place", "Reviews", "The film stars Emily Blunt. Critics liked it and praised Blunt for her role."), /Emily Blunt/);
+  for (const [sentences, title, section] of [[["Little is said here."], "Bhutan", "History"], [["Little is said here."], "Lake", "Legacy"], [["Things changed.", "They stayed that way."], "Rhinoceros", "Description"],
+    [["Mr. Boon was born in Ohio.", "He was quiet."], "Boon", "Early life"], [["People liked it."], "Heidi", "Reception"]])
+    assert.doesNotMatch(hook(sentences, title, section), /nutshell|quick look|Getting to know|short version|closer look|the story behind|lasting mark|story began|how people reacted/i);
 });
 
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {

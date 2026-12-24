@@ -1,0 +1,16 @@
+This is what makes a black hole black.
+== Accretion Disk ==
+The main light source from a black hole is a structure called an accretion disk.
+This is because the black hole’s gravitational field warps space-time, the fabric of the universe, and light must follow this distorted path.
+== Event Horizon Shadow ==
+The event horizon captures any light passing through it, and the distorted space-time around it causes light to be redirected through gravitational lensing. These two effects produce a dark zone that astronomers refer to as the event horizon shadow, which is roughly twice as big as the black hole’s actual surface.
+== Photon Sphere ==
+From every viewing angle, thin rings of light appear at the edge of the black hole shadow. These rings are really multiple, highly distorted images of the accretion disk. Here, light from the disk actually orbits the black hole multiple times before escaping to us. Rings closer to the black hole become thinner and fainter.
+== Doppler Beaming ==
+Viewed from most angles, one side of the accretion disk appears brighter than the other. Near the black hole, the disk spins so fast that an effect of Einstein’s theory of relativity becomes apparent.
+== Corona ==
+It’s been called one of the most extreme physical environments in the universe. Strong magnetic fields threading the inner accretion disk extend out of it, creating a tenuous, turbulent, billion-degree cloud. Particles in the corona orbit the black hole at velocities approaching the speed of light. It’s a source of X-rays with much higher energies than those emanating from the accretion disk, but astronomers are still trying to figure out its extent, shape, and other characteristics.
+== Particle Jets ==
+In black holes of all sizes, something strange can occur near the inner edge of the accretion disk. A small amount of material heading toward the black hole may suddenly become rerouted into a pair of jets that blast away from it in opposite directions. These jets fire out particles at close to the speed of light, but astronomers don’t fully understand how they work. The jets from supermassive black holes – the type found in the centers of most big galaxies – can reach lengths of hundreds of thousands of light-years.
+== Singularity ==
+General relativity predicts that the very center of a black hole contains a point where matter is crushed to infinite density. It’s the final destination for anything falling into the event horizon.

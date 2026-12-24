@@ -882,7 +882,7 @@ function cardHeadings(fact: GroundedFact, passage: CardPassage) {
   const hook = words(fact.hook).join(" ");
   if (words(hook).length >= 4 && words(hook).length <= 12 && normalizedText(hook) !== normalizedText(title)) return { title, hook };
   const simple = excerptHook(passage.section, fact.sentences?.[0] ?? "", passage.source.title);
-  return { title, hook: words(simple).length >= 4 ? simple : `${passage.source.title} in a nutshell` };
+  return { title, hook: simple };
 }
 
 function publishableCard(fact: GroundedFact, slot: CardAssignment, passage: CardPassage, sentenceCount: number, model: string): FactCard {
@@ -996,7 +996,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     const { signal: siteSignal, done } = timeLimited(OTHER_SITE_TIMEOUT_MS, signal);
     try {
       for (const site of otherSites(slot.path, index, settings.sources)) {
-        const source = await articleFromSite(site, slot.path, siteSignal).catch(() => undefined);
+        const source = await articleFromSite(site, slot.path, siteSignal, index).catch(() => undefined);
         if (signal?.aborted) throw abortError();
         if (siteSignal.aborted) {
           otherSitesRestUntil = Date.now() + OTHER_SITE_REST_MS;

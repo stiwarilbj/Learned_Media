@@ -21,12 +21,14 @@ const hasQuotedText = (text: string) => /["“”‘]/.test(text) || /(?:^| )'[^
 /** The same sentence always gets the same wording, but neighbors differ. */
 export const choose = <T,>(seed: string, options: readonly T[]) => options[[...seed].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % options.length];
 const openers = /^(?:The|An?|It|They|He|She|This|That|These|Those|Its|Their|His|Her|In|On|At|By|From|To|With|Of|There|Some|Many|Most|One|Two|Three|After|Before|During|When|While|As|For|Both|All|No|Only|Other|Each|More|Such|Since|Under|Until|Because|If|[A-Z][a-z]+ly) /;
+/** "Trumpeter Miles Davis" opens a sentence with a job, not with a name. */
+const job = /^(?:Trumpeter|Guitarist|Drummer|Bassist|Pianist|Violinist|Keyboardist|Singer|Songwriter|Composer|Rapper|Actor|Actress|Comedian|Director|Producer|Writer|Screenwriter|Author|Novelist|Poet|Playwright|Journalist|Critic|Painter|Sculptor|Artist|Architect|Engineer|Inventor|Scientist|Physicist|Chemist|Biologist|Botanist|Astronomer|Mathematician|Geologist|Archaeologist|Psychologist|Economist|Historian|Philosopher|Explorer|Navigator|Merchant|Politician|Activist|Lawyer|Quarterback|Pitcher|Coach|Manager|Founder)$/;
 /** Lowercase a word that was only capitalized because it opened a sentence. Undefined when it may be a name. */
 export function uncapitalize(text: string, paragraph = text): string | undefined {
   const lower = text.charAt(0).toLowerCase() + text.slice(1);
   if (lower === text || openers.test(text)) return lower;
   const [word, next = ""] = text.split(" ");
-  if (/^\p{Lu}/u.test(next)) return text;
+  if (/^\p{Lu}/u.test(next)) return job.test(word) && next !== "General" ? lower : text;
   if (new RegExp(`(?:^|[ (])${word.charAt(0).toLowerCase() + word.slice(1).replace(/[^\p{L}’'-]/gu, "")}(?![\\p{L}-])`, "u").test(paragraph)) return lower;
   if (new RegExp(`[\\p{Ll},] ${word.replace(/[^\p{L}’'-]/gu, "")}(?![\\p{L}-])`, "u").test(paragraph)) return text;
 }
@@ -49,7 +51,8 @@ function removeMarkup(text: string) {
 
 /** Drop asides in parentheses. Keep limits, list markers and an abbreviation the paragraph uses again. */
 function removeAsides(text: string, paragraph: string) {
-  return outsideQuotes(text, part => part.replace(/\s+\(([^()]*)\)/g, (whole, aside: string) => {
+  // "One astronomical unit (AU), is ..." has a comma that belongs to nothing once the aside is gone.
+  return outsideQuotes(text, part => part.replace(/^([^,]{3,60} \([^()]*\)), (?=(?:is|are|was|were|has|have|had)\b)/, "$1 ").replace(/\s+\(([^()]*)\)/g, (whole, aside: string) => {
     if (/^(?:\d|[a-z]|[ivx]+)$/.test(aside) || /\b(?:not|except|excluding|only|if|unless|without)\b/i.test(aside)) return whole;
     if (/^[A-Z][A-Za-z0-9&-]{1,9}$/.test(aside) && paragraph.split(aside).length > 2) return whole;
     return "";
@@ -117,10 +120,13 @@ const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seven
 
 /** Dashes, clipped notes and digits that read like a reference book. */
 function tidyNotation(text: string) {
-  text = text.replace(/\bc(?:a|irca)?\. ?(?=\d)/g, "about ");
+  text = text.replace(/\bc(?:a|irca)?\. ?(?=\d)/g, "about ").replace(/\bthe about (?=\d)/g, "about the ");
+  // A century takes a moment to work out, so "the 19th century" becomes "the 1800s". "The 1900s" could also mean ten years, so that one needs "early" or "late".
+  if (text.match(/\b\d{1,2}(?:st|nd|rd|th)\b/g)?.length === 1) text = text.replace(/\bthe (early |late |mid-)?(1[4-9]|20)th century\b(?! (?:BC|AD|CE)|[’'])/g,
+    (whole, part: string | undefined, century: string) => century === "20" && !part ? whole : `the ${part ?? ""}${Number(century) - 1}00s`);
   // Keep "between the 5th and the 15th century" in one style.
   if (!/\d\d(?:st|nd|rd|th)\b|\d(?:st|nd|rd|th)[–-]\d/.test(text)) text = text.replace(/\b([1-9])(?:st|nd|rd|th)(?=[ -][a-z])/g, (_, digit: string) => ordinals[Number(digit) - 1]);
-  const pieces = text.split(/\s*—\s*|\s+[–-]\s+/);
+  const pieces = text.split(/\s*—\s*|\s+(?:--|[–-])\s+/);
   if (pieces.length === 3 && !/[,;]/.test(pieces[1]) && wordCount(pieces[1]) < 12) return `${pieces[0]}, ${pieces[1]}, ${pieces[2]}`;
   if (pieces.length !== 2 || wordCount(pieces[0]) < 4) return text;
   return pieces[0] + (wordCount(pieces[1]) > 3 && standsAlone(pieces[1]) ? "; " : ", ") + pieces[1];

@@ -55,7 +55,7 @@ const YOUTUBE_LIBRARY_URL = "https://console.cloud.google.com/apis/library/youtu
 const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials";
 
 const CARD_SOURCE_CHOICES: { value: CardSources; label: string; help: string }[] = [
-  { value: "all", label: "Wikipedia and other websites", help: "Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source." },
+  { value: "all", label: "Wikipedia and other websites", help: "Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source." },
   { value: "wikipedia", label: "Only Wikipedia", help: "Uses the main English Wikipedia and nothing else." }
 ];
 

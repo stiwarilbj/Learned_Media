@@ -2113,12 +2113,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
                 activeTasks[id] = nil
             }
             activeTasks[id] = task
-        case "countryOutlineData", "healthTopicData":
-            let name = action == "healthTopicData" ? "medlineplus" : "country-outlines"
-            guard let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "frontend"),
+        case "countryOutlineData":
+            guard let url = Bundle.main.url(forResource: "country-outlines", withExtension: "json", subdirectory: "frontend"),
                   let data = try? Data(contentsOf: url),
                   let contents = try? JSONSerialization.jsonObject(with: data) else {
-                respond(id: id, error: "The bundled \(name) data could not be loaded.")
+                respond(id: id, error: "The bundled country outlines could not be loaded.")
+                return
+            }
+            respond(id: id, result: contents)
+        case "savedFile":
+            // Articles that come with the app. The pattern keeps a request inside their folder.
+            let name = payload["name"] as? String ?? ""
+            guard name.range(of: "^(medlineplus\\.json|library/[A-Za-z0-9_-]+\\.(json|txt))$", options: .regularExpression) != nil,
+                  let folder = Bundle.main.resourceURL?.appendingPathComponent("frontend", isDirectory: true),
+                  let contents = try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) else {
+                respond(id: id, error: "The saved article could not be loaded.")
                 return
             }
             respond(id: id, result: contents)
@@ -2241,7 +2250,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessag
     private func allowedExternal(_ url: URL) -> Bool {
         guard url.scheme == "https" else { return false }
         let host = url.host ?? ""
-        return host == "aistudio.google.com" || host == "console.cloud.google.com" || host == "www.youtube.com" || host == "youtube.com" || host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikimedia.org") || host == "en.wikivoyage.org" || host == "medlineplus.gov" || host == "creativecommons.org" || host.hasSuffix(".supabase.co")
+        return host == "aistudio.google.com" || host == "console.cloud.google.com" || host == "www.youtube.com" || host == "youtube.com" || host.hasSuffix(".wikipedia.org") || host.hasSuffix(".wikimedia.org") || host == "en.wikivoyage.org" || host == "medlineplus.gov" || host == "learningenglish.voanews.com" || host == "science.nasa.gov" || host == "creativecommons.org" || host.hasSuffix(".supabase.co")
     }
 
     private func cloudConfiguration() throws -> (URL, String) {

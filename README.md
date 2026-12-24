@@ -39,17 +39,24 @@ The rules never add a claim. Each card links back to the original passage. A sho
 
 ### Where facts come from
 
-Cards written without Gemini take turns between Wikipedia and three other free websites:
+Cards written without Gemini take turns between Wikipedia and five other free websites:
 
 | Website | Used for | License |
 | --- | --- | --- |
 | [Simple English Wikipedia](https://simple.wikipedia.org/) | Any topic except diseases, where its numbers are often old | CC BY-SA 4.0 |
 | [Wikivoyage](https://en.wikivoyage.org/) | Geography topics, from the part of each guide that describes the place | CC BY-SA 4.0 |
 | [MedlinePlus](https://medlineplus.gov/) | Diseases and matching custom topics | Public domain |
+| [VOA Learning English](https://learningenglish.voanews.com/) | U.S. presidents, wars, elections, court cases and national parks, plus some inventions and books | Public domain |
+| [NASA Science](https://science.nasa.gov/) | Planets, moons, stars, galaxies and other space topics | Public domain |
 
 Another website is used only when its passage reads well, or when Wikipedia is busy or has no article. Every card names and links to its source. To stay with the main English Wikipedia, choose **Settings → Where facts come from → Only Wikipedia**. The choice is saved with your workspace.
 
-Browsers can’t read MedlinePlus directly, so the app carries a copy of its topic summaries in `Website/public/medlineplus.json`. To refresh that copy, run `npm run update:medlineplus` and then `npm run generate:native` from `Website`.
+The website and the Mac app carry their own copies of the MedlinePlus, VOA and NASA articles, because a browser can’t read most of those pages from another website. A card downloads only the article it needs.
+
+- `Website/public/medlineplus.json` holds the MedlinePlus topic summaries. Run `npm run update:medlineplus` to refresh it.
+- `Website/public/library` holds the VOA and NASA articles listed in `Website/scripts/library-topics.json`. Run `npm run update:library` to refresh them. The script leaves out interviews, dated remarks and stories from news agencies, which are still under copyright.
+
+After either update, run `npm run generate:native` from `Website`.
 
 To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Write cards without Gemini**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
 

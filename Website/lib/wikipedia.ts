@@ -840,24 +840,31 @@ export async function resolveWikipediaTitle(title: string) {
 }
 
 type HealthTopic = { title: string; url: string; names: string[]; extract: string };
-let healthTopics: Promise<HealthTopic[]> | undefined;
-let readHealthTopics = async (): Promise<unknown> => {
+type LibraryEntry = { id: string; url: string; topics: string[] };
+const savedFiles = new Map<string, Promise<unknown>>();
+let readSavedFile = async (name: string): Promise<string | undefined> => {
   if (typeof window === "undefined") return undefined;
   const base = window.location.pathname.startsWith("/Learned_Media/") ? "/Learned_Media/" : "/";
-  const response = await fetch(new URL(base + "medlineplus.json", window.location.origin));
-  return response.ok ? response.json() : undefined;
+  const response = await fetch(new URL(base + name, window.location.origin));
+  return response.ok ? response.text() : undefined;
 };
-/** A server reads the file from its own disk. */
-export function setHealthTopicReader(reader: typeof readHealthTopics) {
-  readHealthTopics = reader;
-  healthTopics = undefined;
+/** A server reads the files from its own disk. */
+export function setSavedFileReader(reader: typeof readSavedFile) {
+  readSavedFile = reader;
+  savedFiles.clear();
+}
+/** Articles that the app carries itself, because browsers can't read them from another website. */
+function savedFile<T>(name: string, read: (text: string) => T | undefined): Promise<T | undefined> {
+  const pending = savedFiles.get(name) as Promise<T | undefined> | undefined ?? readSavedFile(name).then(text => text ? read(text) : undefined).catch(() => undefined).then(value => {
+    if (value === undefined) savedFiles.delete(name);
+    return value;
+  });
+  savedFiles.set(name, pending);
+  return pending;
 }
 
-/** MedlinePlus topics that the app carries itself. One small download covers every health card. */
-export function loadHealthTopics(): Promise<HealthTopic[]> {
-  return healthTopics ??= readHealthTopics().then(value => {
-    const articles = (value as { articles?: HealthTopic[] } | undefined)?.articles;
-    if (Array.isArray(articles)) return articles;
-    throw new Error("The MedlinePlus topics could not be loaded.");
-  }).catch(() => { healthTopics = undefined; return []; });
-}
+/** MedlinePlus topics. One small download covers every health card. */
+export const loadHealthTopics = async () => await savedFile("medlineplus.json", text => (JSON.parse(text) as { articles?: HealthTopic[] }).articles) ?? [];
+/** Which VOA Learning English and NASA Science articles there are, and the text of one. */
+export const loadLibrary = async () => await savedFile("library/index.json", text => JSON.parse(text) as LibraryEntry[]) ?? [];
+export const loadLibraryArticle = (id: string) => savedFile(`library/${id}.txt`, text => text);
