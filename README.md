@@ -28,7 +28,14 @@ With a Gemini key, Gemini writes cards from a Wikipedia passage on both the webs
 
 Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
-Without a working key or model, the website and the Mac app edit Wikipedia excerpts on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It picks consecutive sentences that are easy to read from a single paragraph. Then it removes formatting, asides, other names and overly exact dates and figures, splits long sentences, and replaces stiff phrases with everyday ones. The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
+Without a working key or model, the website and the Mac app edit Wikipedia excerpts on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It works in four steps:
+
+1. **Pick a passage.** Every paragraph is scored on how it reads: things that happen, reasons, contrasts and records count for it, while jargon, lists, stock phrases and unexplained names count against it. One dull sentence in the middle may be left out.
+2. **Edit each sentence.** Formatting, asides and overly exact dates and figures go. Long sentences are split, stiff phrases become everyday ones, and “was written by” becomes “wrote” when a person is named.
+3. **Edit the card as a whole.** Repeated subjects become “it” or “they”, short sentences are joined, openings vary, and “In 1986 … In 1988 …” becomes “Two years later …”.
+4. **Write a title from the fact**, such as “Why sea ice floats on the ocean’s surface”.
+
+The rules never add a claim. Each card links back to the original passage. A short article can yield a shorter card. **Learn more** on an excerpt looks for another passage. Wikipedia access is required.
 
 To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Only use Wikipedia for fact cards**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
 

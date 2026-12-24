@@ -2122,7 +2122,29 @@ test("excerpts read naturally without a model", () => {
     "The animal has a compact genome and a generation time of about two weeks; however, it cannot be cultured in a normal laboratory.": ["The animal has a compact genome and a generation time of about two weeks.", "But it can't be cultured in a normal laboratory."],
     "The bridge, which was repainted by a local firm during the spring of 1890, carries thousands of cars and trains across the river every single day.": ["The bridge carries thousands of cars and trains across the river every single day."],
     "Most photosynthetic organisms living in the open ocean are photoautotrophs, which means that they are able to make food directly from carbon dioxide.": ["Most photosynthetic organisms living in the open ocean are photoautotrophs.", "That means they can make food directly from carbon dioxide."],
+    // Notes, dashes and stiff wording become ordinary prose.
+    "The settlement was founded c. 1200 and later constructed around a harbour.": ["The settlement was founded about 1200 and later built around a harbour."],
+    "The valley flooded in 1911 — the 4th flood in a decade.": ["The valley flooded in 1911, the fourth flood in a decade."],
+    "The novel was written by Johanna Spyri.": ["Johanna Spyri wrote the novel."],
+    "The first tram, however, failed.": ["But the first tram failed."],
+    "The lake covers 1,200 km2 and is 45 m deep.": ["The lake covers 1,200 square kilometers and is 45 meters deep."],
+    "The first forests grew around 385 Ma, far from the sea.": ["The first forests grew around 385 million years ago, far from the sea."],
+    // What a clause leads to gets a sentence of its own, in the right tense.
+    "The dam broke during a storm in the spring of 1911, forcing thousands of people to leave the valley.": ["The dam broke during a storm in the spring of 1911.", "That forced thousands of people to leave the valley."],
+    "Sea ice is less dense than the water below it, allowing large floes to drift for hundreds of miles.": ["Sea ice is less dense than the water below it.", "That lets large floes drift for hundreds of miles."],
+    "Although the river is short, it carries more water than the Thames.": ["The river is short, but it carries more water than the Thames."],
+    "Although the harbour was small and difficult to enter, the town became one of the richest in the country.": ["The harbour was small and difficult to enter.", "Still, the town became one of the richest in the country."],
+    "The canal joined the two rivers near the old harbour, enabling access to clean water for the whole of the northern valley.": ["The canal joined the two rivers near the old harbour.", "That allowed access to clean water for the whole of the northern valley."],
+    "About 10% of people with the condition have multiple sclerosis.": ["About 10% of people with the condition have multiple sclerosis."],
+    "The museum bought an additional series of paintings.": ["The museum bought an additional series of paintings."],
     // These must stay as they are.
+    "The runner won the 100 m race and a 28 m rope climb.": ["The runner won the 100 m race and a 28 m rope climb."],
+    "The company paid $30 m for the mill.": ["The company paid $30 m for the mill."],
+    "The evidence indicates that the fire started in the kitchen.": ["The evidence indicates that the fire started in the kitchen."],
+    "The tower was built by the river.": ["The tower was built by the river."],
+    "The bridge is due to open in 2030.": ["The bridge is due to open in 2030."],
+    "Between the 5th century and the 15th century, trade grew.": ["Between the 5th century and the 15th century, trade grew."],
+    "Mount Tambora erupted in 1815, killing thousands, destroying villages, and darkening the sky for several days over the region.": ["Mount Tambora erupted in 1815, killing thousands, destroying villages, and darkening the sky for several days over the region."],
     "The treaty applied to every member state (except Denmark).": ["The treaty applied to every member state (except Denmark)."],
     "On September 11, 2001, four planes were hijacked.": ["On September 11, 2001, four planes were hijacked."],
     "Exactly 1,234,567 votes were counted.": ["Exactly 1,234,567 votes were counted."],
@@ -2136,8 +2158,77 @@ test("excerpts read naturally without a model", () => {
   for(const original of [
     "Critics of the project claimed that the dam was unsafe for the valley below, and it was closed for many years after the inspection.",
     "They made a new bed for the river outside the city walls, so it is said, of lead and stone with channels at one and the other end.",
+    "The survey, which may have been incomplete, suggested that the river was falling, leaving the harbour dry for part of the year.",
+    "He joined the navy in 1912 with his brother and sailed to Malta, Cyprus, and the island of Crete in the summer of that year.",
     "It typically rejects moon snails because they are too large to open; limpets, rock scallops and abalone, because they are too securely fixed."
   ]) assert.equal(plainSentences(original).length,1,original);
+});
+
+test("a card reads as one piece: openings, pronouns and time links", () => {
+  const {polishCard}=require("../lib/card-prose.ts");
+  const polish=(...texts)=>polishCard(texts.map((text,i)=>({text,quotes:["q"+i]})),texts.join(" "));
+  const read=(...texts)=>polish(...texts).map(line=>line.text);
+  // Years become a story, but only when the gap is certain.
+  assert.deepEqual(read("In 1986, the army sent a captain to Lusaka.","In 1988, the plan came to light in a court case."),
+    ["In 1986, the army sent a captain to Lusaka.","Two years later, the plan came to light in a court case."]);
+  assert.deepEqual(read("The canal was dug between 1880 and 1890.","In 1892, the first ships used it for trade."),
+    ["The canal was dug between 1880 and 1890.","In 1892, the first ships used it for trade."]);
+  // A subject isn't repeated, unless the pronoun would be a guess.
+  assert.deepEqual(read("The old bridge is made of iron from a local mine.","The old bridge has carried trains across the wide valley since the war."),
+    ["The old bridge is made of iron from a local mine.","It has carried trains across the wide valley since the war."]);
+  assert.match(read("The president is head of state and of the government.","The president is elected by the citizens for a term of six years.")[1],/^The president/);
+  // "He" and "she" need proof in the sentence itself, not a "his" somewhere on the card.
+  assert.deepEqual(read("Shafak spent her early years in a small town near Madrid.","Shafak wrote the first of several novels about Istanbul there."),
+    ["Shafak spent her early years in a small town near Madrid.","She wrote the first of several novels about Istanbul there."]);
+  assert.match(read("Republicans were successful in Maine, where Blaine gave his best speech.","Republicans were less successful in the rest of the country.")[1],/^(?:They|Republicans) were/);
+  assert.match(read("Goguryeo grew under King Jangsu, who moved his court to the south.","Goguryeo was one of the great powers in the east of Asia.")[1],/^Goguryeo/);
+  // "Since 1996" doesn't say what happened in 1996.
+  assert.match(read("Since 1996, the islands have reported to the commission of the ocean.","In 2002, the islands asked to become a full member of it.")[1],/^In 2002/);
+  // Two short sentences are joined, and keep both quotations.
+  const [joined,...rest]=polish("The comet is made of ice.","It has a long tail.");
+  assert.equal(rest.length,0);
+  assert.deepEqual(joined,{text:"The comet is made of ice and has a long tail.",quotes:["q0","q1"]});
+  // The first sentence can't add to something the reader never saw.
+  assert.equal(read("The city was also flooded in the spring.")[0],"The city was flooded in the spring.");
+});
+
+test("titles come from the fact and never promise something else", () => {
+  const {excerptHook}=require("../lib/wikipedia-excerpts.ts");
+  const hook=(body,section="Culture",title="Bhutan",article="")=>excerptHook(section,body,title,article);
+  assert.equal(hook(["Bhutan was the first nation in the world to ban tobacco."]),"The first nation in the world to ban tobacco");
+  assert.equal(hook(["Because sea ice is less dense than water, it floats on the ocean's surface."],"Sea ice","Ocean"),"Why sea ice floats on the ocean's surface");
+  assert.equal(hook(["He worked with Simmons to design a custom electronic drum kit."],"History","Def Leppard"),"A custom electronic drum kit");
+  assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed");
+  // Without a better idea, the title stays grammatical.
+  const plain=(title,article)=>excerptHook("Introduction",["Little is said here."],title,article);
+  assert.match(plain("1796 United States presidential election","The election was held in 1796."),/^1796 United States presidential election(?: in|:)/);
+  assert.match(plain("Manufacturing","A manufacturing plant. Most manufacturing is done by machines, and manufacturing needs power."),/^Manufacturing(?: in|:)/);
+  assert.doesNotMatch(excerptHook("Introduction",["In Bruges is a 2008 crime film."],"In Bruges","In Bruges is a 2008 crime film."),/^What/);
+  // This sentence says the cloud was not like a sand storm.
+  assert.doesNotMatch(hook(["Unlike a sudden sand storm, the cloud was black and rolled across the ground."],"Causes","Dust Bowl"),/sand storm/i);
+  const andes="Mining in the Andes is old. Farms in the Andes are small. People in the Andes grow potatoes.";
+  assert.equal(hook(["Copper is common here."],"Mining","Andes",andes),"Mining in the Andes");
+  assert.equal(hook(["It rains often here."],"Climate","Andes",andes),"The climate of the Andes");
+  assert.equal(hook(["Copper is common here."],"Reforms (1982–1991)","Andes",andes),"Andes: Reforms");
+});
+
+test("the passage that reads best wins, and its opening stands alone", () => {
+  const {excerptChoices}=require("../lib/wikipedia-excerpts.ts");
+  const best=(extract,title="Mississippi River",count=3)=>excerptChoices({title,url:"https://en.wikipedia.org/wiki/X",extract},title,count,5,"varied")[0]?.lines.map(line=>line.text)??[];
+  const dry="== Administration ==\nThe Mississippi River is associated with various administrative frameworks and significant institutional responsibilities. The commission's policies characterize the implementation of regional development initiatives. Several organizations are involved in the coordination of strategic considerations.";
+  const vivid="== Bridges ==\nThe first railroad bridge across the Mississippi River was built in 1856. Two weeks after the bridge opened, a steamboat rammed it and set it on fire. The owner of the boat took the railroad to court, but he lost.";
+  assert.match(best(dry+"\n"+vivid)[0],/^The first railroad bridge/);
+  // The ending of a film stays secret, also under a subheading of the plot.
+  assert.match(best("== Plot ==\n=== Part 1 ===\nThe killer escapes from the river and burns the house. He steals a boat and hides on an island. The police shot him at night.\n== Production ==\nThe film was shot on the river in 36 days. The crew built a house and burned it for the last scene.","River film",3)[0],/^The film was shot/);
+  // "They" and "the plan" need someone to have introduced them.
+  assert.match(best("In parts of the region, they hunt fish at night. Fishermen on the Mississippi River catch huge catfish by hand.","Mississippi River",1)[0],/^Fishermen/);
+  // A surname alone gets its first name from the article.
+  const henson="Jim Henson made puppets.\n== Cast ==\nHenson was reluctant to join, but he agreed to build the puppets for the show. He gave up his fee and kept the rights to his puppets.";
+  assert.ok(excerptChoices({title:"Sesame Street",url:"u",extract:henson},"Sesame Street",2,5,"varied").some(choice=>choice.lines[0].text.startsWith("Jim Henson was reluctant")));
+  // A sentence that lost its exponent, or that leans on something unseen, isn't used.
+  assert.deepEqual(best("The mantle of the Mississippi River has a mass of 4.01×1024 kg and is hot. Known as Old Man River, it was mapped by two brothers. Even after this, the Mississippi River was hard to cross."),[]);
+  // Direct address and quotations of a whole paragraph aren't facts about the topic.
+  assert.deepEqual(best("Once you were apes, and even now you are more of an ape than any ape on the Mississippi River."),[]);
 });
 
 test("an edited excerpt keeps its order, evidence and every number from the source", () => {
