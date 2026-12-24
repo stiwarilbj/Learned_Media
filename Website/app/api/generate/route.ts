@@ -4,7 +4,7 @@ import { describeGeminiError, generateFeedFact, geminiFailureDetails } from "@/l
 import type { FactAvoidKey, FactMemory } from "@/lib/fact-quality";
 import type { FactNoveltySignature } from "@/lib/fact-novelty";
 import { isFactAngle, normalizeFactAngle } from "@/lib/fact-angle";
-import { setHealthTopicReader, WikipediaBusyError } from "@/lib/wikipedia";
+import { setSavedFileReader, WikipediaBusyError } from "@/lib/wikipedia";
 import type { Difficulty, FeedSettings, LearningProfile } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -19,7 +19,7 @@ type GenerateBody = {
   quick?: boolean;
 };
 
-setHealthTopicReader(async () => JSON.parse(await readFile(path.join(process.cwd(), "public", "medlineplus.json"), "utf8")));
+setSavedFileReader(name => readFile(path.join(process.cwd(), "public", name), "utf8"));
 
 /** One request writes one card. */
 export async function POST(request: Request) {

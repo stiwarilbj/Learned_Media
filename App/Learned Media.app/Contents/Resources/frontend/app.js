@@ -30,6 +30,8 @@
   // The website's own code writes each card. This app downloads the articles and sends the Gemini requests.
   const WIKIPEDIA_WAIT_NOTICE_MS = 4000;
   const WIKIPEDIA_TIMEOUT_MS = 75000;
+  // Articles that come with the app.
+  function readSavedFile(name) { return bridge("savedFile", { name: name }).catch(function () { return undefined; }); }
   const cardWriter = window.LEARNED_MEDIA_CARD_WRITER({
     wikipedia: {
       wikipediaEvidenceLink: wikipediaEvidenceLink,
@@ -38,7 +40,9 @@
       WikipediaBusyError: class extends Error {},
       // Only the card writer passes a signal. Its requests belong to the current run.
       resolveWikipediaArticle: function (title, signal, cache, skipCooldown, site) { return site ? requestWikipediaArticle({ title: title, site: site }, signal) : loadWikipediaArticle(title, signal && cardRun && cardRun.signal); },
-      loadHealthTopics: function () { return bridge("healthTopicData", {}).then(function (data) { return data.articles; }).catch(function () { return []; }); },
+      loadHealthTopics: function () { return readSavedFile("medlineplus.json").then(function (text) { return text ? JSON.parse(text).articles : []; }); },
+      loadLibrary: function () { return readSavedFile("library/index.json").then(function (text) { return text ? JSON.parse(text) : []; }); },
+      loadLibraryArticle: function (id) { return readSavedFile("library/" + id + ".txt"); },
       resolveWikipediaSources: async function (titles) { const article = await loadWikipediaArticle(titles[0], cardRun && cardRun.signal); return article ? [article] : []; }
     },
     fetchGemini: fetchGemini
@@ -3242,7 +3246,7 @@
     sourceSettings.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon mint" }, svg("compass", 19)), node("div", {}, node("h2", { id: "card-sources-heading", text: "Where facts come from" }), node("p", { text: "For cards made without Gemini. Gemini always writes from Wikipedia. Your choice starts with the next card." }))));
     const sourceChoices = node("div", { className: "card-source-choices", role: "radiogroup" });
     sourceChoices.setAttribute("aria-labelledby", "card-sources-heading");
-    [["all", "Wikipedia and other websites", "Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source."],
+    [["all", "Wikipedia and other websites", "Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source."],
       ["wikipedia", "Only Wikipedia", "Uses the main English Wikipedia and nothing else."]].forEach(function (choice) {
       sourceChoices.appendChild(node("label", { className: "reveal-preference-row" }, node("span", {}, node("strong", { text: choice[1] }), node("small", { text: choice[2] })),
         node("input", { type: "radio", name: "card-sources", value: choice[0], checked: (state.settings.sources || "all") === choice[0], onChange: function () { state.settings.sources = choice[0]; saveState(); render(); } })));

@@ -510,7 +510,7 @@ function nativeCardWriterFactory(){
 function nativeCardWriter(resolveWikipediaArticle){
  return nativeCardWriterFactory()({wikipedia:{wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,wikipediaBusyMessage(){},resolveWikipediaArticle}});
 }
-const nativeCardWriterAdapter=native.slice(native.indexOf('  const cardWriter = window.LEARNED_MEDIA_CARD_WRITER('),native.indexOf('  const ALLOWED_GEMINI_MODELS ='));
+const nativeCardWriterAdapter=native.slice(native.indexOf('  // Articles that come with the app.'),native.indexOf('  const ALLOWED_GEMINI_MODELS ='));
 /** Answers one request as Gemini would, with the sentences of the passage that it was sent. */
 function geminiReply({model,body}){
  const quote=JSON.parse(JSON.parse(body).contents[0].parts[0].text.split('Wikipedia evidence: ')[1]).data[0].text;
@@ -519,7 +519,7 @@ function geminiReply({model,body}){
  return {status:200,retryAfter:'',body:JSON.stringify({modelVersion:model,candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(card)}]}}]})};
 }
 /** Runs the app's own batch code with its native side and screen replaced. */
-function nativeBatch({topics,article,gemini,sources='wikipedia',health}){
+function nativeBatch({topics,article,gemini,sources='wikipedia',saved=()=>{throw new Error('not saved');}}){
  const calls=[],frames=[],requests=[],replay={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/batch-replay.js',import.meta.url),'utf8'),replay);
  const novelty={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/fact-novelty.js',import.meta.url),'utf8'),novelty);
  const state={key:gemini?'fixture-'+Math.random():'',geminiStatus:gemini?'saved':'not-configured',modelChecks:[],workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false,sources},factMemory:[],rabbitHole:null,started:true};
@@ -529,8 +529,8 @@ function nativeBatch({topics,article,gemini,sources='wikipedia',health}){
   ALLOWED_GEMINI_MODELS:require('../lib/gemini.ts').ALLOWED_GEMINI_MODELS,factFingerprint:card=>card.id,claimMemoryFingerprint:card=>card.claim,
   render(){frames.push({cards:state.cards.length,loading:state.loading});},
   acceptNewFact(card,_length,_detour,slotId){context.activeFactBatch.accepted[slotId]=card.id;state.cards.push(card);state.factMemory.push(context.normalizeMemory(card));return true;},
-  bridge(action,payload){calls.push(action==='wikipediaArticle'?(payload.site?payload.site+': ':'')+payload.title+(payload.search?' (search)':''):action);if(action==='geminiRequest')requests.push(payload);let cancel;
-   const task=Promise.race([new Promise((_,reject)=>{cancel=()=>reject(new Error('Request canceled.'));}),Promise.resolve().then(()=>action==='geminiRequest'?gemini(payload):action==='healthTopicData'?health:article(payload.title,payload.search,payload.site))]);task.cancel=()=>{calls.push('cancel '+action);cancel();};return task;}};
+  bridge(action,payload){calls.push(action==='wikipediaArticle'?(payload.site?payload.site+': ':'')+payload.title+(payload.search?' (search)':''):action==='savedFile'?payload.name:action);if(action==='geminiRequest')requests.push(payload);let cancel;
+   const task=Promise.race([new Promise((_,reject)=>{cancel=()=>reject(new Error('Request canceled.'));}),Promise.resolve().then(()=>action==='geminiRequest'?gemini(payload):action==='savedFile'?saved(payload.name):article(payload.title,payload.search,payload.site))]);task.cancel=()=>{calls.push('cancel '+action);cancel();};return task;}};
  runInNewContext(native.slice(native.indexOf('  function memoryEvidence('),native.indexOf('  const app ='))+nativeCardWriterAdapter+native.slice(native.indexOf('  /** Limits and outages'),native.indexOf('  async function testKey('))+';api={generateBatch};normalizeMemory=normalizeMemory;',context);
  return {state,calls,frames,requests,run:()=>context.api.generateBatch(0,7)};
 }
@@ -571,10 +571,14 @@ test('the Mac app takes turns between Wikipedia and other websites, unless only 
  assert.match(both.state.cards[0].sources[0].url,/^https:\/\/en\.wikipedia\.org/);assert.match(both.state.cards[1].sources[0].url,/^https:\/\/simple\.wikipedia\.org/);
  const one=nativeBatch({topics:[['Science','Volcano']],article,sources:'wikipedia'});await one.run();
  assert.ok(one.calls.every(call=>call==='Volcano'));
- const saved=JSON.parse(readFileSync(new URL('../public/medlineplus.json',import.meta.url),'utf8'));
- const health=nativeBatch({topics:[['Science','Diseases','Cholera']],article:()=>null,sources:'all',health:saved});await health.run();
+ const files=new URL('../../App/Resources/frontend/',import.meta.url),saved=name=>readFileSync(new URL(name,files),'utf8');
+ const health=nativeBatch({topics:[['Science','Diseases','Cholera']],article:()=>null,sources:'all',saved});await health.run();
  assert.ok(health.state.cards.length>0);assert.ok(health.state.cards.every(card=>card.sources[0].url.startsWith('https://medlineplus.gov/')));
- assert.deepEqual(JSON.parse(readFileSync(new URL('../../App/Resources/frontend/medlineplus.json',import.meta.url),'utf8')),saved);
+ const space=nativeBatch({topics:[['Science','Space','Solar System','Mars']],article:()=>null,sources:'all',saved});await space.run();
+ assert.ok(space.state.cards.length>0);assert.ok(space.state.cards.every(card=>card.sources[0].url.startsWith('https://science.nasa.gov/mars/')));
+ const alone=nativeBatch({topics:[['Science','Space','Solar System','Mars']],article:()=>null,sources:'wikipedia',saved});await alone.run();
+ assert.equal(alone.state.cards.length,0);assert.ok(alone.calls.every(call=>!call.includes('library')));
+ for(const name of ['medlineplus.json','library/index.json','library/mars-facts.txt'])assert.equal(saved(name),readFileSync(new URL('../public/'+name,import.meta.url),'utf8'));
 });
 test('the Mac app never sends a request that is already canceled',async()=>{
  let sent=0;const start=native.indexOf('  async function requestWikipediaArticle('),context={DOMException,bridge(){sent++;return Promise.resolve({});},withWikipediaTimeout:task=>task};
@@ -585,9 +589,9 @@ test('the Mac app never sends a request that is already canceled',async()=>{
 });
 test('both apps offer the same choice of sources and name the website a card came from',()=>{
  const view=readFileSync(new URL('../components/learned-media/SettingsView.tsx',import.meta.url),'utf8'),swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
- for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);
+ for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);
  const {sourceSite}=nativeCardWriter();
- for(const [url,name] of [['https://en.wikipedia.org/wiki/A','Wikipedia'],['https://simple.wikipedia.org/wiki/A','Simple English Wikipedia'],['https://en.wikivoyage.org/wiki/A','Wikivoyage'],['https://medlineplus.gov/a.html','MedlinePlus']])assert.equal(sourceSite({url}).name,name);
+ for(const [url,name] of [['https://en.wikipedia.org/wiki/A','Wikipedia'],['https://simple.wikipedia.org/wiki/A','Simple English Wikipedia'],['https://en.wikivoyage.org/wiki/A','Wikivoyage'],['https://medlineplus.gov/a.html','MedlinePlus'],['https://learningenglish.voanews.com/a/b/1.html','VOA Learning English'],['https://science.nasa.gov/mars/facts/','NASA Science']])assert.equal(sourceSite({url}).name,name);
  for(const host of ['simple.wikipedia.org','en.wikivoyage.org'])assert.ok(swift.includes(`"https://${host}/w/api.php"`),host);
  const {validateSnapshot}=require('../lib/snapshot-validation.ts'),snapshot=sources=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),cards:[],settings:{obscurity:5,displayMode:'text',sentenceLength:3,...(sources?{sources}:{})}});
  for(const sources of [undefined,'all','wikipedia'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));

@@ -1,17 +1,19 @@
 import { normalizedText } from "./fact-quality";
 import { articleForTopic } from "./topic-lookup";
 import type { CardSources, WikipediaSource } from "./types";
-import { loadHealthTopics, resolveWikipediaArticle, type WikiSite } from "./wikipedia";
+import { loadHealthTopics, loadLibrary, loadLibraryArticle, resolveWikipediaArticle, type WikiSite } from "./wikipedia";
 
 const catalogRoots = new Set(["History", "Science", "Geography", "Entertainment"]);
-type ExtraSite = Exclude<WikiSite, "wikipedia"> | "medlineplus";
+type ExtraSite = Exclude<WikiSite, "wikipedia"> | "medlineplus" | "library";
 type Site = { id: "wikipedia" | ExtraSite; name: string; credit: string; /** Wiki text is free to adapt under CC BY-SA. U.S. government text has no copyright. */ license: "CC BY-SA 4.0" | "Public domain" };
 
 const wikipedia: Site = { id: "wikipedia", name: "Wikipedia", credit: "Wikipedia contributors", license: "CC BY-SA 4.0" };
 const extraSites: [prefix: string, Site][] = [
   ["https://simple.wikipedia.org/", { id: "simple", name: "Simple English Wikipedia", credit: "Simple English Wikipedia contributors", license: "CC BY-SA 4.0" }],
   ["https://en.wikivoyage.org/", { id: "wikivoyage", name: "Wikivoyage", credit: "Wikivoyage contributors", license: "CC BY-SA 4.0" }],
-  ["https://medlineplus.gov/", { id: "medlineplus", name: "MedlinePlus", credit: "MedlinePlus, National Library of Medicine", license: "Public domain" }]
+  ["https://medlineplus.gov/", { id: "medlineplus", name: "MedlinePlus", credit: "MedlinePlus, National Library of Medicine", license: "Public domain" }],
+  ["https://learningenglish.voanews.com/", { id: "library", name: "VOA Learning English", credit: "VOA Learning English", license: "Public domain" }],
+  ["https://science.nasa.gov/", { id: "library", name: "NASA Science", credit: "NASA Science", license: "Public domain" }]
 ];
 
 /** The website a saved source came from. Its address says so, which also covers cards saved before there were several. */
@@ -29,7 +31,7 @@ export function referenceKey(name: string) {
 /** Other websites that may cover the topic, closest match first. Each card starts with a different one. */
 export function otherSites(path: readonly string[], index: number, sources: CardSources = "all"): ExtraSite[] {
   if (sources === "wikipedia") return [];
-  const custom = !catalogRoots.has(path[0]), sites: ExtraSite[] = [];
+  const custom = !catalogRoots.has(path[0]), sites: ExtraSite[] = ["library"];
   if (custom || path.includes("Diseases")) sites.push("medlineplus");
   if (path[0] === "Geography") sites.push("wikivoyage");
   // Simple English articles on diseases often give death counts from decades ago.
@@ -47,6 +49,20 @@ function aboutThePlace(extract: string) {
 async function healthArticle(names: readonly string[]): Promise<WikipediaSource | undefined> {
   const keys = names.map(referenceKey), topic = (await loadHealthTopics()).find(item => keys.some(key => item.names.includes(key)));
   return topic && { title: topic.title, url: topic.url, canonicalUrl: topic.url, extract: topic.extract };
+}
+
+/** An article is named after the first of its topics, which says best what it is about. */
+const libraryArticle = async (entry?: { id: string; url: string; topics: string[] }): Promise<WikipediaSource | undefined> => {
+  const extract = entry && await loadLibraryArticle(entry.id);
+  return entry && extract ? { title: entry.topics[0].replace(/ \([^()]*\)$/, ""), url: entry.url, canonicalUrl: entry.url, extract } : undefined;
+};
+
+/** A saved article on the topic. Lincoln has several, so each card starts with a different one. */
+async function libraryTopic(names: readonly string[], index: number) {
+  // "Philadelphia (film)" is not about the city, so the part in parentheses has to match too.
+  const exact = (name: string) => referenceKey(name.replace(/[()]/g, " ")), keys = names.map(exact);
+  const found = (await loadLibrary()).filter(entry => entry.topics.some(topic => keys.includes(exact(topic))));
+  return libraryArticle(found[Math.floor(index / 2) % found.length]);
 }
 
 /** Smaller sites redirect missing topics to broad ones, such as "Western Europe" to "Europe" or "Hail" to "Ice pellets". */
@@ -70,13 +86,16 @@ async function wikiArticle(site: "simple" | "wikivoyage", title: string, signal?
 }
 
 /** One website's article on a topic, or nothing when it has none or can't be reached. */
-export function articleFromSite(site: ExtraSite, path: readonly string[], signal?: AbortSignal) {
+export function articleFromSite(site: ExtraSite, path: readonly string[], signal?: AbortSignal, index = 0) {
+  if (site === "library") return libraryTopic([articleForTopic(path)], index);
   return site === "medlineplus" ? healthArticle([path.at(-1)!, articleForTopic(path)]) : wikiArticle(site, articleForTopic(path), signal);
 }
 
 /** The full article behind a card's source, from the website it came from. */
-export function originalArticle(source: WikipediaSource, signal?: AbortSignal, skipCooldown = false): Promise<WikipediaSource | undefined> {
+export async function originalArticle(source: WikipediaSource, signal?: AbortSignal, skipCooldown = false): Promise<WikipediaSource | undefined> {
   const { id } = sourceSite(source);
   if (id === "wikipedia") return resolveWikipediaArticle(source.title, signal, undefined, skipCooldown);
+  // The address may end with the sentence to highlight.
+  if (id === "library") return libraryArticle((await loadLibrary()).find(entry => entry.url === (source.canonicalUrl ?? source.url).split("#")[0]));
   return id === "medlineplus" ? healthArticle([source.title]) : wikiArticle(id, source.title, signal);
 }
