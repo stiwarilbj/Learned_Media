@@ -30,7 +30,6 @@
   // The website's own code writes each card. This app downloads the articles and sends the Gemini requests.
   const WIKIPEDIA_WAIT_NOTICE_MS = 4000;
   const WIKIPEDIA_TIMEOUT_MS = 75000;
-  const WIKIPEDIA_LICENSE_URL = "https://en.wikipedia.org/wiki/Wikipedia:Text_of_the_Creative_Commons_Attribution-ShareAlike_4.0_International_License";
   const cardWriter = window.LEARNED_MEDIA_CARD_WRITER({
     wikipedia: {
       wikipediaEvidenceLink: wikipediaEvidenceLink,
@@ -38,7 +37,8 @@
       wikipediaBusyError: function () { return undefined; },
       WikipediaBusyError: class extends Error {},
       // Only the card writer passes a signal. Its requests belong to the current run.
-      resolveWikipediaArticle: function (title, signal) { return loadWikipediaArticle(title, signal && cardRun && cardRun.signal); },
+      resolveWikipediaArticle: function (title, signal, cache, skipCooldown, site) { return site ? requestWikipediaArticle({ title: title, site: site }, signal) : loadWikipediaArticle(title, signal && cardRun && cardRun.signal); },
+      loadHealthTopics: function () { return bridge("healthTopicData", {}).then(function (data) { return data.articles; }).catch(function () { return []; }); },
       resolveWikipediaSources: async function (titles) { const article = await loadWikipediaArticle(titles[0], cardRun && cardRun.signal); return article ? [article] : []; }
     },
     fetchGemini: fetchGemini
@@ -460,7 +460,7 @@
   ]);
   function normalizeUiCopy(value) {
     if (typeof value !== "string" || !value.endsWith(".")) return value;
-    if (PERIOD_FREE_UI_COPY.has(value) || /^Your (saved|likes|history) discoveries\.$/.test(value) || /^As you explore, your (saved|likes|history) facts will appear here\.$/.test(value) || /^\d+ topics in your mix, sourced from Wikipedia and shaped by your curiosity\.$/.test(value)) return value.slice(0, -1);
+    if (PERIOD_FREE_UI_COPY.has(value) || /^Your (saved|likes|history) discoveries\.$/.test(value) || /^As you explore, your (saved|likes|history) facts will appear here\.$/.test(value) || /^\d+ topics in your mix, drawn from real articles and shaped by your curiosity\.$/.test(value)) return value.slice(0, -1);
     return value;
   }
   function createSessionCache(maxEntries, ttlMs) {
@@ -1321,7 +1321,10 @@
     if (existing) return;
     const source = card.sources[evidence.sourceIndex];
     if (!source) { nativeUpdateSpotlightContext(card, sentenceIndex, contextKey, { status: "unverified" }); return; }
-    const task = bridge("wikipediaArticle", { title: source.title });
+    const elsewhere = cardWriter.sourceSite(source).id !== "wikipedia";
+    const lookup = new AbortController();
+    const task = elsewhere ? cardWriter.originalArticle(source, lookup.signal) : bridge("wikipediaArticle", { title: source.title });
+    if (elsewhere) task.cancel = function () { lookup.abort(); };
     const request = { task: task, workspaceId: state.workspaceId, cardId: card.id, sentenceIndex: sentenceIndex, evidenceIndex: evidence.index };
     sourceSpotlightRequests.set(requestKey, request);
     task.then(function (article) {
@@ -1386,14 +1389,14 @@
   function nativeSpotlightPanel(card, model, sentenceIndex, groups) {
     const current = sourceSpotlightStates.get(nativeSpotlightKey(card));
     const open = Boolean(current && current.sentenceIndex === sentenceIndex);
-    const panel = node("span", { className: "source-spotlight-panel", id: nativeSpotlightPanelId(card, model, sentenceIndex), role: "region", ariaLabel: "Wikipedia source spotlight" });
+    const panel = node("span", { className: "source-spotlight-panel", id: nativeSpotlightPanelId(card, model, sentenceIndex), role: "region", ariaLabel: "Source spotlight" });
     if (!open) { panel.hidden = true; return panel; }
     panel.appendChild(node("span", { className: "source-spotlight-heading" }, node("strong", { text: "Source spotlight" }), node("button", { className: "source-spotlight-close", ariaLabel: "Close source spotlight", onClick: function () { closeNativeSpotlight(card); } }, "Close")));
     groups.forEach(function (group) {
       const source = group.source;
       const groupNode = node("span", { className: "source-spotlight-group" });
       const external = externalLink(sourceSpotlight.canonicalWikipediaUrl(source), "", "source-external-link");
-      external.setAttribute("aria-label", "Open " + source.title + " on Wikipedia");
+      external.setAttribute("aria-label", "Open " + source.title + " on " + cardWriter.sourceSite(source).name);
       groupNode.appendChild(node("span", { className: "source-spotlight-source" }, node("strong", { text: source.title }), external));
       group.evidence.forEach(function (evidence) {
         const contextKey = sourceSpotlight.sourceSpotlightContextKey(evidence.index);
@@ -1623,7 +1626,8 @@
     const sources = (isLearnMore ? card.learnMoreSources : isAnswer ? card.answerSources : card.sources) || [];
     const list = node("div", { className: hasAnswerStyle ? "answer-sources" : "fact-sources" });
     const adapted = isLearnMore ? card.learnMoreProvider === "wikipedia" : !isAnswer && card.provenance && card.provenance.provider === "wikipedia";
-    list.appendChild(adapted ? node("span", {}, "Adapted from Wikipedia contributors · ", externalLink(WIKIPEDIA_LICENSE_URL, "CC BY-SA 4.0", "source-license-link")) : node("span", { text: hasAnswerStyle ? "Sources" : "Wikipedia sources" }));
+    const site = cardWriter.sourceSite(sources[0]);
+    list.appendChild(adapted ? node("span", {}, "Adapted from " + site.credit + " · ", site.license === "Public domain" ? site.license : externalLink("https://creativecommons.org/licenses/by-sa/4.0/", site.license, "source-license-link")) : node("span", { text: hasAnswerStyle ? "Sources" : "Wikipedia sources" }));
     const links = node("div", { className: "source-links" });
     sources.slice(0, 3).forEach(function (source, sourceIndex) {
       if (hasAnswerStyle) { links.appendChild(externalLink(source.url || wikiURL(source.title), source.title || "Wikipedia")); return; }
@@ -1638,7 +1642,7 @@
         sourceControl.appendChild(titleButton);
       } else sourceControl.appendChild(node("span", { text: source.title || "Wikipedia" }));
       const external = externalLink(sourceSpotlight.canonicalWikipediaUrl(source), "", "source-external-link");
-      external.setAttribute("aria-label", "Open " + (source.title || "Wikipedia") + " on Wikipedia");
+      external.setAttribute("aria-label", "Open " + (source.title || "article") + " on " + cardWriter.sourceSite(source).name);
       sourceControl.appendChild(external);
       links.appendChild(sourceControl);
     });
@@ -2813,14 +2817,14 @@
   function startPanel() {
     const hasSelection = selectedCount() > 0;
     const panel = node("section", { className: "setup-start-panel surface-panel" });
-    panel.appendChild(node("div", { className: "start-panel-copy" }, node("span", { className: "eyebrow", text: "Your next feed" }), node("h1", { text: "Ready for a surprise?" }), node("p", { text: hasSelection ? selectedCount() + " topics in your mix, sourced from Wikipedia and shaped by your curiosity." : "Choose at least one topic from the checklist to begin." })));
+    panel.appendChild(node("div", { className: "start-panel-copy" }, node("span", { className: "eyebrow", text: "Your next feed" }), node("h1", { text: "Ready for a surprise?" }), node("p", { text: hasSelection ? selectedCount() + " topics in your mix, drawn from real articles and shaped by your curiosity." : "Choose at least one topic from the checklist to begin." })));
     panel.appendChild(node("div", { className: "start-orbit" }, svg("sparkles", 24), node("span", { text: "Every card has a source" })));
     panel.appendChild(node("button", { className: "start-button", disabled: !hasSelection, onClick: startFeed }, node("span", { text: !hasSelection ? "Choose a topic first" : "Start learning" }), svg("arrow", 21)));
     panel.appendChild(node("p", { className: "panel-footnote" }, svg(hasSelection ? "shield" : "help", 13), " ", hasSelection ? "Your mix stays yours." : "Select a topic to unlock your feed."));
     if (!geminiReady() && state.geminiStatus !== "testing") {
       const hasKey = Boolean(state.key.trim());
       const keyCallout = node("div", { className: "setup-key-callout" }, node("div", { className: "setup-key-callout-icon" }, svg("key", 16)), node("div", {}, node("strong", { text: hasKey ? "Gemini isn’t connected" : "No API key needed to start" }),
-        node("p", {}, hasKey ? "Cards come from Wikipedia for now. Connect Gemini for " : "Add a free Gemini key for ", node("b", { text: "far better results" }), ": sharper facts, Q&A, and deeper explanations.")));
+        node("p", {}, hasKey ? "Cards come from edited excerpts for now. Connect Gemini for " : "Add a free Gemini key for ", node("b", { text: "far better results" }), ": sharper facts, Q&A, and deeper explanations.")));
       keyCallout.appendChild(node("button", { className: "text-button", onClick: function () { state.view = "settings"; render(); } }, hasKey ? "Open Settings " : "Add a key ", svg("arrow", 14)));
       panel.appendChild(keyCallout);
     }
@@ -3024,7 +3028,7 @@
       } else answer.appendChild(node("p",{text:card.answer}));
       answer.appendChild(sourceList(card,true));box.appendChild(answer);
     }
-    if (learningTasks.has(state.workspaceId+":"+card.id+":question")) box.appendChild(node("div", { className: "learning-loading" }, node("span", { className: "loading-dot" }), " Gemini is reading the cited Wikipedia pages"));
+    if (learningTasks.has(state.workspaceId+":"+card.id+":question")) box.appendChild(node("div", { className: "learning-loading" }, node("span", { className: "loading-dot" }), " Gemini is reading the cited pages"));
     return box;
   }
   function cardElement(card) {
@@ -3103,7 +3107,7 @@
     }
     content.appendChild(sourceList(card, false));
     if (card.learnMore) {
-      const learnMorePanel = node("div", { className: "learning-answer learn-more-answer" }, node("span", { className: "answer-label" }, svg("sparkles", 14), card.learnMoreProvider === "wikipedia" ? " More from Wikipedia" : " Learn more"), node("p", { text: card.learnMore }));
+      const learnMorePanel = node("div", { className: "learning-answer learn-more-answer" }, node("span", { className: "answer-label" }, svg("sparkles", 14), card.learnMoreProvider === "wikipedia" ? " More from " + cardWriter.sourceSite((card.learnMoreSources || [])[0]).name : " Learn more"), node("p", { text: card.learnMore }));
       if (card.learnMoreSources && card.learnMoreSources.length) learnMorePanel.appendChild(sourceList(card, "learnMore"));
       content.appendChild(learnMorePanel);
     }
@@ -3234,8 +3238,19 @@
     section.appendChild(node("div", { className: "view-heading" }, node("div", {}, node("span", { className: "eyebrow", text: "Your workspace" }), node("h1", { text: "Make the feed feel like yours." }), node("p", { text: "Settings stay calm, clear, and close to the experience they shape." })), node("div", { className: "settings-avatar" }, svg("panel", 18))));
     const grid = node("div", { className: "settings-grid" });
     const main = node("div", { className: "settings-main" });
+    const sourceSettings = node("section", { className: "settings-card card-sources-settings" });
+    sourceSettings.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon mint" }, svg("compass", 19)), node("div", {}, node("h2", { id: "card-sources-heading", text: "Where facts come from" }), node("p", { text: "For cards made without Gemini. Gemini always writes from Wikipedia. Your choice starts with the next card." }))));
+    const sourceChoices = node("div", { className: "card-source-choices", role: "radiogroup" });
+    sourceChoices.setAttribute("aria-labelledby", "card-sources-heading");
+    [["all", "Wikipedia and other websites", "Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source."],
+      ["wikipedia", "Only Wikipedia", "Uses the main English Wikipedia and nothing else."]].forEach(function (choice) {
+      sourceChoices.appendChild(node("label", { className: "reveal-preference-row" }, node("span", {}, node("strong", { text: choice[1] }), node("small", { text: choice[2] })),
+        node("input", { type: "radio", name: "card-sources", value: choice[0], checked: (state.settings.sources || "all") === choice[0], onChange: function () { state.settings.sources = choice[0]; saveState(); render(); } })));
+    });
+    sourceSettings.appendChild(sourceChoices);
+    main.appendChild(sourceSettings);
     const gemini = node("section", { className: "settings-card gemini-settings-card" });
-    gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. Cards work without a key, straight from Wikipedia. Add one for far better results: sharper facts, explanations, and Q&A." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
+    gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. Cards work without a key, straight from the websites you choose. Add one for far better results: sharper facts, explanations, and Q&A." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
     gemini.appendChild(node("label", { className: "field-label", text: "Paste your API key here" }));
     const keyRow = node("div", { className: "key-input-row" });
     keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
@@ -3282,7 +3297,7 @@
     if (state.youtubeProgress.phase !== "idle") youtube.appendChild(youtubeImportNotice());
     main.appendChild(youtube);
     const exports = node("section", { className: "settings-card export-settings-card" });
-    exports.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon lilac" }, svg("bookmark", 19)), node("div", {}, node("h2", { text: "Download Facts" }), node("p", { text: "Save this workspace with its topic paths and Wikipedia sources." }))));
+    exports.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon lilac" }, svg("bookmark", 19)), node("div", {}, node("h2", { text: "Download Facts" }), node("p", { text: "Save this workspace with its topic paths and sources." }))));
     const exportRow = node("div", { className: "export-controls" });
     const exportSelect = node("select", { id: "native-export-collection", value: downloadCollection, onChange: function (event) { downloadCollection = event.target.value; render(); } });
     exportSelect.appendChild(node("option", { value: "all", text: "All cards (" + state.cards.length + ")" }));
@@ -4356,7 +4371,7 @@
     finally{if(learningTasks.get(operationKey)===entry){learningTasks.delete(operationKey);if(learningIsCurrent(card,identity)){const field=action==="learn"?"loadingCard":"questionLoading";if(state[field]===card.id)state[field]=null;render();}}}
   }
   function learnMore(id){const card=state.cards.find(function(item){return item.id===id;});if(card && !card.learnMore)return runCardLearning(card,"learn");}
-  function askQuestion(id,value){const card=state.cards.find(function(item){return item.id===id;}),question=String(value||"").trim();if(card && question && !state.key.trim()){state.errorByCard[card.id]="Questions need a connected Gemini key. Use Learn more for another Wikipedia excerpt.";render();return;}if(card && question){const draftKey=questionDraftKey(card);return runCardLearning(card,"question",question,questionStructures.get(draftKey),questionStructureRevisions.get(draftKey)||0,questionInstructionPreference(draftKey),questionInstructionRevisions.get(draftKey)||0);}}
+  function askQuestion(id,value){const card=state.cards.find(function(item){return item.id===id;}),question=String(value||"").trim();if(card && question && !state.key.trim()){state.errorByCard[card.id]="Questions need a connected Gemini key. Use Learn more for another excerpt.";render();return;}if(card && question){const draftKey=questionDraftKey(card);return runCardLearning(card,"question",question,questionStructures.get(draftKey),questionStructureRevisions.get(draftKey)||0,questionInstructionPreference(draftKey),questionInstructionRevisions.get(draftKey)||0);}}
   function toggleCard(id, property) {
     const card = state.cards.find(function (item) { return item.id === id; });
     if (!card) return;

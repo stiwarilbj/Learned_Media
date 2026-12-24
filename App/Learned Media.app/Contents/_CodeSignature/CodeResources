@@ -18,7 +18,7 @@
 		</data>
 		<key>Resources/frontend/app.js</key>
 		<data>
-		oWrTKoKS9S4O63wcPaFq69qzPQQ=
+		TPg2yuSDSlp8m0UJ65SP5Qkab/8=
 		</data>
 		<key>Resources/frontend/background-work.js</key>
 		<data>
@@ -70,7 +70,7 @@
 		</data>
 		<key>Resources/frontend/card-writer.js</key>
 		<data>
-		8a98LnjrLOj59n/VPOlaCLJg3s0=
+		gkKdiPzjKFW4/ZIXx21pK+XaU1g=
 		</data>
 		<key>Resources/frontend/companies-catalog.js</key>
 		<data>
@@ -98,7 +98,7 @@
 		</data>
 		<key>Resources/frontend/fact-downloads.js</key>
 		<data>
-		98go8nX1VfHBX3jNygeplYX29ig=
+		BDWtW9MG0dWw/ktLTejBhgs8p14=
 		</data>
 		<key>Resources/frontend/fact-novelty.js</key>
 		<data>
@@ -128,6 +128,10 @@
 		<data>
 		PFEdY7iM6abgs7S8i5Y9foES/mY=
 		</data>
+		<key>Resources/frontend/medlineplus.json</key>
+		<data>
+		qUCUZMNv9QHvrkyyhOyutIbtJCc=
+		</data>
 		<key>Resources/frontend/movie-catalog.js</key>
 		<data>
 		m2we2VfWXDSbYcNvQOQ5A0Jjo38=
@@ -150,7 +154,7 @@
 		</data>
 		<key>Resources/frontend/release.json</key>
 		<data>
-		Sj1xoANEhxqsDfoFQwFRvww9Q/g=
+		24uyc8z9lKeOJTFNtzroz7G6cKY=
 		</data>
 		<key>Resources/frontend/session-cache.js</key>
 		<data>
@@ -158,11 +162,11 @@
 		</data>
 		<key>Resources/frontend/shared-policy.js</key>
 		<data>
-		VPQZsxsJisx5iTAdEFC+88rcT3o=
+		lMIWR5SRR6ARvg+ORu+VwUy/6e0=
 		</data>
 		<key>Resources/frontend/snapshot-validation.js</key>
 		<data>
-		aeedIu6ts8IKzQFjQ2DLifvkivQ=
+		E15NRL1syg1PsZvKLL9WdCc9IjU=
 		</data>
 		<key>Resources/frontend/source-spotlight.js</key>
 		<data>
@@ -268,7 +272,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			I7MFqv2GS/pOoD924GOY4vREs9Bqt/AUxOEjQu8AySg=
+			ESyrNJKtYwHgsveemAj4+Z777EaEwDumy1ZmANLoQcM=
 			</data>
 		</dict>
 		<key>Resources/frontend/background-work.js</key>
@@ -359,7 +363,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			m/WT9pig1xtSemaBXtmN5nQDVos2Amv9bbWzmh38fA0=
+			a7xUw2lMc9MCDiWEJ003kc481zCjP0TzNzJnrlJo1gg=
 			</data>
 		</dict>
 		<key>Resources/frontend/companies-catalog.js</key>
@@ -408,7 +412,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			PasXa7tr+5ukq4X1GbooKxMT1xMFmm1Ptlrq4Ml/C0U=
+			qLv67QRD3GBAAHVVKlPCnPw5isvV0qRM/i+zohXudf8=
 			</data>
 		</dict>
 		<key>Resources/frontend/fact-novelty.js</key>
@@ -460,6 +464,13 @@
 			D2s4yUv7hQTCzs9oea0zS6vP172v/WdnCncYuzQm/Jg=
 			</data>
 		</dict>
+		<key>Resources/frontend/medlineplus.json</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			NKB/QHi8hJUtFN8RPUxeO+iXheUd6BAOznZgZ+QxNWs=
+			</data>
+		</dict>
 		<key>Resources/frontend/movie-catalog.js</key>
 		<dict>
 			<key>hash2</key>
@@ -499,7 +510,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			vCVdkNb9jaKhiukyLjcCsEuXQZFXIcssHolAz070PJY=
+			2WW6WCcGQhlvvoaoBqM3lfvDZdJCPBePBl6QBoP1gFg=
 			</data>
 		</dict>
 		<key>Resources/frontend/session-cache.js</key>
@@ -513,14 +524,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			mEf9hr6cb+muSMhLEgIArbZCjgiLEkb3NTk4Uacw4hE=
+			Afj+g8JfiBzM7vbQ4ZH2lfdH9yXoJjnKl53Q5S+jq/Y=
 			</data>
 		</dict>
 		<key>Resources/frontend/snapshot-validation.js</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			iFtY63LP20Lb8Qjqe+0nEcHxIzuKVgWx5ek1HP7JTxU=
+			9qztc1C7Sc+x1Az9jXeImRpKf0dAuOj/l132X6QR/ko=
 			</data>
 		</dict>
 		<key>Resources/frontend/source-spotlight.js</key>

@@ -2478,7 +2478,8 @@ test("a disambiguation page follows only a unique topic match", async () => {
   installNetworkMock();
   const titles = [];
   globalThis.fetch = async input => {
-    const title = new URL(input).searchParams.get("titles");
+    const url = new URL(input), title = url.searchParams.get("titles");
+    if (url.hostname !== "en.wikipedia.org") return jsonResponse({query:{pages:{"-1":{title,missing:""}}}});
     titles.push(title);
     const extract = title === "Boyer-Moore"
       ? "Boyer-Moore may refer to:\nBoyer-Moore majority vote algorithm\nBoyer-Moore string-search algorithm"
@@ -2492,18 +2493,167 @@ test("a disambiguation page follows only a unique topic match", async () => {
   assert.equal(card.title,titles[1]);
 });
 
+/** Articles by website. Anything else is missing. Returns the requests as "host title". */
+function mockSites(articles) {
+  installNetworkMock();
+  const asked = [];
+  globalThis.fetch = async input => {
+    const url = new URL(input), title = url.searchParams.get("titles") ?? url.searchParams.get("gsrsearch");
+    asked.push(`${url.hostname} ${title}`);
+    const found = articles[`${url.hostname} ${title}`];
+    const name = found?.title ?? title;
+    return jsonResponse({query:{...(name !== title ? {redirects:[{from:title,to:name}]} : {}), pages: found
+      ? {"1":{title:name, fullurl:`https://${url.hostname}/wiki/${name.replaceAll(" ","_")}`, extract:found.extract ?? found, ...(found.pageprops ? {pageprops:found.pageprops} : {})}} : {"-1":{title,missing:""}}}});
+  };
+  return asked;
+}
+const restFacts = name => `A ${name.toLowerCase()} wraps itself in kelp before a nap. The kelp stops the current from carrying the animal away. Its thick fur traps air and keeps the cold water away from its skin.`;
+const riverFacts = "River otters build dens in old beaver lodges near the water. They slide down muddy banks to reach the river quickly. Young otters learn to swim when they are about two months old.";
+const noKey = (path, index, extra = {}) => cardArgs("sites", {apiKey:"", topic:{path}, index, ...extra});
+const onlyWikipedia = {settings:{obscurity:5,displayMode:"text",sentenceLength:3,surpriseMe:false,sources:"wikipedia"}};
+
+test("cards without Gemini take turns between Wikipedia and other websites", async () => {
+  const {sourceSite} = require("../lib/card-sources.ts");
+  const asked = mockSites({"en.wikipedia.org Turn otter":riverFacts, "simple.wikipedia.org Turn otter":restFacts("Turn otter")});
+  const names = [];
+  for (let index = 0; index < 2; index++) {
+    const {card} = await generateFeedFact(noKey(["Science","Turn otter"], index));
+    names.push(sourceSite(card.sources[0]).name);
+    assert.equal(card.provenance.provider, "wikipedia");
+  }
+  assert.deepEqual(names, ["Wikipedia", "Simple English Wikipedia"]);
+  assert.deepEqual(asked, ["en.wikipedia.org Turn otter", "simple.wikipedia.org Turn otter"]);
+});
+
+test("the Wikipedia-only setting never contacts another website", async () => {
+  const asked = mockSites({"en.wikipedia.org Alone otter":riverFacts, "simple.wikipedia.org Alone otter":restFacts("Alone otter")});
+  for (let index = 0; index < 4; index++) await generateFeedFact(noKey(["Science","Alone otter"], index, onlyWikipedia));
+  await assert.rejects(generateFeedFact(noKey(["Science","Alone missing otter"], 1, onlyWikipedia)));
+  assert.ok(asked.length && asked.every(item => item.startsWith("en.wikipedia.org ")));
+});
+
+test("another website fills in when Wikipedia has no article", async () => {
+  mockSites({"simple.wikipedia.org Missing otter":restFacts("Missing otter")});
+  assert.match((await generateFeedFact(noKey(["Science","Missing otter"], 0))).card.sources[0].url, /^https:\/\/simple\.wikipedia\.org\//);
+});
+
+test("Wikivoyage only covers places, and only through its description of the place", async () => {
+  const guide = `Otterland is a great place to visit.\n\n== Understand ==\n${riverFacts}\n\n=== Climate ===\nWinter brings heavy snow to the northern hills of Otterland. The snow melts in April and fills every river in the country.\n\n== Sleep ==\nThe Grand Hotel was built in 1901 and rents forty rooms by the river. Its owners painted the walls red after the war.`;
+  const {articleFromSite, otherSites} = require("../lib/card-sources.ts");
+  const asked = mockSites({"en.wikivoyage.org Otterland":guide});
+  const {card} = await generateFeedFact(noKey(["Geography","Otterland"], 1));
+  assert.match(card.sources[0].url, /^https:\/\/en\.wikivoyage\.org\//);
+  const {extract} = await articleFromSite("wikivoyage", ["Geography","Otterland"]);
+  assert.match(extract, /^River otters/);
+  assert.match(extract, /^== Climate ==$/m);
+  assert.doesNotMatch(extract, /great place|Grand Hotel/);
+  assert.equal(asked.filter(item => item.startsWith("en.wikivoyage.org")).length, 1);
+  assert.ok(!otherSites(["History","Otterland"], 1).includes("wikivoyage"));
+  assert.deepEqual(otherSites(["Geography","Otterland"], 1, "wikipedia"), []);
+  // Simple English death counts for diseases can be decades old.
+  assert.deepEqual(otherSites(["Science","Biology","Diseases","Malaria"], 1), ["medlineplus"]);
+});
+
+test("a smaller website's broad redirect, list of meanings or careless article is not used", async () => {
+  const {articleFromSite} = require("../lib/card-sources.ts");
+  mockSites({"simple.wikipedia.org Western Europe":{title:"Europe",extract:riverFacts}, "simple.wikipedia.org Hail":{title:"Ice pellets",extract:riverFacts},
+    "simple.wikipedia.org Mole":{extract:riverFacts,pageprops:{disambiguation:""}}, "simple.wikipedia.org Careless":"The king Vijaya was sent off,and he came to the island . Hence most people there claim him.He was the the son of a lion.", "simple.wikipedia.org Marsupials":{title:"Marsupial",extract:riverFacts}, "simple.wikipedia.org Thor (film)":{title:"Thor (movie)",extract:riverFacts}});
+  for (const name of ["Western Europe","Hail","Mole","Careless"]) assert.equal(await articleFromSite("simple", ["Science",name]), undefined, name);
+  assert.equal((await articleFromSite("simple", ["Science","Marsupials"])).title, "Marsupial");
+  assert.equal((await articleFromSite("simple", ["Entertainment","Thor (film)"])).title, "Thor (movie)");
+});
+
+test("health cards use the saved MedlinePlus topics and leave out medical advice", async t => {
+  const {setHealthTopicReader} = require("../lib/wikipedia.ts"), {sourceSite, referenceKey} = require("../lib/card-sources.ts"), {moreFromWikipedia} = require("../lib/wikipedia-excerpts.ts");
+  const saved = JSON.parse(readFileSync(new URL("../public/medlineplus.json", import.meta.url), "utf8"));
+  assert.ok(saved.articles.length >= 100);
+  for (const topic of saved.articles) {
+    assert.match(topic.url, /^https:\/\/medlineplus\.gov\/[\w-]+\.html$/);
+    assert.ok(topic.names.includes(referenceKey(topic.title)), topic.title);
+    assert.doesNotMatch(topic.extract, /<|&\w+;/, topic.title);
+  }
+  setHealthTopicReader(async () => saved);
+  t.after(() => setHealthTopicReader(async () => undefined));
+  const asked = mockSites({});
+  const {card} = await generateFeedFact(noKey(["Science","Biology","Diseases","Chagas Disease"], 1));
+  assert.deepEqual(asked, []);
+  assert.deepEqual({...sourceSite(card.sources[0])}, {id:"medlineplus", name:"MedlinePlus", credit:"MedlinePlus, National Library of Medicine", license:"Public domain"});
+  const more = await moreFromWikipedia(card, new AbortController().signal);
+  assert.match(more.citations[0].url, /^https:\/\/medlineplus\.gov\//);
+  assert.notEqual(more.answer, card.body);
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  for (const topic of saved.articles) for (const choice of excerptChoices({title:topic.title,url:topic.url,extract:topic.extract}, topic.title, 3, 5, "varied").slice(0, 5))
+    assert.doesNotMatch(choice.lines.map(line => line.text).join(" "), /\byou (?:should|must|need to)\b|\byour (?:doctor|provider)\b|^(?:Ask|Call|Talk to|Avoid|Wash)\b/, topic.title);
+});
+
+test("a number that lost its raised digits never reaches a card", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const read = extract => excerptChoices({title:"Neutron star",url:"https://en.wikipedia.org/wiki/Neutron_star",extract}, "Neutron star", 1, 5, "varied").map(choice => choice.lines[0].text).join(" ");
+  const field = "The magnetic field of a neutron star is between 108 and 1015 times stronger than that of Earth.";
+  const crab = "In 1054, astronomers in China saw the explosion that formed the neutron star in the Crab Nebula.";
+  const text = read(`${field}\n${crab}\nA neutron star has a mass of about 2.8×1030 kilograms.`);
+  assert.doesNotMatch(text, /1015|1030/);
+  assert.match(text, /In 1054/);
+  // Without a power anywhere in the article, 108 is just a number.
+  assert.match(read("The temple of the neutron star has 108 bells and draws many visitors each winter."), /108 bells/);
+});
+
+test("claims that go out of date stay off the cards", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "The biggest volcano in the world is Mauna Loa in Hawaii. The most recent time this volcano erupted was in 1984. Its slopes rise more than four kilometres above the sea.";
+  assert.ok(excerptChoices({title:"Volcano",url:"https://simple.wikipedia.org/wiki/Volcano",extract}, "Volcano", 3, 5, "varied").every(choice => !choice.lines.some(line => /1984/.test(line.text))));
+});
+
+test("a split sentence never points \"this\" at the wrong half", () => {
+  const {plainSentences} = require("../lib/plain-english.ts"), {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  assert.equal(plainSentences("Also questioned was the film's setting of New Orleans, which had been heavily damaged by Hurricane Katrina in 2005, resulting in the expulsion of a large number of residents.").length, 1);
+  assert.equal(plainSentences("The storm destroyed most of the houses along the southern coast in 2005, resulting in the expulsion of a large number of residents.").length, 2);
+  const cast = "Michael-Leon Wooley as Louis, a friendly alligator whose dream is to play his trumpet in a jazz band. His name comes from the famous jazz trumpeter Louis Armstrong. The studio recorded his lines in three days.";
+  assert.ok(excerptChoices({title:"The Princess and the Frog",url:"https://en.wikipedia.org/wiki/F",extract:cast}, "The Princess and the Frog", 3, 5, "varied").every(choice => !/^Michael/.test(choice.lines[0].text)));
+});
+
+test("titles name what happened instead of announcing the topic", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title = "Bhutan", section = "Introduction") => excerptHook(section, sentences, title, sentences.join(" "));
+  assert.equal(hook(["Lingering issues with Britain remained.","That led to the War of 1812, which was fought to a draw."]), "What led to the War of 1812");
+  assert.equal(hook(["To deal with the famine, the government of Mysore started relief kitchens."]), "Dealing with the famine");
+  assert.equal(hook(["The song did well.","In Germany she kept a home.","Hamasaki continued to release singles in Germany until 2005."]), "Hamasaki continued to release singles in Germany");
+  assert.equal(hook(["Because of various armed conflicts, France ceded nearly all of its colonies in North America in 1763."]), "France ceded nearly all of its colonies in North America");
+  assert.equal(hook(["What Overbeck saw worried him.","Overbeck travelled to Turin and brought Nietzsche to a psychiatric clinic in Basel."]), "Overbeck travelled to Turin");
+  assert.equal(hook(["Thompson was the fourth prime minister of Canada, serving from 1892 until his death in 1894."]), "The fourth prime minister of Canada");
+  assert.equal(hook(["The team Alinghi trains there.","They were the first European team to win the America's Cup in 2003."]), "The first European team to win the America's Cup");
+  assert.equal(hook(["Laundry Service came out in 2001 and sold well."], "Shakira", "2001–2004: Laundry Service and English transition"), "Laundry Service and English transition");
+  assert.equal(hook(["Around 11.6 million people live in Belgium.","It's a founding member of the European Union and is home to its headquarters."], "Belgium"), "A founding member of the European Union");
+  // Majer was the follower, not Schopenhauer.
+  assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /follower/);
+  assert.doesNotMatch(hook(["Newborn babies sleep about 18 hours per day.","At 1 year, a baby sleeps for about 14 hours."], "Sleep"), /^A baby sleeps$/);
+  assert.equal(hook(["A caldera is a basin-like feature formed by collapse of land."], "Volcano", "Caldera"), "What is a caldera?");
+  assert.equal(hook(["Lakes on Titan look like those on Earth."], "Lake", "Distribution"), "Lake: where it’s found");
+  // A headline may not drop a condition, a doubt or whose view it is, or leave the reader asking "of what?"
+  for (const sentence of ["Avalanches are common in the northern valleys during the first warm weeks of the new year.", "The monks built the stone bridge in 1350, which some historians consider unlikely.", "From his accounts, the empire was a prosperous period in every way.",
+    "The district is the smallest yet the most populous of the four.", "Its aggregate economy is one of the fastest growing in the world."])
+    assert.match(hook(["It was a long year.", sentence]), /nutshell|quick look|Getting to know|short version|closer look/, sentence);
+});
+
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {
   const {resolveWikipediaArticle} = require("../lib/wikipedia.ts");
-  installNetworkMock();
+  const hosts = [];
+  mockSites({"en.wikipedia.org Shared Article":restFacts("Shared Article"), "simple.wikipedia.org Busy otter":restFacts("Busy otter")});
   await resolveWikipediaArticle("Shared Article");
-  let requests = 0;
-  globalThis.fetch = async () => {
-    requests++;
+  const answer = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    hosts.push(url.hostname);
+    if (url.searchParams.get("titles") === "Busy otter" && url.hostname === "simple.wikipedia.org") return answer(input);
     return new Response("", {status:429, headers:{"Retry-After":"30"}});
   };
   const args = cardArgs("busy",{apiKey:""});
+  // Another website can still answer while Wikipedia is busy.
+  assert.match((await generateFeedFact(noKey(["Science","Busy otter"], 0))).card.sources[0].url, /^https:\/\/simple\.wikipedia\.org\//);
+  assert.deepEqual(hosts.splice(0), ["en.wikipedia.org", "simple.wikipedia.org"]);
   for (let i = 0; i < 2; i++) await assert.rejects(generateFeedFact(args), {name: "WikipediaBusyError", message: /Wikipedia is busy. Try again in (29|30) seconds/});
   const {card} = await generateFeedFact({...args, topic:{path:["Shared Article"]}});
   assert.deepEqual(card.topicPath, ["Shared Article"]);
-  assert.equal(requests, 1);
+  // Each website is asked once, and its own pause is respected after that.
+  assert.deepEqual(hosts, ["simple.wikipedia.org"]);
 });

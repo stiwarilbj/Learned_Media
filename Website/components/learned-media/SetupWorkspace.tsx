@@ -79,7 +79,7 @@ export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, on
         </aside>
 
         <section className="setup-start-panel surface-panel">
-          <div className="start-panel-copy"><span className="eyebrow">Your next feed</span><h1>Ready for a surprise?</h1><p>{hasSelection ? `${selectedCount} topic${selectedCount === 1 ? "" : "s"} in your mix, sourced from Wikipedia and shaped by your curiosity` : "Choose at least one topic from the checklist to begin"}</p></div>
+          <div className="start-panel-copy"><span className="eyebrow">Your next feed</span><h1>Ready for a surprise?</h1><p>{hasSelection ? `${selectedCount} topic${selectedCount === 1 ? "" : "s"} in your mix, drawn from real articles and shaped by your curiosity` : "Choose at least one topic from the checklist to begin"}</p></div>
           <div className="start-orbit"><Icon name="sparkles" size={24} /><span>Every card has a source</span></div>
           <button type="button" className="start-button" onClick={onStart} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : "Start learning"}</span><Icon name="arrow" size={21} /></button>
 

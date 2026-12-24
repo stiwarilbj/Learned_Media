@@ -1,6 +1,6 @@
 "use client";
 
-import type { FactCard, GeminiModelCheck, GeminiStatus } from "@/lib/types";
+import type { CardSources, FactCard, GeminiModelCheck, GeminiStatus } from "@/lib/types";
 import { DownloadSettings } from "./CardDownloads";
 import { APPROVED_YOUTUBE_CHANNELS } from "@/lib/youtube";
 import { Icon } from "./icons";
@@ -9,6 +9,8 @@ import { useYouTubeImportProgress } from "./youtubeImportProgress";
 type SyncStatus = "signed-out" | "syncing" | "synced" | "offline" | "error";
 
 type SettingsViewProps = {
+  sources: CardSources;
+  onSourcesChange: (sources: CardSources) => void;
   wikipediaCards: boolean;
   onWikipediaCardsChange: (enabled: boolean) => void;
   apiKey: string;
@@ -52,6 +54,11 @@ const YOUTUBE_PROJECT_URL = "https://console.cloud.google.com/projectcreate";
 const YOUTUBE_LIBRARY_URL = "https://console.cloud.google.com/apis/library/youtube.googleapis.com";
 const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials";
 
+const CARD_SOURCE_CHOICES: { value: CardSources; label: string; help: string }[] = [
+  { value: "all", label: "Wikipedia and other websites", help: "Adds Simple English Wikipedia, MedlinePlus for health, and Wikivoyage for places. Every card names its source." },
+  { value: "wikipedia", label: "Only Wikipedia", help: "Uses the main English Wikipedia and nothing else." }
+];
+
 const statusCopy: Record<GeminiStatus, string> = {
   "not-configured": "Optional",
   saved: "Key saved",
@@ -63,7 +70,7 @@ const statusCopy: Record<GeminiStatus, string> = {
   unavailable: "Gemini unavailable"
 };
 
-export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
+export function SettingsView({ sources, onSourcesChange, wikipediaCards, onWikipediaCardsChange, apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
   const checkedCount = modelChecks.filter((model) => model.checkedAt).length;
   const workingCount = new Set(modelChecks.filter((model) => model.status === "working").map((model) => model.resolvedModel ?? model.model)).size;
   const prioritizedChannelCount = APPROVED_YOUTUBE_CHANNELS.filter(({ name }) => prioritizeRecentByChannel[name]).length;
@@ -80,22 +87,35 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
 
       <div className="settings-grid">
         <div className="settings-main">
+          <section className="settings-card card-sources-settings">
+            <div className="settings-card-heading">
+              <div className="settings-icon mint"><Icon name="compass" size={19} /></div>
+              <div><h2 id="card-sources-heading">Where facts come from</h2><p>For cards made without Gemini. Gemini always writes from Wikipedia. Your choice starts with the next card.</p></div>
+            </div>
+            <div className="card-source-choices" role="radiogroup" aria-labelledby="card-sources-heading">
+              {CARD_SOURCE_CHOICES.map(({ value, label, help }) => <label className="reveal-preference-row" key={value}>
+                <span><strong>{label}</strong><small id={`card-sources-${value}`}>{help}</small></span>
+                <input type="radio" name="card-sources" value={value} checked={sources === value} aria-label={label} aria-describedby={`card-sources-${value}`} onChange={() => onSourcesChange(value)} />
+              </label>)}
+            </div>
+          </section>
+
           <section className="settings-card gemini-settings-card">
             <div className="settings-card-heading">
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>Optional. Cards work without a key, straight from Wikipedia. Add one for far better results: sharper facts, explanations, and Q&A.</p>
+                <p>Optional. Cards work without a key, straight from the websites you choose. Add one for far better results: sharper facts, explanations, and Q&A.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
 
             <label className="reveal-preference-row">
               <span>
-                <strong>Only use Wikipedia for fact cards</strong>
-                <small id="wikipedia-cards-help">Off by default. A connected key writes your cards with Gemini Flash. Turn this on to save Gemini for questions and explanations.</small>
+                <strong>Write cards without Gemini</strong>
+                <small id="wikipedia-cards-help">Off by default, so a connected key writes your cards with Gemini Flash. Turn this on to save Gemini for questions and explanations.</small>
               </span>
-              <input type="checkbox" aria-label="Only use Wikipedia for fact cards" aria-describedby="wikipedia-cards-help"
+              <input type="checkbox" aria-label="Write cards without Gemini" aria-describedby="wikipedia-cards-help"
                 checked={wikipediaCards} onChange={event => onWikipediaCardsChange(event.target.checked)} />
             </label>
             <label className="field-label" htmlFor="gemini-key">Paste your API key here</label>
@@ -155,9 +175,9 @@ export function SettingsView({ wikipediaCards, onWikipediaCardsChange, apiKey, o
           </section>
 
           <section className="settings-card export-settings-card">
-            <div className="settings-card-heading"><div className="settings-icon lilac"><Icon name="bookmark" size={19} /></div><div><h2>Download Facts</h2><p>Save this workspace with its topic paths and Wikipedia sources</p></div></div>
+            <div className="settings-card-heading"><div className="settings-icon lilac"><Icon name="bookmark" size={19} /></div><div><h2>Download Facts</h2><p>Save this workspace with its topic paths and sources</p></div></div>
             <DownloadSettings cards={cards} />
-            <p className="export-size-note">Downloads include complete original cards and Wikipedia sources. Separate files arrive in one ZIP folder.</p>
+            <p className="export-size-note">Downloads include complete original cards and their sources. Separate files arrive in one ZIP folder.</p>
             {!cards.length && <p className="youtube-restriction-note">Generate or save a fact before downloading it</p>}
           </section>
 

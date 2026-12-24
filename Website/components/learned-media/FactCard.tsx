@@ -3,9 +3,10 @@ import { DownloadCardMenuItem } from "./CardDownloads";
 
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { DIFFICULTY_LABELS } from "@/lib/recommendations";
-import type { AnswerStructure, CardExplanationMode, DisplayMode, FactCard as FactCardType, FactCardAction, QuestionInstructionPreference, SavedCardLocations } from "@/lib/types";
+import type { AnswerStructure, CardExplanationMode, DisplayMode, FactCard as FactCardType, FactCardAction, QuestionInstructionPreference, SavedCardLocations, WikipediaSource } from "@/lib/types";
 import { ANSWER_STRUCTURES, answerStructureLabel, normalizeAnswerStructure, resolveQuestionInstructions } from "@/lib/answer-structure";
-import { resolveWikipediaArticle, resolveWikipediaCoordinates } from "@/lib/wikipedia";
+import { resolveWikipediaCoordinates } from "@/lib/wikipedia";
+import { originalArticle, sourceSite } from "@/lib/card-sources";
 import { buildSourceSpotlightModel, canonicalWikipediaUrl, locatePassageContext, longestSharedPhraseRange, sourceSpotlightContextKey } from "@/lib/source-spotlight";
 import { getSourceSpotlightState, setSourceSpotlightState, subscribeSourceSpotlight, updateSourceSpotlightState, type SpotlightContextState } from "@/lib/source-spotlight-state";
 import { cardExplanationFingerprint, getCardExplanationSelection, setCardExplanationSelection, subscribeCardExplanationSelection } from "@/lib/card-explanations";
@@ -61,14 +62,18 @@ function updateContext(workspaceId: string, cardId: string, sentenceIndex: numbe
   });
 }
 
-function EvidenceContextLoader({ workspaceId, cardId, sentenceIndex, expanded, evidenceIndex, sourceTitle, storedExtract, quote, section, status }: {
+function SourceCredit({ source }: { source?: WikipediaSource }) {
+  const { credit, license } = sourceSite(source);
+  return <span>Adapted from {credit} · {license === "Public domain" ? license : <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">{license}</a>}</span>;
+}
+
+function EvidenceContextLoader({ workspaceId, cardId, sentenceIndex, expanded, evidenceIndex, source, quote, section, status }: {
   workspaceId: string;
   cardId: string;
   sentenceIndex: number;
   expanded: boolean;
   evidenceIndex: number;
-  sourceTitle: string;
-  storedExtract?: string;
+  source: WikipediaSource;
   quote: string;
   section?: string;
   status?: SpotlightContextState;
@@ -78,11 +83,11 @@ function EvidenceContextLoader({ workspaceId, cardId, sentenceIndex, expanded, e
     const controller = new AbortController();
     const contextKey = sourceSpotlightContextKey(evidenceIndex);
     updateContext(workspaceId, cardId, sentenceIndex, contextKey, { status: "loading" });
-    const stored = locatePassageContext(storedExtract, quote, section);
+    const stored = locatePassageContext(source.extract, quote, section);
     const enoughStoredContext = stored.status === "found" && stored.before && stored.after;
     const load = enoughStoredContext
       ? Promise.resolve(stored)
-      : resolveWikipediaArticle(sourceTitle, controller.signal).then((article) => locatePassageContext(article?.extract, quote, section));
+      : originalArticle(source, controller.signal).then((article) => locatePassageContext(article?.extract, quote, section));
     load.then((context) => {
       if (controller.signal.aborted) return;
       updateContext(workspaceId, cardId, sentenceIndex, contextKey, context.status === "found"
@@ -99,7 +104,7 @@ function EvidenceContextLoader({ workspaceId, cardId, sentenceIndex, expanded, e
         return { ...current, contexts: { ...current.contexts, [contextKey]: { status: "idle" } } };
       });
     };
-  }, [cardId, evidenceIndex, expanded, quote, section, sourceTitle, status?.status === "idle" ? status.attempt : undefined, storedExtract, sentenceIndex, workspaceId]);
+  }, [cardId, evidenceIndex, expanded, quote, section, source, status?.status === "idle" ? status.attempt : undefined, sentenceIndex, workspaceId]);
   return null;
 }
 
@@ -543,12 +548,12 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
   function spotlightPanel(sentenceIndex: number, groups: typeof spotlightModel.groups[number], id: string) {
     const isOpen = spotlight?.sentenceIndex === sentenceIndex;
     return (
-      <span className="source-spotlight-panel" id={id} role="region" aria-label="Wikipedia source spotlight" hidden={!isOpen} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeSpotlight(); } }}>
+      <span className="source-spotlight-panel" id={id} role="region" aria-label="Source spotlight" hidden={!isOpen} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeSpotlight(); } }}>
         {isOpen && <>
           <span className="source-spotlight-heading"><strong>Source spotlight</strong><button type="button" className="source-spotlight-close" onClick={closeSpotlight} aria-label="Close source spotlight">Close</button></span>
           {groups.map((group) => (
             <span className="source-spotlight-group" key={group.sourceIndex}>
-              <span className="source-spotlight-source"><strong>{group.source.title}</strong><a href={canonicalWikipediaUrl(group.source)} target="_blank" rel="noreferrer" aria-label={`Open ${group.source.title} on Wikipedia`}><Icon name="external" size={12} /></a></span>
+              <span className="source-spotlight-source"><strong>{group.source.title}</strong><a href={canonicalWikipediaUrl(group.source)} target="_blank" rel="noreferrer" aria-label={`Open ${group.source.title} on ${sourceSite(group.source).name}`}><Icon name="external" size={12} /></a></span>
               {group.evidence.map((evidence) => {
                 const contextKey = sourceSpotlightContextKey(evidence.index);
                 const context = spotlight.contexts[contextKey];
@@ -556,7 +561,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
                 const quote = evidence.quote;
                 const highlight = longestSharedPhraseRange(quote, spotlightModel.mapped ? spotlightModel.sentences[sentenceIndex] : "", spotlightModel.mapped ? "" : card.claim ?? "");
                 return <Fragment key={evidence.index}>
-                  <EvidenceContextLoader workspaceId={workspaceId} cardId={card.id} sentenceIndex={sentenceIndex} expanded={expanded} evidenceIndex={evidence.index} sourceTitle={group.source.title} storedExtract={group.source.extract} quote={quote} section={evidence.section} status={context} />
+                  <EvidenceContextLoader workspaceId={workspaceId} cardId={card.id} sentenceIndex={sentenceIndex} expanded={expanded} evidenceIndex={evidence.index} source={group.source} quote={quote} section={evidence.section} status={context} />
                   <span className="source-spotlight-quote-wrap">
                     {evidence.section && <span className="source-spotlight-section">{evidence.section}</span>}
                     <span className="source-spotlight-quote">
@@ -750,7 +755,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
 
         <div className="fact-sources">
           {card.provenance?.provider === "wikipedia"
-            ? <span>Adapted from Wikipedia contributors · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a></span>
+            ? <SourceCredit source={card.sources?.[0]} />
             : <span>Wikipedia sources</span>}
           <div>
             {(card.sources ?? []).slice(0, 3).map((source, sourceIndex) => {
@@ -761,7 +766,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               const active = hasEvidence && spotlight?.sentenceIndex === sentenceIndex;
               return <span className="source-link-controls" key={sourceIndex}>
               {hasEvidence ? <button type="button" className="source-spotlight-link" ref={(element) => { if (element) triggerRefs.current.set(triggerId, element); else triggerRefs.current.delete(triggerId); }} data-source-spotlight-trigger="true" aria-expanded={active} aria-controls={markerId} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => openSpotlight(sentenceIndex, triggerId)}>{source.title}</button> : <span>{source.title}</span>}
-                <a className="source-external-link" href={canonicalWikipediaUrl(source)} target="_blank" rel="noreferrer" aria-label={`Open ${source.title} on Wikipedia`}><Icon name="external" size={12} /></a>
+                <a className="source-external-link" href={canonicalWikipediaUrl(source)} target="_blank" rel="noreferrer" aria-label={`Open ${source.title} on ${sourceSite(source).name}`}><Icon name="external" size={12} /></a>
               </span>;
             })}
           </div>
@@ -769,11 +774,11 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
 
         {card.learnMore && (
           <div className="learning-answer learn-more-answer">
-            <span className="answer-label"><Icon name="sparkles" size={14} /> {card.learnMoreProvider === "wikipedia" ? "More from Wikipedia" : "Learn more"}</span>
+            <span className="answer-label"><Icon name="sparkles" size={14} /> {card.learnMoreProvider === "wikipedia" ? `More from ${sourceSite(card.learnMoreSources?.[0]).name}` : "Learn more"}</span>
             <p>{card.learnMore}</p>
             {Boolean(card.learnMoreSources?.length) && (
               <div className="answer-sources">
-                {card.learnMoreProvider === "wikipedia" && <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">Adapted from Wikipedia contributors · CC BY-SA 4.0</a>}
+                {card.learnMoreProvider === "wikipedia" && <SourceCredit source={card.learnMoreSources![0]} />}
                 {card.learnMoreSources!.slice(0, 3).map((source, index) => (
                   <a href={canonicalWikipediaUrl(source)} key={source.url + "-" + index} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a>
                 ))}
@@ -835,7 +840,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               {card.answerPresentation.fallbackReason && <p className="answer-format-note">{card.answerPresentation.fallbackReason}</p>}
             </> : <p>{card.answer}</p>}
             <div className="answer-sources">{card.answerSources?.map((source) => <a href={source.url} key={source.url} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a>)}</div></div>}
-          {questionLoading && <div className="learning-loading"><span className="loading-dot" /> Gemini is reading the cited Wikipedia pages</div>}
+          {questionLoading && <div className="learning-loading"><span className="loading-dot" /> Gemini is reading the cited pages</div>}
           {questionError && <p className="learning-error">{questionError}</p>}
         </div>
       </div>

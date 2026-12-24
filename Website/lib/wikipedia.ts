@@ -4,7 +4,14 @@ import { approximateCacheBytes } from "./session-cache";
 import { recordProviderSchemaFailure, type ProviderResponseSchema } from "./provider-schema-diagnostics";
 import type { ImageAttribution, WikipediaSource } from "./types";
 
-const WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php";
+/** Wikimedia sites that share one API. */
+const WIKI_APIS = {
+  wikipedia: "https://en.wikipedia.org/w/api.php",
+  simple: "https://simple.wikipedia.org/w/api.php",
+  wikivoyage: "https://en.wikivoyage.org/w/api.php"
+} as const;
+export type WikiSite = keyof typeof WIKI_APIS;
+const WIKIPEDIA_API: string = WIKI_APIS.wikipedia;
 const MAX_CONCURRENT_WIKIPEDIA_REQUESTS = 4;
 const WIKIPEDIA_REQUEST_TIMEOUT_MS = 20_000;
 const MEBIBYTE = 1024 * 1024;
@@ -172,8 +179,8 @@ export class WikipediaBusyError extends Error {
   }
 }
 
-export function wikipediaBusyError() {
-  const remaining = (wikipediaNotBeforeByOrigin.get(new URL(WIKIPEDIA_API).origin) ?? 0) - performance.now();
+export function wikipediaBusyError(site: WikiSite = "wikipedia") {
+  const remaining = (wikipediaNotBeforeByOrigin.get(new URL(WIKI_APIS[site]).origin) ?? 0) - performance.now();
   return remaining > 0 ? new WikipediaBusyError(remaining) : undefined;
 }
 
@@ -393,8 +400,8 @@ export function wikipediaEvidenceLink(url: string, quote?: string) {
   return `${base}#:~:text=${encodeURIComponent(text)}`;
 }
 
-function apiUrl(params: Record<string, string>) {
-  const url = new URL(WIKIPEDIA_API);
+function apiUrl(params: Record<string, string>, site: WikiSite = "wikipedia") {
+  const url = new URL(WIKI_APIS[site]);
   url.searchParams.set("format", "json");
   url.searchParams.set("origin", "*");
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
@@ -569,6 +576,11 @@ const articleParams = {
   pithumbsize: "1000"
 };
 
+/** Other sites only provide text. Their lists of meanings are marked, so none is mistaken for an article. */
+const textParams = {
+  action: "query", prop: "info|extracts|pageprops", inprop: "url", redirects: "1", explaintext: "1", exsectionformat: "wiki", ppprop: "disambiguation"
+};
+
 // For a single feed topic, return the top search result and its article in one trip.
 // Cache the actual article title only. A search phrase is not a verified redirect.
 async function searchFeedArticle(query: string, cache: WikipediaResolutionCache, signal: AbortSignal) {
@@ -587,18 +599,19 @@ async function searchFeedArticle(query: string, cache: WikipediaResolutionCache,
   return [page.title];
 }
 
-async function fetchPages(titles: string[], signal?: AbortSignal, cache?: WikipediaResolutionCache, priority = 0, skipCooldown = false): Promise<WikipediaPage[]> {
+async function fetchPages(titles: string[], signal?: AbortSignal, cache?: WikipediaResolutionCache, priority = 0, skipCooldown = false, site: WikiSite = "wikipedia"): Promise<WikipediaPage[]> {
   if (!titles.length) return [];
   // TextExtracts only returns full articles one at a time. Reuse in-flight page
   // requests within a feed batch so different cards do not fetch the same page.
   const uniqueTitles = Array.from(new Set(titles.map((title) => title.trim()).filter(Boolean)));
+  const keyFor = (name: string) => (site === "wikipedia" ? "" : site + ":") + name.toLocaleLowerCase();
   return (await Promise.all(uniqueTitles.map((title) => {
-    const key = title.toLocaleLowerCase();
+    const key = keyFor(title);
     // A feed can still use a cached page while Wikipedia asks us to pause new requests.
-    if (skipCooldown && wikipediaBusyMessage() && !(cache && cachedRequest(cache.pages, key))) return [];
+    if (skipCooldown && wikipediaBusyError(site) && !(cache && cachedRequest(cache.pages, key))) return [];
     let confirmedMissing = false;
     const load = async (requestSignal: AbortSignal | undefined) => {
-      const payload = await getJson<PageResponse>(apiUrl({ ...articleParams, titles: title }), requestSignal, priority, false);
+      const payload = await getJson<PageResponse>(apiUrl(site === "wikipedia" ? { ...articleParams, titles: title } : { ...textParams, titles: title }, site), requestSignal, priority, false);
       // Cache only the API's explicit missing marker for the verified requested
       // title. Empty, invalid, inaccessible, or failed responses remain retryable.
       if (!payload || payload.error !== undefined) return [];
@@ -613,7 +626,7 @@ async function fetchPages(titles: string[], signal?: AbortSignal, cache?: Wikipe
       const page = pages[0];
       const names = verifiedWikipediaNames(title, payload?.query, page.title!);
       if (!names.includes(title)) return pages;
-      const canonical = cachedRequest(cache.pages, page.title!.toLocaleLowerCase());
+      const canonical = cachedRequest(cache.pages, keyFor(page.title!));
       const original = cache.pages.get(key);
       // Reuse completed content only: awaiting another pending alias could form a cycle.
       const existing = canonical?.value?.length === 1 && canonical.value[0].fullurl === page.fullurl ? canonical : undefined;
@@ -623,7 +636,7 @@ async function fetchPages(titles: string[], signal?: AbortSignal, cache?: Wikipe
       };
       if (entry.expiresAt <= Date.now()) return pages;
       for (const name of names) {
-        const alias = name.toLocaleLowerCase();
+        const alias = keyFor(name);
         cache.pages.delete(alias);
         cache.pages.set(alias, entry);
       }
@@ -765,11 +778,11 @@ export async function resolveWikipediaSources(queries: string[], limit = 3, sign
 }
 
 /** Fetch one exact article title through the shared cache without search or image attribution work. */
-export async function resolveWikipediaArticle(title: string, signal?: AbortSignal, cache = sharedWikipediaResolutionCache, skipCooldown = false): Promise<WikipediaSource | undefined> {
+export async function resolveWikipediaArticle(title: string, signal?: AbortSignal, cache = sharedWikipediaResolutionCache, skipCooldown = false, site: WikiSite = "wikipedia"): Promise<WikipediaSource | undefined> {
   const cleanTitle = title.trim();
   if (!cleanTitle) return undefined;
-  const page = (await fetchPages([cleanTitle], signal, cache, 1, skipCooldown))[0];
-  if (!page?.title || !page.fullurl || !page.extract) return undefined;
+  const page = (await fetchPages([cleanTitle], signal, cache, 1, skipCooldown, site))[0];
+  if (!page?.title || !page.fullurl || !page.extract || site !== "wikipedia" && page.pageprops?.disambiguation !== undefined) return undefined;
   return { title: page.title, url: page.fullurl, canonicalUrl: page.fullurl, extract: page.extract.trim() };
 }
 
@@ -805,7 +818,9 @@ export async function resolveWikipediaImage(source: WikipediaSource, signal?: Ab
   cache ??= sharedWikipediaResolutionCache;
   const key = (source.canonicalUrl ?? source.url ?? source.title).toLocaleLowerCase();
   return sharedCachedRequest(cache.images, key, signal, async (requestSignal) => {
-    const page = (await fetchPages([source.title], requestSignal, cache, 1)).find((candidate) => candidate.title?.toLocaleLowerCase() === source.title.toLocaleLowerCase());
+    // Another website may use a title that Wikipedia redirects, such as "Spartacus (movie)".
+    const elsewhere = !/^https:\/\/en\.wikipedia\.org\//.test(source.canonicalUrl ?? source.url);
+    const page = (await fetchPages([source.title], requestSignal, cache, 1)).find((candidate) => elsewhere || candidate.title?.toLocaleLowerCase() === source.title.toLocaleLowerCase());
     if (!page?.title || !page.fullurl) return undefined;
     return resolveImage({
       title: page.title,
@@ -822,4 +837,27 @@ export async function resolveWikipediaTitle(title: string) {
   const fallbackUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(fallbackTitle.replace(/\s+/g, "_"))}`;
   const result = (await resolveWikipediaSources([fallbackTitle], 1))[0];
   return result ? { title: result.title, url: result.url } : { title: fallbackTitle, url: fallbackUrl };
+}
+
+type HealthTopic = { title: string; url: string; names: string[]; extract: string };
+let healthTopics: Promise<HealthTopic[]> | undefined;
+let readHealthTopics = async (): Promise<unknown> => {
+  if (typeof window === "undefined") return undefined;
+  const base = window.location.pathname.startsWith("/Learned_Media/") ? "/Learned_Media/" : "/";
+  const response = await fetch(new URL(base + "medlineplus.json", window.location.origin));
+  return response.ok ? response.json() : undefined;
+};
+/** A server reads the file from its own disk. */
+export function setHealthTopicReader(reader: typeof readHealthTopics) {
+  readHealthTopics = reader;
+  healthTopics = undefined;
+}
+
+/** MedlinePlus topics that the app carries itself. One small download covers every health card. */
+export function loadHealthTopics(): Promise<HealthTopic[]> {
+  return healthTopics ??= readHealthTopics().then(value => {
+    const articles = (value as { articles?: HealthTopic[] } | undefined)?.articles;
+    if (Array.isArray(articles)) return articles;
+    throw new Error("The MedlinePlus topics could not be loaded.");
+  }).catch(() => { healthTopics = undefined; return []; });
 }

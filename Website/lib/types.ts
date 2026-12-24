@@ -46,11 +46,16 @@ export type TopicNode = {
   custom?: boolean;
 };
 
+/** "all" adds other free websites to Wikipedia. */
+export type CardSources = "all" | "wikipedia";
+
 export type FeedSettings = {
   obscurity: number;
   displayMode: DisplayMode;
   sentenceLength: SentenceLength;
   surpriseMe: boolean;
+  /** Where cards made without Gemini come from. Workspaces saved before this choice use every website. */
+  sources?: CardSources;
 };
 
 /** A completed generation request, retained so readers can repeat its inputs. */
