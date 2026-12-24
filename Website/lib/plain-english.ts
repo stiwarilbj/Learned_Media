@@ -3,122 +3,10 @@
  * instant and needs no model or key. A rule may reword a phrase or leave out an
  * aside. It never adds a claim. Citations keep the original sentence.
  */
-
-const phrases: [RegExp, string][] = [
-  [/\bdue to the fact that\b/gi, "because"],
-  [/\bin order to\b/gi, "to"],
-  [/\bfor the purpose of\b/gi, "for"],
-  [/\bthe majority of the\b/gi, "most of the"],
-  [/\bis geared towards?\b/gi, "aims at"],
-  [/\bvia the use of\b/gi, "using"],
-  [/\bwas instrumental in\b/gi, "played a key role in"],
-  [/\bis comprised of\b/gi, "is made up of"],
-  [/\bconsists primarily of\b/gi, "is mostly made up of"],
-  [/\bhas the ability to\b/gi, "can"],
-  [/\bhave the ability to\b/gi, "can"],
-  [/\bin an effort to\b/gi, "to try to"],
-  [/\bthroughout the entirety of\b/gi, "throughout"],
-  [/\bat the present time\b/gi, "now"],
-  [/\bfor the first time ever\b/gi, "for the first time"],
-  [/\bat that point in time\b/gi, "then"],
-  [/\bprior to\b/gi, "before"],
-  [/\bsubsequent to\b/gi, "after"],
-  [/\bin close proximity to\b/gi, "near"],
-  [/\bin the vicinity of\b/gi, "near"],
-  [/\bin spite of the fact that\b/gi, "although"],
-  [/\bon a daily basis\b/gi, "every day"],
-  [/\ba total of (?=\d)/gi, ""],
-  [/\ba large number of\b/gi, "many"],
-  [/\bat the age of (?=\d)/gi, "at "],
-  [/\bduring the course of\b/gi, "during"],
-  [/\bin the event that\b/gi, "if"],
-  [/\bwith the exception of\b/gi, "except for"],
-  [/\bin excess of (?=\d)/gi, "more than "],
-  [/\bis referred to as\b/gi, "is called"],
-  [/\bare referred to as\b/gi, "are called"],
-  [/\butili[sz]ed\b/gi, "used"],
-  [/\bapproximately\b/gi, "about"],
-  [/\bnumerous\b/gi, "many"],
-  [/\bcommenced\b/gi, "began"],
-  [/\butili[sz]es\b/gi, "uses"],
-  [/\butili[sz]ing\b/gi, "using"],
-  [/\butili[sz]e\b/gi, "use"],
-  [/\bwith the aid of\b/gi, "with help from"],
-  [/\bdespite the fact that\b/gi, "even though"],
-  [/\bas a consequence of\b/gi, "because of"],
-  [/\bas a means of propulsion\b/gi, "for propulsion"],
-  [/\battempted to\b/gi, "tried to"],
-  [/\bcontinues to be\b/gi, "is still"],
-  [/\bin comparison with\b/gi, "compared with"],
-  [/\brelative to the size of\b/gi, "compared with the size of"],
-  [/\bin the absence of\b/gi, "without"],
-  [/\b(?:as a result of|on account of)\b/gi, "because of"],
-  [/\bare dependent on\b/gi, "depend on"],
-  [/\bis dependent on\b/gi, "depends on"],
-  [/\bare able to\b/gi, "can"],
-  [/\bso as to\b/gi, "to"],
-  [/\bthe vast majority of\b/gi, "most of"],
-  [/\b(?:a number of different|a variety of different)\b/gi, "several"],
-  [/\b(?:in the course of|over the course of)\b/gi, "during"],
-  [/\bsubsequently\b/gi, "later"],
-  [/\bare the principal means of\b/gi, "are the main form of"],
-  [/\bis able to\b/gi, "can"],
-  [/\ba very small number of\b/gi, "very few"],
-  [/\ba small number of\b/gi, "a few"],
-  [/\bto transmit power to\b/gi, "to send power to"],
-  [/\ba wide variety of\b/gi, "many different"],
-  [/\bis composed of and built by\b/gi, "is the work of"],
-  [/\bfor feeding, shelter and mating\b/gi, "to find food, shelter and mates"],
-  [/\bcommonly known as\b/gi, "often called"],
-  [/\bin the northern part of\b/gi, "in northern"],
-  [/\bare in operation\b/gi, "operate"],
-  [/\b(is|are|was|were) (?:located|situated) (?=(?:in|on|at|near|along|between|within|off)\b)/gi, "$1 "],
-  [/\bwas established (?=in\b)/gi, "was set up "],
-  [/\bfor a period of (?=\w+ (?:years?|months?|weeks?|days?|hours?|minutes?))/gi, "for "],
-  [/\bin the (?:year|month) (?:of )?(?=\d{4}|[A-Z])/g, "in "],
-  [/\b(?:primarily|predominantly|principally)\b/gi, "mainly"],
-  [/\bfrequently\b/gi, "often"],
-  [/\bowing to\b/gi, "because of"],
-  [/\bwhilst\b/gi, "while"],
-  [/\bwhereas\b/gi, "while"],
-  [/\bamongst\b/gi, "among"],
-  [/\bbased upon\b/gi, "based on"],
-  [/\bcomprises\b/gi, "is made up of"],
-  [/\bcommences\b/gi, "begins"],
-  [/\bperished\b/gi, "died"],
-  [/\bresides in\b/gi, "lives in"],
-  [/\breside in\b/gi, "live in"],
-  [/\bresided in\b/gi, "lived in"],
-  [/\brenowned for\b/gi, "famous for"],
-  [/\b(was|were) unable to\b/gi, "$1n't able to"],
-  [/\b(?:is|are) unable to\b/gi, "can't"],
-  [/\ba considerable (?:number|amount) of\b/gi, "a lot of"],
-  [/\bsufficient (?=to\b)/gi, "enough "],
-  [/\bin conjunction with\b/gi, "together with"],
-  [/\bwith regards? to\b/gi, "about"],
-  [/\b(?:possesses)\b/gi, "has"],
-  [/\bconstitutes (?=(?:about |around |over |nearly |more than |less than )?\d)/gi, "makes up "],
-  [/\bconstitute (?=(?:about |around |over |nearly |more than |less than )?\d)/gi, "make up "],
-  [/\bceased to exist\b/gi, "disappeared"],
-  [/\band\/or\b/gi, "or"],
-  [/\band (?:thus|therefore|hence|consequently)\b/gi, "and so"],
-  [/\bper annum\b/gi, "a year"],
-  [/\bindividuals (?=(?:who|with|in|from|are|were|can|have)\b)/gi, "people "],
-  [/^nevertheless, /i, "still, "],
-  [/^(?:consequently|therefore|thus|hence|accordingly), /i, "so "],
-  [/\ba number of (?=(?:[a-z-]+ ){0,2}[a-z]+s\b)/gi, "several "],
-  [/^however, /i, "but "]
-];
-
-const contractions: [RegExp, string][] = [
-  [/\b(did|does|do|is|are|was|were|has|have|had|could|would|should) not\b(?! only\b)/g, "$1n't"],
-  [/\bcannot\b/g, "can't"],
-  [/^It is (?=\w)/, "It's "],
-  [/^They are (?=\w)/, "They're "]
-];
+import { contractions, phrases } from "./plain-phrases";
 
 const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December";
-const FINITE = "is|are|was|were|has|have|had|can|could|will|would|may|might|must|does|do|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|lives?|uses?|eats?|contains?|provides?|produces?|remains?|appears?|includes?|shows?|makes?|means?|seems?|needs?|allows?|helps?|takes?|gives?|works?|comes?|goes?|becomes?|begins?|occurs?|moves?|grows?|carry|carries|lies|connects?|stands?|covers?|reach|reaches|consists?|depends?|belongs?|exists?|refers?|[a-z]{3,}ed";
+export const FINITE = "is|are|was|were|has|have|had|can|cannot|[a-z]+n't|could|will|would|may|might|must|does|do|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|spent|lives?|uses?|eats?|contains?|provides?|produces?|remains?|appears?|includes?|shows?|makes?|means?|seems?|needs?|allows?|helps?|takes?|gives?|works?|comes?|goes?|becomes?|begins?|occurs?|happens?|moves?|follows?|flows?|passes|travels?|falls?|rises?|sits?|sank|fell|rose|broke|drew|drove|flew|fought|grew|knew|met|paid|sent|set|sold|spoke|stood|taught|thought|told|threw|went|won|grows?|carry|carries|lies|connects?|stands?|covers?|reach|reaches|consists?|depends?|belongs?|exists?|refers?|[a-z]{3,}ed";
 const finite = new RegExp(`\\b(?:${FINITE})\\b`);
 // Splitting or cutting next to these could change who said something or when it applies.
 const conditional = /\b(?:that|if|whether|unless|when|although|though|because|while|since|until|neither|either|both|between|not only|claim\w*|said|says?|stat(?:ed|es)|argu\w+|believ\w+|suggest\w*|according|report\w*|hypothes\w+|thought|alleg\w+|suppos\w+|may|might|would|rumou?r\w*)\b/i;
@@ -126,9 +14,22 @@ const correction = /\b(?:not|n't|never|false\w*|incorrect\w*|wrong\w*|myth|dispr
 const explanation = /^(?:means?|meant|is why|allows?|allowed|enables?|enabled|helps?|helped|lets?|makes?|made|causes?|caused|prevents?|prevented|gives?|gave|led)\b/i;
 const famousDays = /\b(?:11 September|September 11|4 July|July 4|6 June 1944|June 6, 1944|25 December|December 25|1 January|January 1|7 December 1941|December 7, 1941)\b/;
 
-const wordCount = (text: string) => text.split(" ").length;
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const wordCount = (text: string) => text.split(" ").length;
+export const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const hasQuotedText = (text: string) => /["“”‘]/.test(text) || /(?:^| )'[^']+'/.test(text);
+
+/** The same sentence always gets the same wording, but neighbors differ. */
+export const choose = <T,>(seed: string, options: readonly T[]) => options[[...seed].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % options.length];
+const openers = /^(?:The|An?|It|They|He|She|This|That|These|Those|Its|Their|His|Her|In|On|At|By|From|To|With|Of|There|Some|Many|Most|One|Two|Three|After|Before|During|When|While|As|For|Both|All|No|Only|Other|Each|More|Such|Since|Under|Until|Because|If|[A-Z][a-z]+ly) /;
+/** Lowercase a word that was only capitalized because it opened a sentence. Undefined when it may be a name. */
+export function uncapitalize(text: string, paragraph = text): string | undefined {
+  const lower = text.charAt(0).toLowerCase() + text.slice(1);
+  if (lower === text || openers.test(text)) return lower;
+  const [word, next = ""] = text.split(" ");
+  if (/^\p{Lu}/u.test(next)) return text;
+  if (new RegExp(`(?:^|[ (])${word.charAt(0).toLowerCase() + word.slice(1).replace(/[^\p{L}’'-]/gu, "")}(?![\\p{L}-])`, "u").test(paragraph)) return lower;
+  if (new RegExp(`[\\p{Ll},] ${word.replace(/[^\p{L}’'-]/gu, "")}(?![\\p{L}-])`, "u").test(paragraph)) return text;
+}
 
 /** Change only text outside quotation marks. */
 function outsideQuotes(text: string, edit: (part: string, start: boolean) => string) {
@@ -193,44 +94,173 @@ function roundFigures(text: string) {
   });
 }
 
+const units: Record<string, string> = { km: "kilometer", m: "meter", cm: "centimeter", mm: "millimeter", kg: "kilogram", mi: "mile", lb: "pound", ft: "foot" };
+
+/** "5.2 million km2" becomes "5.2 million square kilometers", in the spelling the paragraph uses. */
+function spellUnits(text: string, paragraph: string) {
+  if (!/\d ?(?:(?:[kcm]?m|mi|ft)[23]?|kg|lb|mph|km\/h|[MG]a)\b|illion (?:km|m|mi)2|~\d|\bcirca \d/.test(text)) return text;
+  const british = /metre|colour|centre|harbour/.test(paragraph);
+  const spell = (word: string) => british ? word.replace(/meter$/, "metre") : word;
+  return text.replace(/~(?=\d)|\bcirca (?=\d)/g, "about ")
+    .replace(/(?<![\d,.])(\d{1,3}(?:\.\d+)?) ([MG])a\b(?! ago| \p{Lu})/gu, (_, value: string, size: string) => `${value} ${size === "M" ? "million" : "billion"} years ago`)
+    .replace(/\b(?:In|in) (?=[\d.]+ [mb]illion years ago)/g, "").replace(/\b(\d) ft (\d+) in\b/g, "$1 feet $2 inches")
+    // "The 100 m" is a race and "a 28 m tower" is already easy to read.
+    .replace(/(?<![\d,.$€£])(?<!\b(?:[Aa]n?|[Tt]he) )([$€£]?)(\d[\d,.]*(?: (?:million|billion|thousand))?) ?(km\/h|mph|(?:km|cm|mm|m|mi|ft)[23]?|kg|lb)(?=[.,;:)!?]|$| (?:tall|high|wide|long|deep|thick|across|away|apart|below|above|beneath|under|over|of|in|on|at|from|to|and|or|per|by|between|with|for|than|as|while|but|before|after|during|into|off|out|up|down|along|around|inland|upstream|downstream|upriver|north\w*|south\w*|east\w*|west\w*|is|are|was|were|has|had|each|every|a|an|the|larger|smaller|longer|shorter|higher|lower|taller|deeper|wider|more|less)\b)/g, (whole, currency: string, value: string, unit: string) => {
+      if (currency) return whole;
+      if (unit === "mph" || unit === "km/h") return `${value} ${unit === "mph" ? "miles" : spell("kilometer") + "s"} per hour`;
+      const power = unit.match(/[23]$/)?.[0], word = spell(units[unit.replace(/[23]$/, "")]);
+      return `${value} ${power ? power === "2" ? "square " : "cubic " : ""}${value === "1" ? word : word === "foot" ? "feet" : word + "s"}`;
+    });
+}
+
+const ordinals = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"];
+
+/** Dashes, clipped notes and digits that read like a reference book. */
+function tidyNotation(text: string) {
+  text = text.replace(/\bc(?:a|irca)?\. ?(?=\d)/g, "about ");
+  // Keep "between the 5th and the 15th century" in one style.
+  if (!/\d\d(?:st|nd|rd|th)\b|\d(?:st|nd|rd|th)[–-]\d/.test(text)) text = text.replace(/\b([1-9])(?:st|nd|rd|th)(?=[ -][a-z])/g, (_, digit: string) => ordinals[Number(digit) - 1]);
+  const pieces = text.split(/\s*—\s*|\s+[–-]\s+/);
+  if (pieces.length === 3 && !/[,;]/.test(pieces[1]) && wordCount(pieces[1]) < 12) return `${pieces[0]}, ${pieces[1]}, ${pieces[2]}`;
+  if (pieces.length !== 2 || wordCount(pieces[0]) < 4) return text;
+  return pieces[0] + (wordCount(pieces[1]) > 3 && standsAlone(pieces[1]) ? "; " : ", ") + pieces[1];
+}
+
+const participles: Record<string, string> = { built: "built", written: "wrote", made: "made", held: "held", found: "found", led: "led", shot: "shot", sold: "sold", taken: "took", given: "gave", chosen: "chose", stolen: "stole", drawn: "drew", driven: "drove", broken: "broke", beaten: "beat", overthrown: "overthrew", won: "won", sent: "sent", bought: "bought", brought: "brought", caught: "caught", taught: "taught", struck: "struck" };
+const caused = /^(?:caused|destroyed|damaged|inspired|influenced|killed|defeated|replaced|sparked|triggered|captured|conquered|influenced|banned|funded|rejected|approved)$/;
+const pronouns: Record<string, string> = { he: "him", she: "her", they: "them", it: "it" };
+
+/** "The novel was written by Johanna Spyri." becomes "Johanna Spyri wrote the novel." */
+function makeActive(text: string, paragraph: string) {
+  const name = "(?:\\p{Lu}[\\p{L}’'-]+ ){1,3}(?:(?:de|da|van|von|bin|al) )?\\p{Lu}[\\p{L}’'-]+";
+  const match = text.match(new RegExp(`^((?:The|An?|It|He|She|They|\\p{Lu}[\\p{L}’'-]+)(?: [\\p{L}\\d’'-]+){0,7}?) (?:was|were) ([a-z]{3,}) (?:in (\\d{4}) )?by (${name}|(?:the|an?) [\\p{L}’' -]{3,40}?)(?: in (\\d{4}))?\\.$`, "u"));
+  if (!match) return text;
+  const [, object, participle, early, actor, late] = match;
+  const verb = participles[participle] ?? (/ed$/.test(participle) ? participle : undefined);
+  const named = /^\p{Lu}/u.test(actor);
+  if (!verb || early && late || finite.test(object) || !(named || caused.test(verb)) || /\b(?:who|which|that|and|or)\b/.test(object + " " + actor)
+    || / (?:in|on|at|from|until|after|before|during|with|for|to|as)\b/.test(actor)) return text;
+  const year = early ?? late;
+  const receiver = pronouns[object.toLowerCase()] ?? uncapitalize(object + " ", paragraph)?.trim();
+  if (!receiver) return text;
+  return year && named ? `In ${year}, ${actor} ${verb} ${receiver}.` : `${named ? actor : capitalize(actor)} ${verb} ${receiver}${year ? " in " + year : ""}.`;
+}
+
 const links: Record<string, string> = { however: "But ", but: "But ", yet: "But ", so: "So ", therefore: "So ", thus: "So ", consequently: "So ", hence: "So ", nevertheless: "Still, ", instead: "Instead, ", "for example": "For example, " };
 
 /** Turn one long sentence into two when both halves can stand alone. */
 function splitSentence(text: string): string[] {
-  if (wordCount(text) < 18) return [text];
+  if (wordCount(text) < 18 && !text.includes(";")) return [text];
   const halves = (first: string, link: string, second: string) => {
-    // The second half needs its own subject and verb before any comma. "it is said" only comments on the first half.
-    const clause = second.replace(/^(?:in|by|at|after|before|during|for|from|on|with|next|later|today) [^,]{2,45}, /i, "").split(",")[0];
-    if (wordCount(first) < 5 || wordCount(second) < 5 || !finite.test(clause) || new RegExp(`^(?:${FINITE})\\b`, "i").test(clause)
+    // The second half needs its own subject and verb. "it is said" only comments on the first half.
+    if (wordCount(first) < 4 || wordCount(second) < 4 || !finite.test(first) || !standsAlone(second)
       || /^it (?:is|was) (?:said|believed|thought|claimed)\b|^it (?:seems?|appears?|appeared)\b/i.test(second)) return;
     const opener = links[link.toLowerCase()];
-    return [first + ".", opener ? opener + (/^(?:The|An?|It|They|He|She|This|These|Its|Their|In|There) /.test(second) ? second.charAt(0).toLowerCase() + second.slice(1) : second) : capitalize(second)];
+    return [first + ".", opener ? opener + (uncapitalize(second) ?? second) : capitalize(second)];
   };
   const semicolon = text.match(/^([^;:]+); (?:(however|therefore|thus|consequently|hence|nevertheless|instead|for example|moreover|furthermore|in addition),? )?([^;:]+\.)$/i);
   if (semicolon) return halves(semicolon[1], semicolon[2] ?? "", semicolon[3]) ?? [text];
-  const reason = text.match(/^([^;:]{25,}), which ((?:means?|meant|is why|allows?|allowed|enables?|enabled|helps?|helped|lets?|makes?|made|causes?|caused|prevents?|prevented) [^;:]{12,}\.)$/);
-  if (reason && !conditional.test(reason[1])) return [reason[1] + ".", (/^(?:mean|is why)/.test(reason[2]) ? "That " : "This ") + reason[2]
-    .replace(/^(?:mean|means) (?:that )?/, "means ").replace(/^meant (?:that )?/, "meant ").replace(/^(allow|enable|help|let|make|cause|prevent) /, "$1s ")];
+  const reason = text.match(/^([^;:]{25,}), which ((?:means|meant|is why|allows|allowed|enables|enabled|helps|helped|lets|makes|made|causes|caused|prevents|prevented) [^;:]{12,}\.)$/);
+  if (reason && !conditional.test(reason[1])) return [reason[1] + ".", (/^(?:mean|is why)/.test(reason[2]) ? "That " : "This ") + reason[2].replace(/^(means|meant) that /, "$1 ")];
   const joined = text.match(new RegExp(`^([^;:]+?), (and|but|so|yet) ((?:(?:it|he|she|they|there)|(?:the|its|his|her|their|this|these) (?:[\\w'’-]+ ){0,2}[\\w'’-]+) (?:${FINITE}) [^;:]+\\.)$`));
-  if (joined && !conditional.test(joined[1])) return halves(joined[1], joined[2], joined[3]) ?? [text];
+  // "Taranto, Pearl Harbor, and the Coral Sea" is a list, not two sentences.
+  if (joined && !conditional.test(joined[1]) && (joined[2] !== "and" || !joined[1].includes(",") || standsAlone(joined[1].split(", ").at(-1)!))) return halves(joined[1], joined[2], joined[3]) ?? [text];
   return [text];
 }
 
-/** Returns one sentence, or two when a long one was split. */
+/** What an "-ing" ending says when it becomes a sentence of its own: past, then present. */
+const endings: Record<string, [string, string]> = { making: ["made", "makes"], causing: ["caused", "causes"], leaving: ["left", "leaves"], giving: ["gave", "gives"], forcing: ["forced", "forces"], prompting: ["prompted", "prompts"], triggering: ["triggered", "triggers"], sparking: ["sparked", "sparks"], "leading to": ["led to", "leads to"], "resulting in": ["led to", "leads to"], creating: ["created", "creates"], preventing: ["prevented", "prevents"], turning: ["turned", "turns"], "meaning that": ["meant", "means"], meaning: ["meant", "means"], allowing: ["let", "lets"], enabling: ["let", "lets"], helping: ["helped", "helps"], ending: ["ended", "ends"], raising: ["raised", "raises"], reducing: ["reduced", "reduces"], increasing: ["increased", "increases"] };
+
+const linkingVerb = /^(?:is|are|was|were|has|have|had|can|cannot|[a-z]+n't|could|will|would|may|might|must|does|do|did)$/;
+/** Whether these words have their own subject and verb, so they can stand as a sentence. */
+function standsAlone(text: string) {
+  const words = text.replace(/^(?:in|by|at|after|before|during|for|from|on|with|next|later|today|now|since|under|like|unlike) [^,]{2,45}, /i, "").split(",")[0].replace(/[.!?]$/, "").split(" ");
+  const verb = words.findIndex(word => new RegExp(`^(?:${FINITE})$`).test(word));
+  if (verb < 1 || /^(?:in|on|at|by|with|without|from|to|of|for|as|than|like|not|only|including|such|which|who|whose|where|when|and|or|but|also|often|usually|never|being|[a-z]+ing|[a-z]+ly|followed|based|compared|known|called|named|located|used|made|given|led|given)$/i.test(words[0])) return false;
+  // "species found in caves" has no verb of its own. A linking verb settles it.
+  return linkingVerb.test(words[verb]) || !/ed$|^(?:found|made|built|held|led|left|kept|lost|won|written)$/.test(words[verb]) || words.some(word => linkingVerb.test(word))
+    || verb < 5 && !/^(?:by|in|as|for|from|on|at|with)$/.test(words[verb + 1] ?? "by");
+}
+
+/** Past or present, or neither when the clause mixes them. */
+function tense(clause: string) {
+  const present = /\b(?:is|are|has|have|can|does|do|will|may|contains?|remains?|makes?|takes?|gives?|grows?|begins?|becomes?|covers|carries|carry|eats?|flows?|happens?|occurs?|tends?|exists?)\b/.test(clause);
+  const past = /\b(?:was|were|had|did|became|began|made|took|led|lost|won|gave|grew|ran|held|kept|came|went|saw|found|left|wrote|built|fell|rose|broke|sank|struck|sent|spent|sold)\b/.test(clause) || !present && /[a-z]{3}ed\b/.test(clause);
+  return present === past ? undefined : past ? "past" : "present";
+}
+
+/** Rebuild a sentence around its main point. Every part of the original claim stays. */
+function reshape(text: string, paragraph: string): string[] {
+  // "The first tram, however, failed." and "There are many frogs that sing."
+  text = text.replace(/^([^,;:]{3,60})(?:, however,| however) (?=\w)/, (whole, start: string) => {
+    const rest = uncapitalize(start + " ", paragraph)?.trim();
+    return rest ? `But ${rest}${/^(?:in|on|at|by|as|for|from|with|during|after|before|when|under|since|until|[a-z]+ly) /.test(rest + " ") ? "," : ""} ` : whole;
+  })
+    .replace(/^There (?:are|were) ((?:many|several|some|over|about|around|nearly|at least|two|three|four|five|six|seven|eight|nine|ten|\d)[\w, -]{4,40}?) that (?=[a-z]+ )/, (_, start: string) => capitalize(start) + " ")
+    .replace(/^In addition to ([^,;:]{4,50}), (?=\w)/, "Besides $1, ");
+  const words = wordCount(text);
+
+  // "Although A, B." says that A and B are both true.
+  const contrast = text.match(/^(?:Although|Even though|Though) ([^,;:]+), ([^;:]+\.)$/);
+  if (contrast && standsAlone(contrast[1]) && standsAlone(contrast[2]) && !/^(?:it|he|she|they|its|his|her|their|this|these|not|both|neither)\b/i.test(contrast[1])) {
+    const [, a, b] = contrast;
+    if (words < 17 || wordCount(a) < 5 || wordCount(b) < 5) return [`${capitalize(a)}, but ${b}`];
+    return [capitalize(a) + ".", (/\bstill\b/.test(b) ? "Even so, " : choose(text, ["Even so, ", "Still, "])) + b];
+  }
+  const although = text.match(/^([^;:]{30,}?), (?:although|even though|though) ([^,;:]+(?:, [^;:]+)?\.)$/);
+  if (although && words > 19 && finite.test(although[1]) && standsAlone(although[2]) && !/^(?:As|When|If|Since|While|Because|Whether)\b[^,]*$/.test(although[1]) && wordCount(although[2]) > 4 && !conditional.test(although[1]))
+    return [although[1] + ".", choose(text, ["Still, ", "Even so, "]) + although[2]];
+
+  if (words > 16) {
+    // "This" and "That" stand for everything the first half says.
+    const ending = text.match(new RegExp(`^([^;:]{35,}?),? (?:and )?(?:thus |thereby |therefore |eventually |effectively )?(${Object.keys(endings).join("|")}) ([^;:]{12,}\\.)$`));
+    const when = ending && tense(ending[1]);
+    if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
+      && !/, [^,]*$/.test(ending[1].slice(-12)) && !/(?:,| and) (?:and )?[a-z]+ing |,.*,/.test(ending[3])) {
+      const verb = endings[ending[2]][when === "past" ? 0 : 1];
+      let rest = ending[3];
+      if (/^(?:allowing|enabling)$/.test(ending[2])) {
+        const permitted = rest.match(/^((?:[\w’'-]+ ){1,6}?)to (?=(?!the |an? |its |his |her |their |any|all |other |some |more |most |both |each |every)[a-z]+)/);
+        // "allowing access to clean water" has no verb after "to".
+        if (!permitted || /\b(?:access|entry|travel|transport\w*|passage|exposure|movement|connections?|links?|migration|responses?|adaptations?|changes?|comparisons?|resistance|trade|sales|exports|delivery|approach|return|upgrades?|routes?|ease)\b/.test(permitted[1])) return [ending[1] + ".", `That ${when === "past" ? "allowed" : "allows"} ${rest}`];
+        rest = permitted[1] + rest.slice(permitted[0].length);
+      }
+      // "The rebellion was the bloodiest of the century. It led to ..."
+      const event = /^(?:The )?[^,]{0,40}\b(?:War(?: I+)?|Rebellion|Revolution|Uprising|Battle|Famine|Earthquake|Eruption|Storm|Hurricane|Flood|Plague|Epidemic|Pandemic|Crisis|Disaster|Treaty) (?:was|is) (?:the|an?|one of) [^,]+$/i.test(ending[1]);
+      return [ending[1] + ".", `${event ? "It" : choose(ending[1], ["That", "This"])} ${verb} ${rest}`];
+    }
+    // "... by Joan Cooney, who wanted to teach children." The person opens the next sentence.
+    const person = words > 24 && text.match(/^([^;:]{25,}?\p{Lu}[\p{Ll}’'-]+ (\p{Lu}[\p{Ll}’'-]{2,}[^s\W])), who ([^,;:]{15,}\.)$/u);
+    if (person && !/^(?:University|College|Council|Party|Company|Society|Museum|Empire|Dynasty)$/.test(person[2]) && standsAlone(person[1]) && finite.test(person[3]) && !conditional.test(person[1]) && !/^(?:is|are|was|were) /.test(person[3])
+      && !/^(?:in|with|at) /.test(person[3]) && !/\b(?:and|the) [^ ]+$/.test(person[1])
+      && !person[1].slice(0, -person[2].length).includes(person[2])) return [person[1] + ".", person[2] + " " + person[3]];
+    // "... in the San Salvador Treaty, which created a union." The treaty opens the next sentence.
+    const thing = words > 20 && text.match(/^([^;:]{25,}? (?:the (?:\p{Lu}[\p{L}’'-]+ ){1,4}(Treaty|Agreement|River|Sea|War|Act|Council|Empire|Bridge|Party|Museum|University|Constitution|Canal|Museum|Army|Church|Company|Plan|Revolution|Battle|Dynasty|Kingdom|League|Project|Society|Institute|Tower|Temple|Theatre|Islands?|Valley|Desert)|an? (?:[a-z-]+ )?([a-z-]{3,}))), which ([^,;:]{15,}(?:, [^;:]+)?\.)$/u);
+    if (thing && !explanation.test(thing[4]) && finite.test(thing[4].split(" ").slice(0, 3).join(" ")) && finite.test(thing[1]) && !conditional.test(thing[1]) && !/\b(?:and|or|of an?)\b/.test(thing[1].slice(-32)))
+      return [thing[1] + ".", `The ${(thing[2] ?? thing[3]).toLowerCase()} ${thing[4]}`];
+  }
+  const reason = words > 23 && text.match(/^([^;:]{45,}?),? because (?!of )([^;:]{30,}\.)$/);
+  if (reason && finite.test(reason[1]) && !conditional.test(reason[1]) && !correction.test(reason[1]) && !/\b(?:[a-z]+ly|just|perhaps|part|and|or|but|so|yet|if|not|even|when|while|which|that)$/.test(reason[1])) return [reason[1] + ".", "That's because " + reason[2]];
+  return [text];
+}
+
+const rules = [...phrases, ...contractions];
+// Most sentences need none of these, and one test is quicker than two hundred.
+const anyRule = new RegExp(rules.map(([pattern]) => `(?:${pattern.source})`).join("|"), "i");
+
+/** Returns one sentence, or a few when a long one was split. */
 export function plainSentences(quote: string, paragraph = quote): string[] {
   let text = removeAsides(removeMarkup(quote), removeMarkup(paragraph)).replace(/\s+/g, " ").replace(/\s+([,.!?;:])/g, "$1").trim()
     .replace(/(?<!\.)\.\.$/, ".");
   let sentences = [text];
   // Rules that move or cut whole clauses need a sentence without direct speech or quoted names.
   if (!hasQuotedText(text)) {
-    text = removeMinorDetail(text).replace(/\bto bind (the [\p{L} -]{2,25}) together\b/gu, "to hold $1 together");
-    // Only invert complete passive clauses with an explicit date and named actor.
-    const event = text.match(/^(The [^,;:.]{2,65}) was (discovered|invented|designed|built|founded|published|observed) in (\d{4}) by ((?:\p{Lu}[\p{L}’-]+ ){1,3}(?:[a-z]+ )?\p{Lu}[\p{L}’-]+(?: \p{Lu}[\p{L}’-]+){0,2})\.$/u);
-    if (event) text = `In ${event[3]}, ${event[4]} ${event[2]} the ${event[1].slice(4)}.`;
-    sentences = splitSentence(roundFigures(capitalize(text)));
+    text = removeMinorDetail(tidyNotation(text)).replace(/\bto bind (the [\p{L} -]{2,25}) together\b/gu, "to hold $1 together");
+    text = makeActive(spellUnits(roundFigures(capitalize(text)), paragraph), paragraph);
+    sentences = reshape(text, paragraph).flatMap(splitSentence).flatMap(splitSentence);
   }
   return sentences.map(sentence => outsideQuotes(sentence, (part, start) => {
-    for (const [pattern, replacement] of [...phrases, ...contractions]) {
+    if (anyRule.test(part)) for (const [pattern, replacement] of rules) {
       part = part.replace(pattern, (match: string, ...rest: unknown[]) => {
         const at = rest.find(value => typeof value === "number") as number;
         const capital = /^[A-Z]/.test(match);
@@ -242,5 +272,5 @@ export function plainSentences(quote: string, paragraph = quote): string[] {
       });
     }
     return start ? capitalize(part) : part;
-  }));
+  }).replace(/([^.])\.\.$/, "$1.").replace(/^Still, (?=.*\bstill\b)/, "Even so, ").replace(/(\bbecause of .*)\bbecause of\b/, "$1due to"));
 }
