@@ -80,6 +80,8 @@ export type WikipediaSource = {
   /** The stable article URL, without the evidence text fragment used by the UI link. */
   canonicalUrl?: string;
   extract?: string;
+  /** How closely the passage used from this source matches the card's topic, from 0 to 100. */
+  relevance?: number;
 };
 
 export type ImageAttribution = {

@@ -15,7 +15,8 @@ const date = (value) => typeof value === "string" && Number.isFinite(Date.parse(
 const number = (value) => typeof value === "number" && Number.isFinite(value);
 const optional = (value, check) => value == null || check(value);
 const sourceValid = (value) => object(value) && text(value.title) && text(value.url)
-    && optional(value.canonicalUrl, v => typeof v === "string") && optional(value.extract, v => typeof v === "string");
+    && optional(value.canonicalUrl, v => typeof v === "string") && optional(value.extract, v => typeof v === "string")
+    && optional(value.relevance, number);
 const resolvedAnswerStructures = ["short-explanation", "ordered-steps", "side-by-side-comparison"];
 function answerPresentationValid(value) {
     if (!object(value) || !text(value.directAnswer) || !resolvedAnswerStructures.includes(value.structure)

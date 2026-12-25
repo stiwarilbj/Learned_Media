@@ -1,3 +1,4 @@
+import { evidenceUrl } from "./source-spotlight";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { readLimitedResponseText } from "./bounded-response";
 import { approximateCacheBytes } from "./session-cache";
@@ -388,17 +389,8 @@ function sharedCachedRequest<T>(entries: Map<string, CachedRequest<T>>, key: str
   });
 }
 
-/**
- * Point a citation at the accepted evidence instead of the top of the article.
- * Text fragments are supported by current Safari, Chrome, and WebKit builds;
- * the plain article URL remains the fallback when a quote is unavailable.
- */
-export function wikipediaEvidenceLink(url: string, quote?: string) {
-  const text = quote?.replace(/^\[Section:[^\]]+\]\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 180);
-  if (!text || text.length < 30) return url;
-  const base = url.split("#", 1)[0];
-  return `${base}#:~:text=${encodeURIComponent(text)}`;
-}
+/** Point a citation at the accepted evidence instead of the top of the article. */
+export const wikipediaEvidenceLink = evidenceUrl;
 
 function apiUrl(params: Record<string, string>, site: WikiSite = "wikipedia") {
   const url = new URL(WIKI_APIS[site]);

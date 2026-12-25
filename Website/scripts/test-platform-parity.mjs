@@ -524,7 +524,7 @@ function nativeBatch({topics,article,gemini,sources='wikipedia',saved=()=>{throw
  const novelty={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/fact-novelty.js',import.meta.url),'utf8'),novelty);
  const state={key:gemini?'fixture-'+Math.random():'',geminiStatus:gemini?'saved':'not-configured',modelChecks:[],workspaceId:'w',account:null,cards:[],profile:{},settings:{obscurity:5,sentenceLength:2,displayMode:'text',surpriseMe:false,sources},factMemory:[],rabbitHole:null,started:true};
  const context={state,performance,Set,Map,Promise,Error,Object,Array,Response,DOMException,AbortController,setTimeout,window:{setTimeout,clearTimeout,LEARNED_MEDIA_CARD_WRITER:nativeCardWriterFactory()},requestAnimationFrame(){},generationToken:0,cardRun:null,activeGenerationTask:null,activeGenerationDetourId:null,generationSource:'wikipedia',activeFactBatch:null,selectedFactAngle:'varied',WIKIPEDIA_WAIT_NOTICE_MS:4000,WIKIPEDIA_TIMEOUT_MS:5000,
-  batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,factNovelty:novelty.LEARNED_MEDIA_FACT_NOVELTY,wikipediaEvidenceLink:require('../lib/wikipedia.ts').wikipediaEvidenceLink,selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
+  batchReplay:replay.LEARNED_MEDIA_BATCH_REPLAY,factNovelty:novelty.LEARNED_MEDIA_FACT_NOVELTY,sourceSpotlight:require('../lib/source-spotlight.ts'),selectedCount:()=>topics.length,weightedTopicPaths:limit=>topics.slice(0,limit).map(path=>({path,weight:10,difficulty:5})),
   factAngleOption:()=>({label:'Varied'}),normalizeSentenceLength:Number,completeActiveFactBatch(){context.activeFactBatch=null;},saveState(){},showToast(){},checkNativeTopicDetourProgress(){},
   ALLOWED_GEMINI_MODELS:require('../lib/gemini.ts').ALLOWED_GEMINI_MODELS,factFingerprint:card=>card.id,claimMemoryFingerprint:card=>card.claim,
   render(){frames.push({cards:state.cards.length,loading:state.loading});},
@@ -596,6 +596,17 @@ test('both apps offer the same choice of sources and name the website a card cam
  const {validateSnapshot}=require('../lib/snapshot-validation.ts'),snapshot=sources=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),cards:[],settings:{obscurity:5,displayMode:'text',sentenceLength:3,...(sources?{sources}:{})}});
  for(const sources of [undefined,'all','wikipedia'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));
  assert.equal(validateSnapshot(snapshot('anything'),'state','read'),false);
+});
+test('both apps link to the exact fact and show the same relevance score',()=>{
+ const view=readFileSync(new URL('../components/learned-media/FactCard.tsx',import.meta.url),'utf8');
+ for(const source of [view,native]){assert.ok(source.includes('Relevance score: how closely this article and passage match'));assert.ok(source.includes('source-relevance'));assert.ok(!source.includes('canonicalWikipediaUrl('),'a card link opens the top of the article');}
+ const {sourceRelevance}=nativeCardWriter(),web=require('../lib/relevance.ts').sourceRelevance;
+ for(const [topicPath,title,quote] of [[['Space','Saturn'],'Saturn','Saturn has bright rings.'],[['Space','Saturn'],'Jupiter','Its rings are dark.'],[['Europe','Belgium','Economy'],'Belgium','Belgium has an open economy.']]){
+  const card={topicPath,body:quote,evidence:[{sentence:0,sourceIndex:0,section:'Overview',quote}]},source={title,url:'https://en.wikipedia.org/wiki/A'};
+  assert.equal(sourceRelevance(card,source,0),web(card,source,0));
+ }
+ const {validateSnapshot}=require('../lib/snapshot-validation.ts'),saved=relevance=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),settings:{obscurity:5,displayMode:'text',sentenceLength:3},cards:[{id:'a',title:'Saturn',body:'Saturn has rings.',topicPath:['Space','Saturn'],sources:[{title:'Saturn',url:'https://en.wikipedia.org/wiki/Saturn',relevance}]}]});
+ for(const [score,valid] of [[undefined,true],[88,true],['high',false]])assert.equal(validateSnapshot(saved(score),'state','read'),valid,String(score));
 });
 test('a changed key cancels the open Wikipedia request, and the running batch asks again',async()=>{
  let cancellations=3;

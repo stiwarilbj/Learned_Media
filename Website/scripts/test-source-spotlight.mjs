@@ -219,4 +219,30 @@ test("shared segmentation keeps legacy mapping and passage context independent a
   }
 });
 
+test("source links open at the exact fact on every website, in both apps", () => {
+  for (const native of [false, true]) {
+    const { api } = isolatedSpotlight(native, true), page = "https://en.wikipedia.org/wiki/Little_Ice_Age";
+    const link = (quote, section, url = page) => api.evidenceUrl(url, quote, section);
+    // The first and last words are enough, so a reference mark such as [3] in between does no harm.
+    assert.equal(link("The Yellow River froze for ten weeks that winter, and carts crossed it near the city of Zhengzhou.", "East Asia"),
+      page + "#East_Asia:~:text=The%20Yellow%20River%20froze%20for%20ten%20weeks%20that,it%20near%20the%20city%20of%20Zhengzhou");
+    // A hyphen or a comma inside the words would end the instruction early.
+    assert.equal(link("A well-known painter showed 1,200 skaters."), page + "#:~:text=A%20well%2Dknown%20painter%20showed%201%2C200%20skaters");
+    // A date alone can stand anywhere, so the link looks for the words after it.
+    assert.match(link("In the late 1800s, people grew concerned about logging activity in the area."), /#:~:text=people%20grew%20concerned/);
+    // Only the wikis have a section to fall back on. The introduction has none.
+    assert.doesNotMatch(link("Mars has two small moons named Phobos and Deimos.", "Moons", "https://science.nasa.gov/mars/facts/"), /#Moons/);
+    assert.match(link("Mars has two small moons named Phobos and Deimos.", "Moons", "https://science.nasa.gov/mars/facts/"), /facts\/#:~:text=Mars%20has/);
+    assert.doesNotMatch(link("The river froze for ten weeks that winter.", "Introduction"), /#Introduction/);
+    assert.equal(link("", "East Asia"), page + "#East_Asia");
+    assert.equal(link(undefined, undefined, page + "#Old_place"), page);
+    // A saved card uses its own quotation. "More from Wikipedia" uses the passage saved with the source.
+    const source = { title: "Little Ice Age", url: page, canonicalUrl: page };
+    assert.match(api.sourceLink(source, { quote: "The river froze for ten weeks that winter.", section: "East Asia" }), /#East_Asia:~:text=The%20river%20froze/);
+    assert.match(api.sourceLink({ ...source, extract: "[Section: Europe]\nThe canals of Holland froze almost every winter." }), /#Europe:~:text=The%20canals/);
+    assert.equal(api.sourceLink({ ...source, extract: "The whole article." }), page);
+    assert.equal(api.sourceLink({ ...source, extract: "[Section: A]\nOne part of it is here.\n[Section: B]\nAnother part is there." }), page);
+  }
+});
+
 process.on("exit", () => { Module._extensions[".ts"] = oldTsLoader; });

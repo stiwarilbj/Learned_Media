@@ -1630,6 +1630,7 @@ body { background: var(--page-gradient); }
 .source-spotlight-link:is(:hover, :focus-visible) { text-decoration-line: underline; }
 .source-spotlight-link:is(:hover, :focus-visible) + .source-external-link > :is(svg, .icon) { opacity: 1; }
 .source-external-link { min-width: 16px; min-height: 20px; justify-content: center; }
+.source-relevance { padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted-soft); font-size: 9px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; white-space: nowrap; }
 .fact-content h3 { margin-top: 16px; }
 .key-input-row input { min-height: 50px; }
 @media (max-width: 560px) {

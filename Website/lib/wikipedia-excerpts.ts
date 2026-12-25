@@ -1,6 +1,7 @@
 import type { FactAngle } from "./fact-angle";
 import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fact-quality";
 import { originalArticle, sourceSite } from "./card-sources";
+import { relevanceTo } from "./relevance";
 import type { FactCard, WikipediaSource } from "./types";
 import { contentWords, flowScore, hasVerb, mainVerb, past, polishCard, sentenceInterest, unexplained, type ProseLine } from "./card-prose";
 import { excerptHook, hasClearTitle } from "./excerpt-titles";
@@ -24,7 +25,7 @@ const angles: Record<FactAngle, RegExp> = {
 };
 
 type Line = { text: string; quote: string; dependent: boolean; interest: number; words: string[]; plain: string };
-type Excerpt = { lines: ProseLine[]; section: string; score: number };
+type Excerpt = { lines: ProseLine[]; section: string; score: number; relevance?: number };
 const dependent = /^(?:(?:At first|Initially|Originally),? only (?:one|two|three|some|a few),|An example of (?:such|this|these)\b|(?:A|The) similar\b|The same\b|(?:Some|Others|Many|Most|Several|Few)(?:,| (?:are|were|have|had|also|still|now|can|could|will|would|do|did|may|might)) |And|Or|Yet|Besides|Meanwhile|Eventually|Soon|Next|Alternatively|Conversely|For instance|In particular|Particularly|Specifically|In turn|In other words|In fact|Overall|Finally|Lastly|Subsequently|Ultimately|Again|Otherwise|Similar|Others?|Second|Third|Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|At (?:the|that|this) (?:time|point|moment)|Together,|Within (?:\w+ )?(?:hours|days|weeks|months|years)|After another|During the (?:trip|visit|war|battle|attack|meeting|fight|campaign|night),|In (?:answer|response|return|reply|one (?:event|case|example|instance))|One (?:leads|goes|is|was|has|had|can|reason|problem|result|example|such)\b|If (?:so|true|correct|that|this|it|he|she|they)\b|\S+(?: \S+){0,3} (?:did|does|do|was|were|is|are|had|has|have), too\b|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
 /** "In parts of the region, they ..." and "Scholars argue that it ..." name nobody. */
 const unnamed = /^(?!It\b)(?:[\p{Lu}][\p{L}.’'-]*|(?:Most |Many |Some )?[a-z]+s) (?:[\p{Lu}][\p{L}.’'-]* ){0,3}(?:(?:also|often|usually|still|[a-z]+ly) )?(?!(?:as|if|for|that|when|because)\b)[a-z]+ (?:it|them|this|these)\b|^[^,]{3,40}, (?:that|this) (?:was|is|had|has|made|meant)\b|^(?:More|Most|Less|Equally|Also) [a-z]+ (?:was|were|is|are)\b|, (?:he|she|they|it) (?:said|says|noted|added|argued|wrote|explained|believed|thought|reasoned|claimed|told [^,]+),|^Because of [^,]*\b(?:they|it|he|she)\b|(?:^| )(?:go|live|work|moved|went|arrived|stayed|settled|lived|worked) there\.$|^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:First|Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b|^The (?:last|first|second|third|fourth|others?|same|two|three|largest|smallest|biggest|rest|remainder) (?:is|are|was|were|can|could|has|had|have|may|will|would)\b|^(?:The|An?|Little|Few|Much|No|Some|Many|Most|Several|All|Evidence|Traces|Details|Part|One|Two|Three|Other) (?:(?!(?:is|are|was|were|has|had|have|can|may|would|could|will|[a-z]+ed)\b)[a-z-]+ ){0,3}(?:of|about|to|for|from|by|behind|against) (?:their|his|her|its|them|him|it|these|this|those)\b/u;
@@ -146,13 +147,13 @@ function fullName(text: string, article: string, title: string, known: Map<strin
 }
 
 /** Passages of neighboring sentences, best first: on the topic, interesting, and pleasant to read as a whole. */
-export function excerptChoices(source: WikipediaSource, topic: string, count: number, difficulty: number, angle: FactAngle, exclude: string[] = []) {
+export function excerptChoices(source: WikipediaSource, topic: string, count: number, difficulty: number, angle: FactAngle, exclude: string[] = [], path: readonly string[] = [topic]) {
   if (!source.extract || /may (?:also )?refer to:/i.test(source.extract.slice(0, 250))) return [];
   // Redirects may use a different last name or spelling than the text of the article.
   const focus = normalizedText(topic).split(" ").filter(word => word.length > 3 && !/^(?:with|that|from|into|their|about|history)$/.test(word));
   const subject = normalizedText(source.title).split(" ").filter(word => word.length > 3);
   const sizes: readonly number[] = SENTENCE_LENGTH_OPTIONS.filter(size => size <= count);
-  const choices: Excerpt[] = [], names = new Map<string, string>();
+  const choices: Excerpt[] = [], names = new Map<string, string>(), closeness = relevanceTo(path, source);
   const spoken = sourceSite(source).id === "medlineplus" ? advice : toReader;
   // Plain text drops the raised digits of powers, so "10⁸" arrives as "108". Once an article has written one, no such number is safe.
   const powers = /[×x]\s?10[−–-]?\d/.test(source.extract);
@@ -185,6 +186,7 @@ export function excerptChoices(source: WikipediaSource, topic: string, count: nu
           const sentences = lines.map(line => line.text), body = sentences.join(" ");
           const terms = new Set([sectionWords, ...picked.map(index => run[index].plain)].join(" ").split(" "));
           const relevance = Math.max(focus.filter(term => terms.has(term)).length, exclude.length ? 0 : subject.filter(term => terms.has(term)).length);
+          const match = closeness(section, lines.flatMap(line => line.quotes));
           const interests = picked.map(index => run[index].interest);
           // One dull sentence is enough to spoil a card.
           const interest = interests.reduce((sum, value) => sum + value, 0) / picked.length * .7 + Math.min(...interests) * .3;
@@ -197,12 +199,12 @@ export function excerptChoices(source: WikipediaSource, topic: string, count: nu
           const close = run[picked.at(-1)!].interest * .25 - (/\b(?:is|are) (?:also )?(?:known|called|named|listed)\b/.test(sentences.at(-1)!) ? 1 : 0);
           const years = new Set(body.match(/\b(?:1\d{3}|20\d\d)\b/g) ?? []).size;
           const harsh = graphic.test(body) && !graphic.test(source.title) ? 8 : 0;
-          const score = Math.min(1, relevance) * 2.5 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
+          const score = Math.min(1, relevance) * 2.5 - Math.max(0, 72 - match) / 3 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
             + (angles[angle].test(body) ? angle === "varied" ? 1 : 6 : 0) - harsh - Math.max(0, years - 1) * 1.2
             - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4) - (count - lines.length) * (count > 4 ? 6 : 10)
             // One sentence leaves nothing for a title to add, so it waits until the rest is used up.
             - (lines.length === 1 && count > 2 ? 25 : 0);
-          choices.push({ lines, section, score });
+          choices.push({ lines, section, score, relevance: match });
         }
       }
     }
@@ -220,7 +222,8 @@ export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { p
     hook: excerptHook(section, sentences, source.title, source.extract), title: source.title, body: sentences.join(" "), sentences,
     sentenceCount: sentences.length as FactCard["sentenceCount"], claim: sentences[0], topicPath: [...slot.path],
     evidence: lines.flatMap(({quotes}, sentence) => quotes.map(quote => ({sentence, quote, section, sourceIndex: 0}))),
-    sources: [{...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quotes[0]),
+    sources: [{...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quotes[0], section),
+      relevance: excerpt.relevance ?? relevanceTo(slot.path, source)(section, lines.flatMap(line => line.quotes)),
       extract: "[Section: " + section + "]\n" + [...new Set(lines.flatMap(line => line.quotes))].join(" ")}],
     difficulty: slot.target, obscurity: slot.target,
     accent: (["blue", "lilac", "mint", "sand", "coral"] as const)[slot.index % 5],
@@ -232,7 +235,7 @@ export async function moreFromWikipedia(card: FactCard, signal: AbortSignal) {
   const source = card.sources[0] && await originalArticle(card.sources[0], signal, true);
   if (!source) throw new Error(wikipediaBusyMessage() ?? "The source article is unavailable. Try again later.");
   const [excerpt] = excerptChoices(source, card.evidence?.[0]?.section || card.title, 3, card.difficulty, "varied",
-    [card.body, ...(card.evidence ?? []).map(item => item.quote)]);
+    [card.body, ...(card.evidence ?? []).map(item => item.quote)], card.topicPath);
   if (!excerpt) throw new Error("There’s no other clear passage here. Open the source to read the full article.");
   const extra = excerptCard(source, excerpt, {path: card.topicPath, target: card.difficulty, index: 0});
   return { answer: extra.body, citations: extra.sources };

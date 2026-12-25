@@ -1858,7 +1858,9 @@ test("keyless cards use edited neighboring sentences with original, clickable ev
   assert.equal(card.provenance.provider,"wikipedia");
   assert.deepEqual(card.sentences, ["The station is in the valley near a river.", "Scientists used a small raft to measure the current.", "About 30 people helped with the survey."]);
   assert.equal(card.evidence[0].quote,original);
-  assert.ok(card.sources[0].url.includes("#:~:text="));
+  // The link opens at the fact itself, or at its section if the page has changed.
+  assert.match(card.sources[0].url, /#Fieldwork:~:text=\S/);
+  assert.ok(card.sources[0].relevance >= 0 && card.sources[0].relevance <= 100);
   assert.ok(card.evidence.every((e,i)=>e.sentence === i && e.section === "Fieldwork" && articleText.includes(e.quote)));
 });
 
@@ -2211,7 +2213,7 @@ test("titles come from the fact and never promise something else", () => {
   assert.equal(hook(["Bhutan was the first nation in the world to ban tobacco."]),"The first nation in the world to ban tobacco");
   assert.equal(hook(["Because sea ice is less dense than water, it floats on the ocean's surface."],"Sea ice","Ocean"),"Why sea ice floats on the ocean's surface");
   assert.equal(hook(["He worked with Simmons to design a custom electronic drum kit."],"History","Def Leppard"),"A custom electronic drum kit");
-  assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed");
+  assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed, people ate seeds and fodder");
   // A title may not claim more than the sentence does.
   for (const [body,wrong] of [["The temple is probably the oldest wooden building in Japan.",/^(?!.*probably).*oldest/i],["The island was the largest island in the world before the flood.",/^(?!.*before the flood).*largest/i],
     ["In 1950, the tower was the tallest building in the whole country.",/tallest/i],["It is said that the town was the first place in the world to use stamps.",/first/i],
@@ -2733,7 +2735,7 @@ test("titles name what happened instead of announcing the topic", () => {
   assert.equal(hook(["Thompson was the fourth prime minister of Canada, serving from 1892 until his death in 1894."]), "The fourth prime minister of Canada");
   assert.equal(hook(["The team Alinghi trains there.","They were the first European team to win the America's Cup in 2003."]), "The first European team to win the America's Cup");
   assert.equal(hook(["Laundry Service came out in 2001 and sold well."], "Shakira", "2001–2004: Laundry Service and English transition"), "Laundry Service came out in 2001");
-  assert.equal(hook(["Around 11.6 million people live in Belgium.","It's a founding member of the European Union and is home to its headquarters."], "Belgium"), "A founding member of the European Union");
+  assert.equal(hook(["Around 11.6 million people live in Belgium.","It's a founding member of the European Union and is home to its headquarters."], "Belgium"), "Around 11.6 million people live in Belgium");
   // Majer was the follower, not Schopenhauer.
   assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /^(?!Majer was ).*follower/);
   assert.doesNotMatch(hook(["Newborn babies sleep about 18 hours per day.","At 1 year, a baby sleeps for about 14 hours."], "Sleep"), /^A baby sleeps$/);
@@ -2770,16 +2772,54 @@ test("a full claim from the passage replaces a title that says too little", () =
   assert.doesNotMatch(hook(["The lake lies in the north.", "It is the largest lake in the country (by volume)."], "Lake Tana"), /in the country$/);
   assert.equal(hook(["The end came slowly.", "Tuberculosis (TB) kills more people than any other infection."], "Medicine", "Illness"), "Tuberculosis kills more people than any other infection");
   assert.doesNotMatch(hook(["Writing for Rolling Stone, Peter Travers praised the cast.", "That gave it 3 stars."], "Wind River (film)"), /Writing for/);
+  // A short phrase gives way to a whole sentence, named in full, and to a question when the passage opens with a definition.
+  assert.equal(hook(["There was a first exile.", "From Lyon, Anselm wrote to Urban and asked to resign."], "Anselm of Canterbury", "First exile"), "From Lyon, Anselm wrote to Urban and asked to resign");
+  assert.equal(hook(["Corn flakes were invented in 1894 when John Harvey Kellogg left some dough out.", "He then rolled it into thin flakes."], "Serendipity", "Inventions"), "Corn flakes were invented in 1894");
+  assert.equal(hook(["One kind is Trappist beer.", "There are only 14 breweries that are allowed to brew Trappist beer."], "Belgium", "Cuisine"), "Only 14 breweries are allowed to brew Trappist beer");
+  assert.equal(hook(["Lag strategy refers to adding capacity only after the organization is running at full capacity, which happens because demand for its goods keeps rising."], "Capacity planning", "Strategies"), "What is lag strategy?");
+  const film = "A Quiet Place is a 2018 American horror film directed by John Krasinski. ", filmHook = (sentences, section = "Filming") => excerptHook(section, sentences, "A Quiet Place", film + sentences.join(" "));
+  assert.equal(filmHook(["The film was shot in 36 days.", "It took place in two counties."]), "A Quiet Place was shot in 36 days");
+  assert.doesNotMatch(filmHook(["Krasinski made a second film later on.", "The film was shot in 36 days."]), /A Quiet Place was/);
+  assert.equal(excerptHook("Introduction", ["Grover Cleveland was an American politician."], "Grover Cleveland", "Grover Cleveland (March 18, 1837 – June 24, 1908) was an American politician. He was the 22nd president. He served two terms."), "Who was Grover Cleveland?");
+  assert.doesNotMatch(excerptHook("Film", ["Wolf Totem is a 2015 Chinese-language film based on the novel."], "Wolf Totem", "Wolf Totem is a novel. He wrote it while he was away. He said that he liked it. He won."), /^Who/);
+  // Leaving out part of a list, a year or the end of a sentence may not change what is claimed.
+  for (const [sentence, wrong, title] of [
+    ["Transportation is by road, air, rail and water.", /by road$/, "Philippines"], ["Burr was re-elected with 55% of the vote in 2010.", /vote$/, "2016 United States Senate elections"],
+    ["The book was written after Munsch lost two children.", /written$/, "Love You Forever"], ["The film Blood Road was mainly shot and produced in Laos.", /shot$/, "Laos"],
+    ["Kabir was born in 1398, in Varanasi.", /born$/, "Kabir"], ["Lord Curzon ultimately decided that it didn't.", /didn['’]t$/, "Mandate for Palestine"],
+    ["Mineral exploration includes the use of geologic, geophysical, and geochemical tools.", /geologic$/, "Exploration"],
+  ]) assert.doesNotMatch(hook(["Little is known.", sentence], title, "Overview"), wrong, sentence);
   assert.doesNotMatch(hook(["WALL-E watches a film.", "On what is presumed to be an old Betamax tape."], "Betamax"), /^On what/);
   // The card maker can tell a real title from the topic's name, a bare heading or half a phrase.
-  for (const weak of ["Exploration", "Exploration: Modes", "Ideal conditions", "The start of the story", "The climate of Peru"]) assert.equal(hasClearTitle(weak, "Exploration", "Modes"), false, weak);
-  for (const clear of ["What is tephra?", "Esen later unified the Mongol tribes", "Over 3,000 species of fungi", "The highest mountain on Earth"]) assert.equal(hasClearTitle(clear, "Exploration", "Modes"), true, clear);
+  for (const weak of ["Exploration", "Exploration: Modes", "Ideal conditions", "The start of the story", "The climate of Peru", "Over 3,000 species of fungi", "The highest mountain on Earth", "The first nation in the world to ban tobacco"]) assert.equal(hasClearTitle(weak, "Exploration", "Modes"), false, weak);
+  for (const clear of ["What is tephra?", "Esen later unified the Mongol tribes", "Mount Everest is the highest mountain on Earth", "Camels survive in hot deserts by storing water", "Scholars typically distinguish empires from nation-states"]) assert.equal(hasClearTitle(clear, "Exploration", "Modes"), true, clear);
+});
+
+test("a phrase gives way to a full claim, and the claim keeps every word it needs", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (title, heading, ...lines) => excerptHook(heading, lines, title, lines.join(" "));
+  assert.equal(hook("Maldives", "Introduction", "The Maldives is the smallest country in Asia by land.", "Its land area is only 298 square kilometres."), "The Maldives is the smallest country in Asia by land");
+  // "It" doesn't stand for Bhutan here.
+  assert.equal(hook("Bhutan", "Culture", "Bhutan was the first nation in the world to ban tobacco.", "It was illegal to smoke in public."), "Bhutan was the first nation in the world to ban tobacco");
+  assert.doesNotMatch(hook("Porto", "Bridges", "The bridge crosses the river at Porto.", "It took nine years to build the arches."), /Porto took/);
+  // It was not the first Hollywood film to be written.
+  assert.doesNotMatch(hook("Platoon (movie)", "Introduction", "Platoon was the first Hollywood movie to be written and directed by a veteran of the Vietnam War."), /to be written$/);
+  assert.doesNotMatch(hook("Eocene", "Introduction", "The Eocene is not only known for containing the warmest period during the Cenozoic.", "It also marked the decline into an icehouse climate."), /not only/);
+  assert.doesNotMatch(hook("Hanoi", "Food", "More than 1,000 stores in Hanoi were found to be selling both meats.", "Residents welcomed the decision online."), /both meats/);
+  assert.doesNotMatch(hook("Polynesia", "History", "The islands developed into several kingdoms.", "Some, like the Tu'i Tonga Empire, came to dominate nearby island groups."), /^Some,/);
+  assert.match(hook("DNA", "Damage", "A double strand break is the most serious kind of damage.", "High energy waves like x-rays can cut one or both strands of DNA."), /strands of DNA$|kind of damage$/);
+});
+
+test("\"viewed as a result of\" keeps its meaning in plain English", () => {
+  const {plainSentences} = require("../lib/plain-english.ts");
+  assert.match(plainSentences("Migration can be viewed as a result of risk aversion.").join(" "), /viewed as a result of risk aversion/);
+  assert.match(plainSentences("The town shrank as a result of the flood.").join(" "), /shrank because of the flood/);
 });
 
 test("a passage with a clear title goes ahead of a close one without", async () => {
   const {hasClearTitle, excerptChoices, excerptHook} = require("../lib/wikipedia-excerpts.ts");
-  const articleText = "Little is written here.\n\n== Modes ==\nExploration usually follows a sequence, in which four stages can be identified by careful observers. The first phase is search, in which the subject moves around to contact relevant stimuli, to which the subject then pays attention for a while. Attention is then paid to many small details of the place."
-    + "\n\n== Results ==\nDutch crews mapped the coast of the island in 1644. They named several bays after their ships. The maps were later copied by other sailors.";
+  const articleText = "Little is written here.\n\n== Modes ==\nExploration usually follows a sequence, in which four stages can be identified by careful observers unless the subject is disturbed. The first phase is search, in which the subject moves around to contact relevant stimuli, to which the subject then pays attention for a while. Attention is then paid to many small details of the place."
+    + "\n\n== Results ==\nDutch crews mapped the coast of the island in 1644. They named several bays after their ships.";
   installNetworkMock({articleText});
   const {card: first} = await generateFeedFact(cardArgs("clear-title", {apiKey: ""}));
   assert.equal(first.evidence[0].section, "Results");
@@ -2790,6 +2830,44 @@ test("a passage with a clear title goes ahead of a close one without", async () 
   assert.equal(hasClearTitle(excerptHook(best.section, best.lines.map(line => line.text), "Exploration", articleText), "Exploration", "Modes"), false);
   const {card: second} = await generateFeedFact(cardArgs("clear-title", {apiKey: "", avoid: [rememberFact(first)]}));
   assert.equal(second.evidence[0].section, "Modes");
+});
+
+test("relevance scores follow how well the article and passage match the topic", () => {
+  const {relevanceTo, sourceRelevance} = require("../lib/relevance.ts");
+  const score = (path, title, section, sentences, extract) => relevanceTo(path, {title, extract})(section, sentences);
+  const space = ["Space", "Saturn"];
+  const best = score(space, "Saturn", "Rings", ["Saturn has bright rings.", "They are mostly ice."]);
+  const silent = score(space, "Saturn", "Moons", ["Titan has a thick atmosphere.", "Methane falls there as rain."]);
+  const near = score(space, "Moons of Saturn", "Titan", ["Titan is the largest moon of Saturn."]);
+  const far = score(space, "Jupiter", "Rings", ["Its rings are thin and dark."]);
+  assert.equal(best, 100);
+  assert.ok(best > silent && silent > 70 && near > 80 && near < best && far < 10, JSON.stringify({best, silent, near, far}));
+  // Another name for the same thing counts, and so does another form of the word. A word that only looks alike doesn't.
+  assert.ok(score(["Heart Attack"], "Myocardial infarction", "Introduction", ["A heart attack damages the muscle."], "A myocardial infarction (MI), commonly known as a heart attack, damages the heart muscle.") >= 85);
+  assert.ok(score(["Homo Sapiens"], "Human", "Diet", ["Humans eat many foods."], "Humans (Homo sapiens) are the most common primates.") >= 50);
+  assert.ok(score(["Volcanoes"], "Volcano", "Introduction", ["A volcanic eruption can last years."]) >= 95);
+  assert.ok(score(["Planet"], "Plant", "Introduction", ["A plant needs light."]) < 10);
+  // For a part of a bigger subject, the passage has to be about that part.
+  const economy = ["Geography", "Europe", "Belgium", "Economy"];
+  assert.ok(score(economy, "Belgium", "Economy", ["Belgium has an open economy."]) > score(economy, "Belgium", "Cuisine", ["Belgium is known for its waffles."]) + 25);
+  const title = ["Sports", "Houston Astros", "2017 Championship"];
+  assert.ok(score(title, "Houston Astros", "2015–2019: Return to success", ["The team won 101 games."]) > score(title, "Houston Astros", "2010–2014: Last years in the NL", ["The team lost 111 games."]));
+  const korea = ["World History", "East Asia", "Ancient Korea"];
+  assert.ok(score(korea, "History of Korea", "Goguryeo", ["Korea had three kingdoms."]) > score(korea, "History of Korea", "Division", ["Soviet forces entered Korea in 1945."]) + 20);
+  // A saved score is kept. A card from before scores existed gets one from the quotations it kept.
+  const card = {topicPath: space, body: "Rings.", evidence: [{sentence: 0, sourceIndex: 0, section: "Rings", quote: "Saturn has bright rings."}]};
+  assert.equal(sourceRelevance(card, {title: "Saturn", url: "u", relevance: 41}, 0), 41);
+  assert.equal(sourceRelevance(card, {title: "Saturn", url: "u"}, 0), 100);
+  assert.ok(sourceRelevance(card, {title: "Jupiter", url: "u", extract: "[Section: Rings]\nIts rings are dark."}) < 10);
+});
+
+test("a passage on the topic goes ahead of a livelier one that isn't", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "The Houston Astros are a baseball team.\n\n== 1965–1970: The Great Indoors ==\nThe team moved into the first domed stadium in the world in 1965. Players lost the ball against the bright glass roof during day games. Workers painted the panels, and then all of the grass died."
+    + "\n\n== 2015–2019: First title ==\nThe team won 101 games during the regular season. George Springer hit five home runs in the final series. The city held a parade a few days later.";
+  const path = ["Entertainment", "Sports", "Baseball", "Major League Baseball", "Houston Astros", "2017 Championship"];
+  const [best] = excerptChoices({title: "Houston Astros", url: "u", canonicalUrl: "u", extract}, path.at(-1), 3, 5, "varied", [], path);
+  assert.match(best.section, /^2015–2019/);
 });
 
 test("passages of one sentence wait until fuller ones are used", () => {

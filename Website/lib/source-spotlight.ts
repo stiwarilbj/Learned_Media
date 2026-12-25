@@ -247,6 +247,48 @@ export function sourceSpotlightContextKey(evidenceIndex: number) {
   return `evidence-${evidenceIndex}`;
 }
 
+/** The parts of a quotation between punctuation marks. Pages put reference marks such as [3] after punctuation, so no part contains one. */
+function plainRuns(quote: string) {
+  return quote.split(/[.,;:!?]+(?=\s|$)|[()[\]{}<>"“”„«»…—|=]|\s[–-]\s/).map(run => run.trim().split(/\s+/).filter(Boolean)).filter(words => words.length);
+}
+
+/**
+ * The words a browser should look for on the page. A few words from the start and the end of the quotation are enough,
+ * and unlike the whole text they still match when the page has reference marks in between.
+ */
+function textDirective(quote: string) {
+  const runs = plainRuns(quote);
+  if (runs.reduce((total, words) => total + words.length, 0) < 4) return "";
+  // "In the late 1800s" can stand anywhere in an article, so a longer part marks the place if there is one.
+  let at = runs.findIndex(words => words.length >= 6);
+  if (at < 0) at = runs.reduce((best, words, index) => words.length > runs[best].length ? index : best, 0);
+  if (runs[at].length < 3) return "";
+  const encode = (words: string[]) => encodeURIComponent(words.join(" ")).replace(/-/g, "%2D");
+  const start = runs[at].slice(0, 8), rest = runs[at].slice(8);
+  const last = runs.slice(at + 1).findLast(words => words.length >= 3) ?? (rest.length >= 3 ? rest : undefined);
+  if (last) return `${encode(start)},${encode(last.slice(-6))}`;
+  return encode(runs[at].slice(0, 10));
+}
+
+/** An article address that opens at the sentence behind a fact. If the page no longer has those words, it opens at the section. */
+export function evidenceUrl(url: string, quote?: string, section?: string) {
+  const base = url.split("#", 1)[0];
+  const heading = (section ?? quote?.match(/^\[Section:\s*([^\]]+)\]/i)?.[1] ?? "").trim();
+  const words = textDirective((quote ?? "").replace(/^\[Section:[^\]]+\]\s*/i, "").replace(/\s+/g, " ").trim());
+  // Only the wikis name their sections in the address.
+  const anchor = heading && !/^Introduction$/i.test(heading) && /^https:\/\/[a-z-]+\.(?:m\.)?(?:wikipedia|wikivoyage)\.org\//.test(base) ? encodeURIComponent(heading.replace(/\s+/g, "_")) : "";
+  return anchor || words ? `${base}#${anchor}${words ? `:~:text=${words}` : ""}` : base;
+}
+
+/** Where a source link goes: the exact sentence if the card has one, or else the place saved with the source. */
+export function sourceLink(source: WikipediaSource, evidence?: { quote: string; section?: string }) {
+  const base = canonicalWikipediaUrl(source);
+  if (evidence?.quote) return evidenceUrl(base, evidence.quote, evidence.section);
+  // "More from Wikipedia" saves its passage with the source.
+  if (source.extract?.startsWith("[Section:") && source.extract.lastIndexOf("[Section:") === 0 && source.extract.length < 2500) return evidenceUrl(base, source.extract.split("\n").slice(0, 2).join(" "));
+  return source.url.includes(":~:text=") ? source.url : base;
+}
+
 export function canonicalWikipediaUrl(source: WikipediaSource) {
   return (source.canonicalUrl ?? source.url).split("#", 1)[0];
 }
