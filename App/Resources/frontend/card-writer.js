@@ -3920,6 +3920,10 @@ const cutShort = /(?<!\b(?:hepatitis|vitamin|plan|type|group|influenza|class|gra
 const clean = (text) => (0, plain_english_1.capitalize)(text.trim().replace(/[.,;:]+$/, "").replace(/(?<! comes) (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also|often|soon|later|still|never|always)$/, ""));
 /** Words that make a claim less than certain, or less than general. A title may not drop them. */
 const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
+/** "Water is safe to drink, providing it has been boiled" is false without its end, so a title never drops words like these. */
+const condition = /\b(?:(?:but|and|or|is|are|was|were) only|only (?:if|when|for|in|on|at|after|with|by|to|as|from|true)|if|unless|until|except\w*|exclud\w+|barring|provid(?:ed|ing) (?:that|it|they|you|he|she|the|there|a|an)|assuming|depend\w*|pending|notwithstanding|without|no|not|never|cannot|must|should|needs?|as long as|so long as|subject to|given|otherwise|however|rather|instead)\b|n't\b/i;
+/** What a sentence says beyond the part used as a title. */
+const dropped = (sentence, title) => sentence.replace(title, "");
 const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
 /** "The smallest yet the most populous", "one of the fastest growing in the world" and "the largest economy in the region" leave out what they are about. */
 const vague = /\b(?:also|still|however|but|yet|then|thus|too|again|now|today|later|soon|eventually|instead|therefore|finally|another|others?|such|both|same|similar|respectively|former|latter|here|there|above|below|first|last|only|most|least|as well|[a-z]{3,}est|this|that|these|those|which|who|it|they|them|him|he|she)\b/i;
@@ -4056,7 +4060,9 @@ function headline(sentences, subject) {
         for (const cut of happened ? [text, asides, firstAct, firstAct.replace(endDate, ""), asides.replace(endDate, ""), asides.match(purpose)?.[0] ?? "", asides.replace(/ (?:after|before|because|when|while|during|following) [^,]*$/, "").replace(endDate, "")] : [asides]) {
             const words = (0, plain_english_1.wordCount)(cut);
             // A doubt has to stay in the title.
-            if (hedge.test(sentence.replace(cut, "")))
+            const rest = dropped(sentence, cut);
+            // "Hamasaki continued to release singles in Germany until 2005" is still true without the year.
+            if (hedge.test(rest) || condition.test(happened ? rest.replace(/\buntil (?:\p{Lu}\p{Ll}+ )?\d{4}\b/u, "") : rest))
                 continue;
             if (words < 4 || words > 10 || cut.length > 70 || words > (0, plain_english_1.wordCount)(sentence) - 2 || cut.includes(",") || (cut.split('"').length - 1) % 2 || vague.test(cut) || !(happened ? card_prose_1.past : card_prose_1.mainVerb).test(cut) || !card_prose_1.hasVerb.test(cut)
                 || linking.test(cut.split(" ").at(-1)) || /^(?:Its|Their|His|Her|What|How|While|When|If|As|After|Before|Although|Because|With|Without|Despite) /.test(cut) || (0, card_prose_1.unexplained)(cut, subject))
@@ -4386,10 +4392,10 @@ function shortLine(sentences, subject, title, least = -.5) {
         // "Fossils have been found in Morocco, Poland, China and the USA" is still true of Morocco alone.
         const listed = whole.match(/^([^,]{12,64}?\b(?:in|from|to|include|includes) [^,]+), [^,]+(?:, [^,]+)*,? and [^,]+$/)?.[1];
         // "Mars has two small moons, Phobos and Deimos, ..."
-        const clause = whole.match(/^([^,]{12,72}), (?=\p{Lu}|which |who |where |but |(?!(?:excluding|barring|depending|assuming|considering|following|according|during|notwithstanding)\b)[a-z]{2,}ing |and (?:it|they|he|she|the|its|their) )/u)?.[1]
+        const clause = whole.match(/^([^,]{12,72}), (?=\p{Lu}|which |who |where |but |(?:reaching|having|making|covering|giving|killing|leaving|creating|causing|becoming|forming|producing|bringing|allowing|helping|including|measuring|stretching|rising|growing|spreading|ending|beginning|starting|showing|leading|turning|sending|forcing|destroying|losing|winning|earning|selling|carrying|marking|adding|ranging|averaging) |and (?:it|they|he|she|the|its|their) )/u)?.[1]
             ?? whole.match(/^([^,]{12,64}?) and (?=(?:it|they|he|she|new ones|others|some|many|most) )/)?.[1];
         for (const cut of new Set([whole, listed ?? "", clause && !/\b(?:that|which|who|if|when)\b|^\S+(?:ed|ing)\b/.test(clause) ? clause : ""])) {
-            if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut)))
+            if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut) || condition.test(dropped(whole, cut)) || /\b(?:when|whenever|once|though|although|despite)\b/.test(dropped(whole, cut))))
                 continue;
             const undated = cut.replace(/ (?:(?:more|less) than |about |around |over |nearly |almost )?[\d,.]+ (?:million |billion )?years ago$/, "");
             // "Mammoths lived here until 10,000 years ago" needs its date.
@@ -4447,7 +4453,7 @@ const plainHeading = /^(?:(?:scale|size|orbit|discovery|surface|structure|format
 /** A short opening sentence, without an aside at its end, for the rare passage that offers nothing else. */
 function shortened(sentence) {
     const whole = sentence.replace(/\.$/, ""), text = whole.replace(/, (?:which|who|with|including|such as) [^,]*$/, "");
-    return (0, plain_english_1.wordCount)(text) >= 3 && (0, plain_english_1.wordCount)(text) <= 12 && text.length <= 80 && !/["“”]/.test(text) && !hedge.test(whole.slice(text.length)) && card_prose_1.mainVerb.test(text) ? text : undefined;
+    return (0, plain_english_1.wordCount)(text) >= 3 && (0, plain_english_1.wordCount)(text) <= 12 && text.length <= 80 && !/["“”]/.test(text) && !hedge.test(whole.slice(text.length)) && !condition.test(whole.slice(text.length)) && card_prose_1.mainVerb.test(text) ? text : undefined;
 }
 
 },
