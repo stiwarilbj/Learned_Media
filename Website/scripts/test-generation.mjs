@@ -2938,6 +2938,23 @@ test("a passage on the topic goes ahead of a livelier one that isn't", () => {
   assert.match(best.section, /^2015–2019/);
 });
 
+test("an amount in an ancient topic is not read as a modern year", () => {
+  const {relevanceTo} = require("../lib/relevance.ts");
+  const score = relevanceTo(["History", "World History", "East Asia", "Ancient Korea"], {title: "History of Korea", extract: "Korea has a long history."});
+  const plain = score("Ancient kingdoms", ["Ancient Korea had an army of many soldiers."]);
+  for (const text of ["Ancient Korea had an army of 1200 soldiers.", "Ancient Korea had an army of 1200 to 1500 soldiers.", "Ancient Korea sent 1200 armed soldiers.", "Ancient Korea lay 1200 meters above the sea.", "Ancient Korea used bronze from about 1200–1150 BC.", "Ancient Korea used bronze between 1200 and 1100 BC."])
+    assert.equal(score("Ancient kingdoms", [text]), plain, text);
+  for (const text of ["In 1945 soldiers entered ancient Korea.", "Ancient Korea was studied in 1945.", "The 1592 invasions reached ancient Korea.", "Ancient Korea was mapped in August 1945 by soldiers.", "Ancient Korea was mapped in 1910 as troops arrived.", "Scholars described ancient Korea (1145)."])
+    assert.ok(score("Ancient kingdoms", [text]) <= plain - 60, text);
+});
+
+test("an undated passage in an ancient topic takes the age of its section", () => {
+  const {relevanceTo} = require("../lib/relevance.ts");
+  const extract = "Japan has a long history.\n\n== Early kingdoms ==\nKingdoms formed in the third century.\n\n== Rise of the military ==\nJapan fought China in 1894. Japan next clashed with Russia.\n\n== Trade ==\nTraders came in ancient times and again in 1543.";
+  const score = relevanceTo(["History", "World History", "East Asia", "Ancient Japan"], {title: "History of Japan", extract});
+  assert.ok(score("Rise of the military", ["Japan next clashed with Russia."]) <= score("Trade", ["Japan traded with its neighbors."]) - 20);
+});
+
 test("a passage on sexual violence waits until nothing else is left", () => {
   const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
   const extract = "== Occupation ==\nSoldiers raped hundreds of women after the city fell in 1937. The army captured the port a week later. Thousands of families fled up the river in small boats.\n\n== Supplies ==\nTrucks carried rice over the mountains.";

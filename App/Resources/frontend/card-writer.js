@@ -3176,6 +3176,17 @@ const MEANINGS = [
 /** "Ancient Korea" is a part of "History of Korea". "Classical Mechanics" has nothing to do with it. */
 const ANCIENT = /^(?:Ancient|Prehistoric) |^Classical (?:Antiquity|Greece|Athens|Rome|India|China|Japan|Korea|Maya|World|Civilizations?)\b/;
 const ancient = /\b(?:ancient|prehistor\w+|antiquity|neolithic|pal(?:a)?eolithic|mesolithic|stone age|bronze age|iron age|BCE?|(?:first|second|third|fourth|fifth|sixth|seventh|[1-7](?:st|nd|rd|th)) (?:century|millennium)|earliest|archaeolog\w+)\b|\b(?:[Ii]n|[Bb]y|[Ff]rom|[Uu]ntil|[Ss]ince|AD) [1-9]\d\d?(?=,| (?:CE|AD|and|to|until)\b)/i;
+const plural = String.raw `(?:people|men|women|children|k?m|(?!was\b|onwards|afterwards|always|perhaps|besides|across|towards|\p{Ll}*(?:ss|us|is)\b)\p{Ll}{3,}s)(?!\p{L})`;
+const amount = new RegExp(`^(?: ?(?:[–-]|to|or|and) ?\\d{4})? ${plural}`, "u"), longerAmount = new RegExp(`^ (?!(?:and|or|as|when|while|with|by|to|in|on|at|for|after|before|but|where|because|if|the|that|which|until|from|of)\\b)\\p{Ll}+ ${plural}`, "u");
+const month = "(?:January|February|March|April|May|June|July|August|September|October|November|December)(?: \\d{1,2},)?";
+const dateBefore = new RegExp(`(?:^(?:In|By|Since|Until|During|After|Before|From)|\\b[Tt]he|${month}) $`), looseDateBefore = /\b(?:in|by|since|until|during|after|before|from|early|late|mid) $/;
+/** Years from 1000 on that a text gives as dates. "1200 soldiers", "1,200" and "1200–1150 BC" are something else. */
+function yearsIn(text) {
+    return [...text.matchAll(/(?<![\d,.])(?:1\d|20)\d\d(?![\d,.]\d|(?: ?(?:[–-]|to|and) ?\d{3,4})? ?(?:BCE?|years)\b)/g)].filter(match => {
+        const before = text.slice(0, match.index), after = text.slice(match.index + 4);
+        return dateBefore.test(before) || !amount.test(after) && (looseDateBefore.test(before) || !longerAmount.test(after));
+    }).map(match => +match[0]);
+}
 /** Labels about a time say which years they cover: "Modern Era" is about this century, and "WHA 41" met in 1988. */
 function yearsOf(label, extract) {
     const session = label.match(/^WHA (\d{1,3})$/)?.[1];
@@ -3221,15 +3232,23 @@ function relevanceTo(path, source) {
         return found;
     };
     // A passage about 1945 has little to do with "Ancient Korea", even in the right article.
-    const modern = /(?<![\d,.])(?:1\d|20)\d\d(?![\d,.]\d| ?(?:BCE?|years|people|k?m)\b)|\b(?:1[1-9]|2[01])(?:th|st) century(?! BC)/;
+    const modern = (text) => yearsIn(text).length > 0 || /\b(?:1[1-9]|2[01])(?:th|st) century(?! BC)/.test(text);
     const years = [...new Set(names.flat())].filter(word => /^(?:1\d|20)\d\d$/.test(word));
+    // "Japan next clashed with Russia" gives no date, but the rest of its section is about 1904.
+    const later = new Set();
+    if (old)
+        for (const part of (source.extract ?? "").split(/\n(?===+ )/)) {
+            const heading = part.match(/^==+ (.*?) ==+/)?.[1];
+            if (heading && modern(part) && !ancient.test(part))
+                later.add(heading);
+        }
     return (section, sentences) => {
         // A section called "2015–2019" covers a topic from 2017.
         const [, from, to] = section.match(/((?:1\d|20)\d\d) ?[–-] ?((?:1\d|20)\d\d|\d\d\b|present)/) ?? [];
         const until = to === "present" ? 9999 : to?.length === 2 ? +(from.slice(0, 2) + to) : +to, all = [section, ...sentences];
         // How much of the passage is about what a general label means. The heading counts for all of it.
-        const dated = span && (from ? +from <= span[1] && until >= span[0] : all.some(text => [...text.matchAll(/\b(?:1[5-9]|20)\d\d\b/g)].some(([year]) => +year >= span[0] && +year <= span[1])));
-        const otherYears = !dated && span && (from || all.some(text => modern.test(text)));
+        const dated = span && (from ? +from <= span[1] && until >= span[0] : all.some(text => yearsIn(text).some(year => year >= span[0] && year <= span[1])));
+        const otherYears = !dated && span && (from || all.some(text => modern(text)));
         const fits = dated || meaning?.test(section) ? 1 : meaning && !otherYears ? Math.min(1, sentences.filter(sentence => meaning.test(sentence)).length / Math.max(1, sentences.length) * 1.5) : 0, covered = from ? years.filter(year => +year >= +from && +year <= until) : [];
         const heading = read(section), everything = [...heading, ...covered, ...sentences.flatMap(read)];
         const named = Math.max(fits, ...terms.map(name => shareOf(name, everything))), inHeading = Math.max(fits, ...names.map(name => shareOf(name, heading)));
@@ -3239,7 +3258,7 @@ function relevanceTo(path, source) {
             return on = terms.some(name => shareOf(name, words) >= .5) || on && carriesOn.test(sentence);
         }).length / Math.max(1, sentences.length);
         // The section "Economy" of the article "Belgium" is as good as an article of its own.
-        const wrongAge = !old ? 0 : modern.test(section) || sentences.some(sentence => modern.test(sentence)) ? 70 : fits ? 0 : 45;
+        const wrongAge = !old ? 0 : later.has(section) || modern(section) || sentences.some(sentence => modern(sentence)) ? 70 : fits ? 0 : 45;
         return Math.max(0, Math.round((part && inHeading === 1 ? Math.max(article, 58) : article) + Math.max(about ? 16 : 0, 22 * named + 18 * Math.max(focused, inHeading >= .5 ? .8 : 0)) - wrongAge));
     };
 }
