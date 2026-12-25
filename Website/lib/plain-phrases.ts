@@ -50,7 +50,7 @@ export const phrases: [RegExp, string][] = [
   [/\bin comparison with\b/gi, "compared with"],
   [/\brelative to the size of\b/gi, "compared with the size of"],
   [/\bin the absence of\b/gi, "without"],
-  [/\b(?:as a result of|on account of)\b/gi, "because of"],
+  [/(?<!\b(?:viewed|seen|regarded|described|considered|treated|understood|interpreted|explained|known|defined|thought of|dismissed) )\bas a result of\b|\bon account of\b/gi, "because of"],
   [/\bare dependent on\b/gi, "depend on"],
   [/\bis dependent on\b/gi, "depends on"],
   [/\bare able to\b/gi, "can"],

@@ -27,7 +27,7 @@ function bundle(name) {
   }
   modules.set(name, code);
 }
-for (const name of ['topic-lookup', 'card-sources', 'wikipedia-excerpts', 'gemini', 'card-run']) bundle(name);
+for (const name of ['topic-lookup', 'card-sources', 'wikipedia-excerpts', 'relevance', 'gemini', 'card-run']) bundle(name);
 // Articles that browsers can't read from their own websites. The app carries the same copies as the website.
 const saved = new URL('../public/', import.meta.url), frontend = new URL('../../App/Resources/frontend/', import.meta.url);
 const library = readdirSync(new URL('library/', saved)), checking = process.argv.includes('--check');
@@ -55,7 +55,7 @@ scope.LEARNED_MEDIA_CARD_WRITER = function({ wikipedia, fetchGemini }) {
     }
     return cache[name];
   }
-  return { ...load('topic-lookup'), ...load('card-sources'), ...load('wikipedia-excerpts'), ...load('gemini'), ...load('card-run') };
+  return { ...load('topic-lookup'), ...load('card-sources'), ...load('wikipedia-excerpts'), ...load('relevance'), ...load('gemini'), ...load('card-run') };
 };
 })(globalThis);
 `;

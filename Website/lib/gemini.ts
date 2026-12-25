@@ -3,6 +3,7 @@ import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
 import { articleForTopic, matchingArticle } from "./topic-lookup";
+import { relevanceTo } from "./relevance";
 import { articleFromSite, originalArticle, otherSites, sourceSite } from "./card-sources";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
@@ -903,7 +904,8 @@ function publishableCard(fact: GroundedFact, slot: CardAssignment, passage: Card
     sentences: draft.sentences, sentenceCount: normalizeSentenceLength(sentenceCount), claim: draft.claim,
     evidence: draft.evidence, topicPath: [...slot.path],
     sources: [{ ...passage.source, canonicalUrl: passage.source.canonicalUrl ?? passage.source.url,
-      url: wikipediaEvidenceLink(passage.source.url, passage.quote) }],
+      url: wikipediaEvidenceLink(passage.source.url, passage.quote, passage.section),
+      relevance: relevanceTo(slot.path, passage.source)(passage.section, [...originalSentences(passage.quote)]) }],
     difficulty: slot.target, obscurity: slot.target,
     accent: ["blue", "lilac", "mint", "sand", "coral"][slot.index % 5] as FactCard["accent"],
     createdAt: generatedAt, provenance: { provider: "gemini", model, generatedAt }
@@ -987,7 +989,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     for (const source of sources) {
       // A passage that gives a clear title goes ahead of a slightly better one that doesn't.
       let spare: FactCard | undefined, looked = 0, best = 0, found: FactCard | undefined;
-      for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude)) {
+      for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude, slot.path)) {
         if (choice.score < minimumScore || spare && (looked >= 20 || best - choice.score > 8)) break;
         const card = excerptCard(source, choice, slot);
         if (spare) looked++;

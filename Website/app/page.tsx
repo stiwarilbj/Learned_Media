@@ -41,8 +41,8 @@ import { APPROVED_YOUTUBE_CHANNELS, DEFAULT_YOUTUBE_RECENCY_PREFERENCES, DEFAULT
 import { createVideoSearchIndexLoader } from "@/lib/youtube-search-index-storage";
 import { shouldEnrichVideoSearch, videoSearchReason, makeLocalVideoPlan, mergeVideoSearchPlans, eligibleSemanticVideo, PreparedVideoSearchCache, searchPreparedSemanticVideosYielding, VIDEO_SEMANTIC_VERSION } from "@/lib/video-semantic";
 import { createVideoSearchPatchQueue, diffVideoSearchMetadata, reuseUnchangedVideoRecords, reuseUnchangedVideoRecordsYielding, toVideoSearchDocument } from "@/lib/video-metadata";
-import { resolveWikipediaImage, WikipediaBusyError, wikipediaEvidenceLink } from "@/lib/wikipedia";
-import { normalizeSpotlightSources } from "@/lib/source-spotlight";
+import { resolveWikipediaImage, WikipediaBusyError } from "@/lib/wikipedia";
+import { evidenceUrl, normalizeSpotlightSources } from "@/lib/source-spotlight";
 import { cardExplanationFingerprint, getCardExplanationSelection, normalizeCardExplanations } from "@/lib/card-explanations";
 import { cardGlossaryFingerprint, normalizeCardGlossary } from "@/lib/card-glossary";
 import { createSavedCardLocations, cardLocationsFingerprint } from "@/lib/card-locations";
@@ -387,8 +387,8 @@ function normalizeFact(raw: Partial<FactCard> & { sourceTitle?: string; sourceUr
   const storedSources = raw.sources?.length ? raw.sources : [{ title: sourceTitle, url: sourceUrl }];
   const linkedSources = storedSources.map((source, sourceIndex) => {
     const canonicalUrl = source.canonicalUrl ?? source.url.split("#", 1)[0];
-    const quote = raw.evidence?.find((item) => item.sourceIndex === sourceIndex)?.quote;
-    return quote && !source.url.includes("#:~:text=") ? { ...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, quote) } : source;
+    const evidence = raw.evidence?.find((item) => item.sourceIndex === sourceIndex);
+    return evidence?.quote ? { ...source, canonicalUrl, url: evidenceUrl(canonicalUrl, evidence.quote, evidence.section) } : source;
   });
   const normalizedReferences = normalizeSpotlightSources(linkedSources, raw.evidence ?? [], 3);
   const sources = normalizedReferences.sources;
