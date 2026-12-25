@@ -198,8 +198,9 @@ export function excerptChoices(source: WikipediaSource, topic: string, count: nu
             - Math.min(3, unexplained(first, subject) * 1.1 + (/^The [a-z]/.test(first) && unexplained(first.split(" ").slice(0, 4).join(" "), subject) ? 1 : 0));
           const close = run[picked.at(-1)!].interest * .25 - (/\b(?:is|are) (?:also )?(?:known|called|named|listed)\b/.test(sentences.at(-1)!) ? 1 : 0);
           const years = new Set(body.match(/\b(?:1\d{3}|20\d\d)\b/g) ?? []).size;
-          const harsh = graphic.test(body) && !graphic.test(source.title) ? 8 : 0;
-          const score = Math.min(1, relevance) * 2.5 - Math.max(0, 72 - match) / 3 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
+          // Nobody asked for sexual violence by choosing a war or a country, so such a passage waits until nothing else is left.
+          const harsh = graphic.test(body) && !graphic.test(source.title) ? 60 : 0;
+          const score = Math.min(1, relevance) * 2.5 - Math.max(0, 72 - match) / 3 - Math.max(0, 60 - match) / 1.5 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
             + (angles[angle].test(body) ? angle === "varied" ? 1 : 6 : 0) - harsh - Math.max(0, years - 1) * 1.2
             - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4) - (count - lines.length) * (count > 4 ? 6 : 10)
             // One sentence leaves nothing for a title to add, so it waits until the rest is used up.
