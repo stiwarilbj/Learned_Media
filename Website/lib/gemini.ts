@@ -983,43 +983,49 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
   const useModel = Boolean(pool && !quick && (pool.ready || allowSavedKey && !pool.rejected) && !(allowExcerpts && (pool.cardPassage || pool.cardsPausedUntil > Date.now())));
   if (!useModel && !allowExcerpts) throw new GeminiFailure(GEMINI_CONNECTION_REQUIRED, undefined, [], undefined, false);
 
-  const newExcerpt = (sources: readonly WikipediaSource[], minimumScore = -Infinity) => {
+  type Found = { card: FactCard; clear: boolean };
+  const deliver = ({ card }: Found) => ({ card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() });
+  const newExcerpt = (sources: readonly WikipediaSource[], minimumScore = -Infinity): Found | undefined => {
     // Leave the passage Gemini is working on to Gemini, so the two cards differ.
     const exclude = pool?.cardPassage ? [pool.cardPassage] : [];
+    let last: Found | undefined;
     for (const source of sources) {
       // A passage that gives a clear title goes ahead of a slightly better one that doesn't.
-      let spare: FactCard | undefined, looked = 0, best = 0, found: FactCard | undefined;
+      let spare: FactCard | undefined, looked = 0, best = 0;
       for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude, slot.path)) {
-        if (choice.score < minimumScore || spare && (looked >= 20 || best - choice.score > 8)) break;
+        if (choice.score < minimumScore || spare && (looked >= 50 || best - choice.score > 14)) break;
         const card = excerptCard(source, choice, slot);
         if (spare) looked++;
         if (!isNew(card)) continue;
-        if (hasClearTitle(card.hook, source.title, choice.section)) { found = card; break; }
+        if (hasClearTitle(card.hook, source.title, choice.section)) return { card, clear: true };
         if (!spare) { spare = card; best = choice.score; }
       }
-      const card = found ?? spare;
-      if (card) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
+      if (spare) last ??= { card: spare, clear: false };
     }
+    return last;
   };
-  const excerptFromOtherSites = async (onlyGood: boolean) => {
+  const excerptFromOtherSites = async (onlyGood: boolean): Promise<Found | undefined> => {
     const { signal: siteSignal, done } = timeLimited(OTHER_SITE_TIMEOUT_MS, signal);
+    let last: Found | undefined;
     try {
       for (const site of otherSites(slot.path, index, settings.sources)) {
         const source = await articleFromSite(site, slot.path, siteSignal, index).catch(() => undefined);
         if (signal?.aborted) throw abortError();
         if (siteSignal.aborted) {
           otherSitesRestUntil = Date.now() + OTHER_SITE_REST_MS;
-          return;
+          break;
         }
         const excerpt = source && newExcerpt([source], onlyGood ? GOOD_EXCERPT_SCORE : undefined);
-        if (excerpt) return excerpt;
+        if (excerpt?.clear) return excerpt;
+        last ??= excerpt;
       }
     } finally { done(); }
+    return last;
   };
   // Every second card starts with another website, so a feed doesn't lean on one source.
   const startElsewhere = allowExcerpts && !useModel && index % 2 === 1 && Date.now() >= otherSitesRestUntil;
   const elsewhere = startElsewhere ? await excerptFromOtherSites(true) : undefined;
-  if (elsewhere) return elsewhere;
+  if (elsewhere?.clear) return deliver(elsewhere);
 
   // Bound the entire lookup, including any redirects and search fallback.
   const lookup = timeLimited(CARD_SOURCE_TIMEOUT_MS, signal);
@@ -1039,7 +1045,7 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
 
   // Gemini would mostly repeat an earlier card here, so ask it only when no excerpt is left.
   const unused = allowExcerpts && passages[0]?.reused === 1 ? newExcerpt(sources) : undefined;
-  if (unused) return unused;
+  if (unused) return deliver(unused);
 
   if (useModel && passages.length) {
     // One shared deadline includes queue time, model fallback and any correction.
@@ -1098,9 +1104,14 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
   if (signal?.aborted) throw abortError();
   if (allowExcerpts) {
     const busy = sources.length ? undefined : wikipediaBusyError();
+    const nearby = newExcerpt(sources);
+    if (nearby?.clear) return deliver(nearby);
     // Waiting for Wikipedia beats a weak card. Without an article there, any readable passage will do.
-    const excerpt = newExcerpt(sources) ?? (busy && startElsewhere ? undefined : await excerptFromOtherSites(Boolean(busy)));
-    if (excerpt) return excerpt;
+    // A title that is only a phrase is worth one look at the other sites.
+    const tried = startElsewhere && (busy || nearby || elsewhere) || nearby && Date.now() < otherSitesRestUntil;
+    const other = tried ? elsewhere : await excerptFromOtherSites(Boolean(busy || nearby));
+    const excerpt = other?.clear ? other : nearby ?? other;
+    if (excerpt) return deliver(excerpt);
     if (busy) throw busy;
     if (lookupError) throw lookupError;
     lastError = sources.length ? "No new readable passage for " + label + ". Try another topic."
