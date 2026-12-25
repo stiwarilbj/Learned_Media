@@ -15,6 +15,10 @@ const clean = (text: string) => capitalize(text.trim().replace(/[.,;:]+$/, "").r
 
 /** Words that make a claim less than certain, or less than general. A title may not drop them. */
 const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
+/** "Water is safe to drink, providing it has been boiled" is false without its end, so a title never drops words like these. */
+const condition = /\b(?:(?:but|and|or|is|are|was|were) only|only (?:if|when|for|in|on|at|after|with|by|to|as|from|true)|if|unless|until|except\w*|exclud\w+|barring|provid(?:ed|ing) (?:that|it|they|you|he|she|the|there|a|an)|assuming|depend\w*|pending|notwithstanding|without|no|not|never|cannot|must|should|needs?|as long as|so long as|subject to|given|otherwise|however|rather|instead)\b|n't\b/i;
+/** What a sentence says beyond the part used as a title. */
+const dropped = (sentence: string, title: string) => sentence.replace(title, "");
 const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
 
 /** "The smallest yet the most populous", "one of the fastest growing in the world" and "the largest economy in the region" leave out what they are about. */
@@ -66,7 +70,7 @@ function factHooks(sentences: readonly string[], title: string) {
     if (reason && !/^(?:there|it|they|he|she|of) /.test(reason[1])) add(`Why ${reason[1]}${reason[2]}`, 5.6 + later);
     // "That led to the capture of Sidhu." The sentence before it gives the cause.
     const outcome = at ? text.match(/^(?:That|This) (?:later |eventually |in turn )?(led to|leads to|caused|causes|sparked|ended) ([^,;:.]{8,60}?)(?=[,.]| (?:by|in|on|from|after|as|during|when|where|who|which|that|and) )/) : null;
-    if (outcome && !vague.test(outcome[2])) add(`What ${outcome[1]} ${outcome[2]}`, 4.6 + later);
+    if (outcome && !vague.test(outcome[2]) && !/^(?:about |over |nearly |around )?\d/.test(outcome[2])) add(`What ${outcome[1]} ${outcome[2]}`, 4.6 + later);
     // "To deal with the famine, the government started relief kitchens."
     const aim = text.match(/^To ([a-z]{3,}) ([^,;:.]{6,45}), /);
     if (aim && !vague.test(aim[2]) && !/^(?:this|date|some|many|all)$/.test(aim[1])) add(`${gerund(aim[1])} ${aim[2]}`, 4.4 + later);
@@ -95,7 +99,7 @@ function factHooks(sentences: readonly string[], title: string) {
     for (const { 1: article, 2: thing, index } of text.matchAll(/ (an?) ((?:[a-z][a-z’'-]+ ){1,3}[a-z][a-z’'-]+)(?=[,.]| (?:in|on|at|from|to|for|with|near|under|that|which|who|when|by|after|during|because|inside|across|over)\b)/g)) {
       const words = thing.split(" ");
       // "Unlike a sand storm" is not about a sand storm. "A baby sleeps" is a sentence.
-      if (/\b(?:never|always|often|usually|rarely|is|are|was|were)\b/.test(thing) || /\b(?:unlike|not|never|than|without|no|instead of)\b[^,.]*$|n't\b[^,.]*$/i.test(text.slice(0, index)) || /[^sui]s$/.test(thing) || dullPhrase.test(thing) || words.some((word, place) => place > 0 && /(?:ly|ing|ed|n't)$/.test(word) || linking.test(word) || place < words.length - 1 && /[a-z]{3}s$/.test(word)) || /(?:tion|ment|ity|ism|ance|ence|ness)$/.test(words.at(-1)!)) continue;
+      if (/\b(?:never|always|often|usually|rarely|is|are|was|were)\b/.test(thing) || /\b(?:unlike|not|never|than|without|no|instead of)\b[^,.]*$|n't\b[^,.]*$/i.test(text.slice(0, index)) || /[^sui]s$/.test(thing) || dullPhrase.test(thing) || words.length < 3 && /^(?:area|amount|place|planet|region|space|spot|distance|time|period|number|size|part|way|level|point|year|day|month|week)$/.test(words.at(-1)!) || words.some((word, place) => place > 0 && /(?:ly|ing|ed|n't)$/.test(word) || linking.test(word) || place < words.length - 1 && /[a-z]{3}s$/.test(word)) || /(?:tion|ment|ity|ism|ance|ence|ness)$/.test(words.at(-1)!)) continue;
       const interest = sentenceInterest(`${article} ${thing}`, []) + .6;
       // "A stinging letter" or "a custom electronic drum kit", but not "a strong candidate".
       if (words.length > 2 && interest > -.6 || interest > .3 || /(?:ing|ious|less|ful|den|en|y)$/.test(words[0]) && interest >= 0) add(`${article} ${thing}`, 2.8 + later + (words.length > 2 ? .6 : 0) + Math.min(1.5, interest) * .6);
@@ -136,7 +140,9 @@ function headline(sentences: readonly string[], subject: string[]) {
     for (const cut of happened ? [text, asides, firstAct, firstAct.replace(endDate, ""), asides.replace(endDate, ""), asides.match(purpose)?.[0] ?? "", asides.replace(/ (?:after|before|because|when|while|during|following) [^,]*$/, "").replace(endDate, "")] : [asides]) {
       const words = wordCount(cut);
       // A doubt has to stay in the title.
-      if (hedge.test(sentence.replace(cut, ""))) continue;
+      const rest = dropped(sentence, cut);
+      // "Hamasaki continued to release singles in Germany until 2005" is still true without the year.
+      if (hedge.test(rest) || condition.test(happened ? rest.replace(/\buntil (?:\p{Lu}\p{Ll}+ )?\d{4}\b/u, "") : rest)) continue;
       if (words < 4 || words > 10 || cut.length > 70 || words > wordCount(sentence) - 2 || cut.includes(",") || (cut.split('"').length - 1) % 2 || vague.test(cut) || !(happened ? past : mainVerb).test(cut) || !hasVerb.test(cut)
         || linking.test(cut.split(" ").at(-1)!) || /^(?:Its|Their|His|Her|What|How|While|When|If|As|After|Before|Although|Because|With|Without|Despite) /.test(cut) || unexplained(cut, subject)) continue;
       const value = sentenceInterest(cut + ".", subject) + (/\p{Lu}/u.test(cut.slice(1)) ? .4 : 0);
@@ -259,7 +265,7 @@ function phraseHooks(sentences: readonly string[], title: string, article: strin
   const pairs = short.length <= 32 && wordCount(short) <= 4 && !/\b(?:and|or|in|vs?|versus|election|elections)\b|[:,]|\d/.test(short) && fits, owner = short + (/s$/.test(short) ? "’" : "’s");
   const add = (text: string, value: number, checked = true) => {
     const hook = clean(text), words = wordCount(hook);
-    if (words < 2 || words > 9 || hook.length > 66 || cutShort.test(hook) || /["“”()\[\]]/.test(hook) || checked && (pronoun.test(hook) || vague.test(hook.replace(/^The /, "")))) return;
+    if (words < 2 || words > 9 || hook.length > 66 || cutShort.test(hook) || /["“”()\[\]]|\b(?:whose|whom|penetration)\b|^The (?:resulting|following|corresponding|remaining|previous) | (?:many|some|several|most)$|^An? \w+ (?:area|amount|size|place|way|number)$/i.test(hook) || checked && (pronoun.test(hook) || vague.test(hook.replace(/^The /, "")))) return;
     const plain = normalizedText(hook), opening = normalizedText(sentences[0]);
     if (plain === normalizedText(title) || plain.split(" ").every(word => word.length < 4 || normalizedText(title).includes(word))) return;
     ideas.push({ text: hook, value: value - (opening.startsWith(plain) ? .9 : 0) });
@@ -355,8 +361,12 @@ export function excerptHook(heading: string, body: string | readonly string[], f
   if (stages) return "The " + stages[2] + " stages of " + stages[1];
   const proportion = first.match(/^[\w -]+ percent of (?:the )?world[’']s population (watched|saw) (.{5,55}?)\.$/i);
   if (proportion) return "How many people " + proportion[1] + " " + proportion[2] + "?";
-  if (best) return best.text;
   const terms = normalizedText(fullTitle).split(" ").filter(word => word.length > 3);
+  // "Streaks are dark at first and get lighter with age" says more than "A tiny area".
+  const told = shortLine(sentences, terms, title, .45);
+  // "8.7 million military deaths" says more than a line without a number.
+  const better = (line: string | undefined, than: string) => line && (!/^(?:[A-Z][a-z]+ (?:than )?)?\d/.test(than) || /\d/.test(line)) ? line : undefined;
+  if (best) return best.value < 4 && told && better(told, best.text) && !/^An? .+ (?:of|for|to|in) .*\p{Lu}/u.test(best.text) && (!/^When /.test(best.text) || normalizedText(best.text).includes(normalizedText(told))) ? told : best.text;
   // Later sentences come first, so the title doesn't simply repeat the opening.
   const news = headline(sentences.slice(1), terms) ?? (plainSection.test(section) ? headline(sentences.slice(0, 1), terms) : undefined);
   if (news) return news;
@@ -377,8 +387,10 @@ export function excerptHook(heading: string, body: string | readonly string[], f
   const [phrase] = phraseHooks(sentences, title, article, terms);
   // "Capital city: Size" could sit above any city, so a short line from the passage takes its place.
   const usual = place || section !== "Introduction" && (!fitting || generic.test(section) || plainSection.test(section) || plainHeading.test(section));
-  const line = usual && (phrase?.value ?? 0) < 3 ? shortLine(sentences, terms, title) : undefined;
-  if (line) return line;
+  // A good heading of its own stays, unless the passage has something better to tell.
+  const kept = !usual && ownValue >= 2.3 && ownValue >= (phrase?.value ?? 0);
+  const line = (phrase?.value ?? 0) < 3.4 && ((kept ? shortLine(sentences, terms, title, 1.6) : told) ?? (usual && (phrase?.value ?? 0) < 3 ? shortLine(sentences, terms, title) : undefined));
+  if (line && better(line, kept ? "" : phrase?.text ?? "")) return line;
   if (usual && !place && !phrase) { const small = smallTitle(sentences, title); if (small) return small; }
   if (ownValue && ownValue >= (phrase?.value ?? 0)) return place ?? (ownValue < 2.3 && title.length <= 34 && !normalizedText(title).split(" ").some(word => word.length > 4 && normalizedText(section).includes(word)) ? `${title}: ${section}` : section);
   if (phrase) return phrase.text;
@@ -399,38 +411,39 @@ export function excerptHook(heading: string, body: string | readonly string[], f
 }
 
 /** Headings that fit hundreds of articles. */
-const generic = /^(?:(?:geologic(?:al)?|natural|human|social|physical|chemical|thermal|mechanical|working|growth|population|urban|public|modern|rural|foreign|recent) )?(?:flora|fauna|plants?|animals?|animals and plants|flora and fauna|wildlife|habitats?|distribution|appearance|anatomy|physiology|reproduction|feeding|diet|lifestyle|life ?cycle|culture|climate(?: change)?|weather|environment|landscape|topography|geography|geology|history|economy|society|people|population|cities|towns|biology|biogeography|biodiversity|organisms|examples?|types?|kinds|forms|modes?|methods?|properties|functions?|functionality|effects?|causes?|consequences|size|scale|rates?|discovery|exploration|archaeology|moons?|surface|atmosphere|interior|composition|magnetosphere|rings|formation|namesake|potential for life|technology|operations?|organi[sz]ation|membership|leadership|politics|government|legislation|military|warfare|trade|industry|agriculture|tourism|transport(?:ation)?|education|religion|language|sports?|music|art|literature|architecture|cuisine|food|health|career|life|death|childhood|adulthood|youth|family|beliefs|views|works?|writings?|legacy|reception|awards|release|development|production|filming|casting|cast|characters|themes|marketing|season summary|rise|decline|collapse|aftermath|response|prevention|treatment|issues|problems|challenges|benefits|disadvantages|advantages|criticism|controversy|usage|uses|applications?|materials?|equipment|performance|results?|participants|schedule|format|rules|structure|orbit and rotation|size and distance|presidency)$/i;
+const generic = /^(?:(?:geologic(?:al)?|natural|human|social|physical|chemical|thermal|mechanical|working|growth|population|urban|public|modern|rural|foreign|recent) )?(?:flora|fauna|plants?|animals?|animals and plants|flora and fauna|wildlife|habitats?|distribution|appearance|anatomy|physiology|reproduction|feeding|diet|lifestyle|life ?cycle|culture|climate(?: change)?|weather|environment|landscape|topography|geography|geology|history|economy|society|people|population|cities|towns|biology|biogeography|biodiversity|organisms|examples?|types?|kinds|forms|modes?|methods?|properties|functions?|functionality|effects?|causes?|consequences|size|scale|rates?|orbit|rotation|orbital motion|orbit and rotation|discovery|exploration|archaeology|moons?|surface|atmosphere|interior|composition|magnetosphere|rings|formation|namesake|potential for life|technology|operations?|organi[sz]ation|membership|leadership|politics|government|legislation|military|warfare|trade|industry|agriculture|tourism|transport(?:ation)?|education|religion|language|sports?|music|art|literature|architecture|cuisine|food|health|career|life|death|childhood|adulthood|youth|family|beliefs|views|works?|writings?|legacy|reception|awards|release|development|production|filming|casting|cast|characters|themes|marketing|season summary|rise|decline|collapse|aftermath|response|prevention|treatment|issues|problems|challenges|benefits|disadvantages|advantages|criticism|controversy|usage|uses|applications?|materials?|equipment|performance|results?|participants|schedule|format|rules|structure|orbit and rotation|size and distance|presidency|(?:surface |key |main |general )?(?:characteristics|features)|(?:people|society|sound|oil|sugar|food|art|literature) and (?:culture|music|energy|drink|society)|in the future|other .+|stay safe|(?:north |south |east |west |central )?(?:america|asia|africa|europe|india)|united (?:states|kingdom)|seat of government|systems of government|political parties(?: and elections)?|population by .+|small states|rise to fame|film adaptation|natural resources|media appearances|memorials(?: and honors)?|honors|first exile|president years|on medicine|observational evidence|middle reaches|sequel film)$/i;
 
 /** The most telling short sentence of a passage. A clause may lose its aside, but the title never claims more than the card does. */
-function shortLine(sentences: readonly string[], subject: string[], title: string) {
+function shortLine(sentences: readonly string[], subject: string[], title: string, least = -.5) {
   let best: { text: string; value: number } | undefined;
   const surname = title.match(/ (\p{Lu}[\p{L}’'-]{2,})$/u)?.[1];
   for (const [at, line] of sentences.entries()) {
     // "He attended Dickinson College" is about Buchanan when every line before it is.
     const sentence = surname && isAbout(line, at, sentences, title) ? line.replace(/^(?:He|She) /, surname + " ") : line;
-    const whole = sentence.replace(/\.$/, "").replace(/^(?:But|Still|Also|However|For example|Today|In fact|Instead|Later|Then|As a result|Yet|Even so|Despite this|Meanwhile|Eventually|Soon|And),? (?=\p{L})/u, "").replace(/^(?:From|In|At|On|With|After|By) (?:this|these|that) [^,]{3,30}, /, "");
+    const whole = sentence.replace(/\.$/, "").replace(/^(?:But|Still|Also|However|For example|Today|In fact|Instead|Later|Then|As a result|Yet|Even so|Despite this|Meanwhile|Eventually|Soon|So(?! (?:many|much|few|far|long|that)\b)|And),? (?=[\p{L}\d])/u, "").replace(/^(?:From|In|At|On|With|After|By) (?:this|these|that) [^,]{3,30}, /, "");
     // "Fossils have been found in Morocco, Poland, China and the USA" is still true of Morocco alone.
     const listed = whole.match(/^([^,]{12,64}?\b(?:in|from|to|include|includes) [^,]+), [^,]+(?:, [^,]+)*,? and [^,]+$/)?.[1];
     // "Mars has two small moons, Phobos and Deimos, ..."
-    const clause = whole.match(/^([^,]{12,72}), (?=\p{Lu}|which |who |where |but |and (?:it|they|he|she|the|its|their) )/u)?.[1];
+    const clause = whole.match(/^([^,]{12,72}), (?=\p{Lu}|which |who |where |but |(?:reaching|having|making|covering|giving|killing|leaving|creating|causing|becoming|forming|producing|bringing|allowing|helping|including|measuring|stretching|rising|growing|spreading|ending|beginning|starting|showing|leading|turning|sending|forcing|destroying|losing|winning|earning|selling|carrying|marking|adding|ranging|averaging) |and (?:it|they|he|she|the|its|their) )/u)?.[1]
+      ?? whole.match(/^([^,]{12,64}?) and (?=(?:it|they|he|she|new ones|others|some|many|most) )/)?.[1];
     for (const cut of new Set([whole, listed ?? "", clause && !/\b(?:that|which|who|if|when)\b|^\S+(?:ed|ing)\b/.test(clause) ? clause : ""])) {
-      if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut))) continue;
+      if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut) || condition.test(dropped(whole, cut)) || /\b(?:when|whenever|once|though|although|despite)\b/.test(dropped(whole, cut)))) continue;
       const undated = cut.replace(/ (?:(?:more|less) than |about |around |over |nearly |almost )?[\d,.]+ (?:million |billion )?years ago$/, "");
       // "Mammoths lived here until 10,000 years ago" needs its date.
       const text = /n't\b|\b(?:not|no|never|only|still)\b|\b(?:until|since|before|from|by|between|than|as|for)$/.test(undated) ? cut : undated, words = wordCount(text);
       // "Polk kept his promise" says whose promise it was.
       const own = (surname && text.match(new RegExp(`^(?:President |\\p{Lu}[\\p{L}.]* )*${escaped(surname)} `, "u")) ? text.replace(/\b(?:his|her) (?!(?:with|as|in|on|at|to|for|from|by|and|that|when|while|after|before|until|because)\b)/g, "") : text).replace(hedge, "").replace(/^It takes (?=.* to (?:travel|reach|get|cross|fly|walk|drive|climb)\b.* )/i, "");
       // "The city was in Achaea" leaves the reader asking which city.
-      if (/\bnot only\b|^The (?:next|following|previous) |\b(?:one|two|three|four|five|six|many|few|so)$/.test(text) || /^The (?:city|town|country|state|island|river|region|area|war|king|queen|government|idea|company|team|group|event) (?!of |in |on |that |to )/.test(text) && !subject.some(term => text.toLowerCase().includes(term.slice(0, 5)))) continue;
-      if (words < 4 || words > 12 || text.length > 72 || /^In [^,]*(?:\d{4}|century)[^,]*, |^Over time, /.test(text) || /["“”()\[\]:;?]|, (?:he|she|they|it|said)\b/.test(text) || pronoun.test(own) || vague.test(cut === whole ? own.replace(/\b(?:first|only|most|least|[a-z]{3,}est)\b/g, "") : own) || dullStart.test(text) || !mainVerb.test(text) && !past.test(text) || linking.test(text.split(" ").at(-1)!) || unexplained(text, subject)) continue;
+      if (/\bnot only\b|\bnext\b| did (?!not\b)[a-z]+ |^The (?:following|previous) |\b(?:only|over|about|just|received|won|got|had|has) \d[\d,]*$|^The (?:largest|smallest|main|second|third|fourth|other|remaining|northern|southern|eastern|western) \p{Ll}+ (?!of |in |on |to |that )|\b(?:different|similar|lower|higher|larger|smaller|better|worse|later|earlier)$|\b(?:one|two|three|four|five|six|many|few|so|dozens|hundreds|thousands|millions)$/u.test(text) || /^The (?:city|town|country|state|island|river|region|area|war|king|queen|government|idea|company|team|group|event) (?!of |in |on |that |to )/.test(text) && !subject.some(term => text.toLowerCase().includes(term.slice(0, 5)))) continue;
+      if (words < 4 || words > 12 || text.length > 72 || /^In [^,]*(?:\d{4}|century)[^,]*, |^Over time, /.test(text) || /["“”()\[\]:;?]|, (?:he|she|they|it|said)\b/.test(text) || pronoun.test(own) || vague.test(cut === whole || cut === clause ? own.replace(/\b(?:first|only|most|least|[a-z]{3,}est)\b/g, "") : own) || dullStart.test(capitalize(text)) || !mainVerb.test(text) && !past.test(text) || linking.test(text.split(" ").at(-1)!) || unexplained(text, subject)) continue;
       if (/^(?:For example|But|However|Still|Yet)/.test(sentence) && /\bnot\b|n't\b/.test(text)) continue;
       const value = sentenceInterest(text + ".", subject) + (/\p{Lu}|\d/u.test(text.slice(1)) ? .5 : 0) + Math.min(at, 2) * .4 - Math.max(0, words - 8) * .3 + (words < 7 ? .6 : 0);
       if (!best || value > best.value) best = { text: capitalize(text), value };
     }
   }
-  return best && best.value > -.5 ? best.text : undefined;
+  return best && best.value > least ? best.text : undefined;
 }
-const dullStart = /^(?:There|Here|One|Some|Others?|Another|Such|Both|Each|Many|Most|Several|Few|All|An example|Examples?|Similar|What|How|While|When|If|As(?! an? )|After|Before|Although|Because|With|Without|Despite|In (?:addition|contrast|particular|general|turn|other words))\b/;
+const dullStart = /^The (?:first|second|last|other|latter|former),|^(?:So|There|Here|One|Some|Others?|Another|Such|Both|Each|Many|Most|Several|Few|An example|Examples?|Similar|What|How|While|When|If|As(?! an? )|After|Before|Although|Because|With|Without|Despite|In (?:addition|contrast|particular|general|turn|other words))\b/;
 
 /** "Dust rings", when nothing else in the passage stands out. */
 function smallTitle(sentences: readonly string[], title: string) {
@@ -448,9 +461,10 @@ function fitsPassage(section: string, sentences: readonly string[], title: strin
   const own = stems(title), passage = new Set(stems(sentences.join(" ")));
   const asks = section.endsWith("?") ? section.toLowerCase().match(/[\p{L}]{3,}/gu)!.filter(word => !/^(?:what|when|where|which|who|why|how|does|did|are|was|were|the|and|our|for|you|can|has|have|from|with)$/.test(word)).map(word => word.slice(0, 5)) : [];
   // A question must be the one that the passage answers.
-  const words = normalizedText(sentences.join(" ")).split(" "), named = asks.filter(stem => words.some(word => word.startsWith(stem) || word.length > 3 && stem.startsWith(word))).length;
+  const words = normalizedText(sentences.join(" ")).split(" "), more = asks.filter(stem => !own.includes(stem));
+  const answered = (stems: string[]) => stems.filter(stem => words.some(word => word.startsWith(stem) || word.length > 3 && stem.startsWith(word))).length, named = answered(asks);
   if (asks.length && (!named || [...section.matchAll(/(?<=[a-z] )\p{Lu}[\p{Ll}]{2,}/gu)].some(([name]) => !title.includes(name) && !/^\p{Lu}.* \p{Lu}.* \p{Lu}/u.test(section.slice(0, -1)) && !sentences.join(" ").includes(name)))) return false;
-  if (asks.length ? named > asks.length / 2 : stems(section).some(stem => !own.includes(stem) && passage.has(stem))) return true;
+  if (asks.length ? named > asks.length / 2 || more.length && answered(more) > more.length / 2 : stems(section).some(stem => !own.includes(stem) && passage.has(stem))) return true;
   const start = article.match(new RegExp(`^=+ *${escaped(section)} *=+\\n+(.+)`, "m"))?.[1];
   if (!start) return true;
   const opening = stems(sentences[0] ?? ""), nearby = new Set(stems(start));
@@ -466,5 +480,5 @@ const plainHeading = /^(?:(?:scale|size|orbit|discovery|surface|structure|format
 /** A short opening sentence, without an aside at its end, for the rare passage that offers nothing else. */
 function shortened(sentence: string) {
   const whole = sentence.replace(/\.$/, ""), text = whole.replace(/, (?:which|who|with|including|such as) [^,]*$/, "");
-  return wordCount(text) >= 3 && wordCount(text) <= 12 && text.length <= 80 && !/["“”]/.test(text) && !hedge.test(whole.slice(text.length)) && mainVerb.test(text) ? text : undefined;
+  return wordCount(text) >= 3 && wordCount(text) <= 12 && text.length <= 80 && !/["“”]/.test(text) && !hedge.test(whole.slice(text.length)) && !condition.test(whole.slice(text.length)) && mainVerb.test(text) ? text : undefined;
 }
