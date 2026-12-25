@@ -1,4 +1,4 @@
-import { excerptCard, excerptChoices, excerptHook, originalSentences } from "./wikipedia-excerpts";
+import { excerptCard, excerptChoices, excerptHook, hasClearTitle, originalSentences } from "./wikipedia-excerpts";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
@@ -985,11 +985,18 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     // Leave the passage Gemini is working on to Gemini, so the two cards differ.
     const exclude = pool?.cardPassage ? [pool.cardPassage] : [];
     for (const source of sources) {
+      // A passage that gives a clear title goes ahead of a slightly better one that doesn't.
+      let spare: FactCard | undefined, looked = 0, best = 0, found: FactCard | undefined;
       for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude)) {
-        if (choice.score < minimumScore) break;
+        if (choice.score < minimumScore || spare && (looked >= 20 || best - choice.score > 8)) break;
         const card = excerptCard(source, choice, slot);
-        if (isNew(card)) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
+        if (spare) looked++;
+        if (!isNew(card)) continue;
+        if (hasClearTitle(card.hook, source.title, choice.section)) { found = card; break; }
+        if (!spare) { spare = card; best = choice.score; }
       }
+      const card = found ?? spare;
+      if (card) return { card, modelOutcomes: outcomes, validationDiagnostics: diagnostics.snapshot() };
     }
   };
   const excerptFromOtherSites = async (onlyGood: boolean) => {

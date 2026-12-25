@@ -3,11 +3,11 @@ import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fa
 import { originalArticle, sourceSite } from "./card-sources";
 import type { FactCard, WikipediaSource } from "./types";
 import { contentWords, flowScore, hasVerb, mainVerb, past, polishCard, sentenceInterest, unexplained, type ProseLine } from "./card-prose";
-import { excerptHook } from "./excerpt-titles";
+import { excerptHook, hasClearTitle } from "./excerpt-titles";
 import { plainSentences, wordCount } from "./plain-english";
 import { wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
-export { excerptHook };
+export { excerptHook, hasClearTitle };
 const DETAILS_MODEL_TIMEOUT_MS = 8_000;
 
 /** The display copy of one original sentence. */
@@ -62,7 +62,7 @@ const toReader = /\b(?:[Yy]ou|[Yy]ours?|[Yy]ourself)\b/;
 const advice = /^(?:If|Ask|Call|Talk|Tell|Get|See|Make|Take|Try|Use|Avoid|Wash|Don['’]t|Do not|Check|Keep|Learn|Find|Contact|Eat|Be|Stay|Wear|Work|Follow|Remember|Know|Practice|Cook|Clean|Cover|Limit|Choose|Stop|Quit|Go|Seek) (?!.*\b(?:causes?|happens?)\b)|\byou(?:['’]ll| (?:should|must|need|may need|might need|will need|may want|can (?:do|take|help|try|also|use|reduce|lower|prevent)|have to))\b|\b[Yy]our (?:(?:health ?care )?(?:provider|professional|doctor|team)|child|baby)\b|\b(?:talk|speak) (?:to|with)\b|\bshould\b/;
 /** A forecast or a "still today" that was written years ago. */
 const outdated = /\b(?:expected|projected|forecast|predicted|scheduled|planned|due|set) (?:to|for)\b.*\b20(?:[01]\d|2[0-6])\b|\b[Aa]s of (?:\w+ )?20[01]\d\b/;
-const badText = /^(?:While|Although|Though|Whereas|Unless|Because(?! of)) [^,]*$|\b(?:will|would|could|might|must|should) (?:is|are|was|were|has|had)\b|^[A-Z][a-z]+ The [a-z]|\*|^Notable [a-z]+ (?:include|are|were|[a-z]+ed)\b|\b(?:with|to|for|from|on) (?:whom|which)\b[^,.]* (?:with|to|for|from|on)[.,]|[a-z] however (?!much|many|long|small|large|slowly|briefly|you)[a-z]|\b[Ii]n the other (?:side|hand)\b|\bhave not to\b|\b[Tt]th[a-z]+|\b(made up of|consists? of|known as|based on|located in|such as)\b.*\b\1\b|^An? (?:(?!of\b|and\b|or\b)[a-z-]+ ){1,4}(?!series|species|means|always|perhaps|sometimes|this|his|its|was|is|has|class|mass|glass|process|gas|bus|virus|campus|census|focus|status|crisis|basis|analysis|canvas|press|princess|address|business|illness|disease|lens|chaos)[a-z]{3,}s (?:are|were)\b|\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|--|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+const badText = /\b(?:in|of) this (?:article|section|page|list)\b|\b[Ll]ists? of .* can be found\b|^(?:While|Although|Though|Whereas|Unless|Because(?! of)) [^,]*$|\b(?:will|would|could|might|must|should) (?:is|are|was|were|has|had)\b|^[A-Z][a-z]+ The [a-z]|\*|^Notable [a-z]+ (?:include|are|were|[a-z]+ed)\b|\b(?:with|to|for|from|on) (?:whom|which)\b[^,.]* (?:with|to|for|from|on)[.,]|[a-z] however (?!much|many|long|small|large|slowly|briefly|you)[a-z]|\b[Ii]n the other (?:side|hand)\b|\bhave not to\b|\b[Tt]th[a-z]+|\b(made up of|consists? of|known as|based on|located in|such as)\b.*\b\1\b|^An? (?:(?!of\b|and\b|or\b)[a-z-]+ ){1,4}(?!series|species|means|always|perhaps|sometimes|this|his|its|was|is|has|class|mass|glass|process|gas|bus|virus|campus|census|focus|status|crisis|basis|analysis|canvas|press|princess|address|business|illness|disease|lens|chaos)[a-z]{3,}s (?:are|were)\b|\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|--|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
 
 /** The usable sentences of one paragraph, already in plain English. A gap ends a run. */
 function* paragraphRuns(paragraph: string, subject: string[], exclude: string[], unusable: (text: string) => boolean) {
@@ -199,7 +199,9 @@ export function excerptChoices(source: WikipediaSource, topic: string, count: nu
           const harsh = graphic.test(body) && !graphic.test(source.title) ? 8 : 0;
           const score = Math.min(1, relevance) * 2.5 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
             + (angles[angle].test(body) ? angle === "varied" ? 1 : 6 : 0) - harsh - Math.max(0, years - 1) * 1.2
-            - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4) - (count - lines.length) * (count > 4 ? 6 : 10);
+            - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4) - (count - lines.length) * (count > 4 ? 6 : 10)
+            // One sentence leaves nothing for a title to add, so it waits until the rest is used up.
+            - (lines.length === 1 && count > 2 ? 25 : 0);
           choices.push({ lines, section, score });
         }
       }
