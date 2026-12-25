@@ -4155,6 +4155,10 @@ const setting = /^(?!At (?:first|least|most|best|times)\b|In (?:theory|principle
  * A headline cut from a longer sentence: "France ceded nearly all of its colonies in North America". It leaves out
  * a date, a purpose or an aside, but never a condition, so it claims nothing the sentence doesn't.
  */
+/** "Production was 12.3 percent in 1950 but 14.4", "The slowing was probably" and "The film was mainly shot" all end before the point. */
+const stopsShort = (cut, rest) => / (?:but|and|from|to|versus|than) [\d.,]+(?: percent|%)?$|\b(?!(?:family|supply|reply|ally|Italy|July|assembly|monopoly|butterfly|fly) ?$)\p{Ll}+ly$/u.test(cut) || / in \d{4}\b.* (?:but|and|to) /.test(cut) && /^ (?:in|by) \d{4}/.test(rest) || /\b(?:is|are|was|were|be|been|being) (?:\S+ly )?\S+$/.test(cut) && /^ and \p{Ll}/u.test(rest)
+    // "It takes the place of the warm, rising air"
+    || /\b(?:the|an?) \p{Ll}+$/u.test(cut) && /^, \p{Ll}+ing \p{Ll}+(?:[.,]|$)/u.test(rest);
 function headline(sentences, subject) {
     let best;
     for (const sentence of sentences) {
@@ -4171,6 +4175,8 @@ function headline(sentences, subject) {
             // A doubt has to stay in the title.
             const rest = dropped(sentence, cut);
             // "Hamasaki continued to release singles in Germany until 2005" is still true without the year.
+            if (cut !== text && stopsShort(cut, dropped(text, cut)))
+                continue;
             if (changesClaim(happened ? rest.replace(/\buntil (?:\p{Lu}\p{Ll}+ )?\d{4}\b/u, "") : rest))
                 continue;
             if (words < 4 || words > 10 || cut.length > 70 || words > (0, plain_english_1.wordCount)(sentence) - 2 || cut.includes(",") || (cut.split('"').length - 1) % 2 || vague.test(cut) || !(happened ? card_prose_1.past : card_prose_1.mainVerb).test(cut) || !card_prose_1.hasVerb.test(cut)
@@ -4393,7 +4399,9 @@ const shared = (noun) => /^(?:people|scientists|researchers|historians|critics|s
 const hasLoneVerb = (phrase) => new RegExp(`\\b(?:${plain_english_1.FINITE.split("|").filter(verb => !verb.startsWith("[") && !/^(?:works?|uses?|means|needs?|shows?|falls?|rises?|covers?|moves?|lives?|left|set|found|passes|lies|stands?)$/.test(verb.replace(/\?$/, ""))).join("|")})\\b`).test(phrase);
 const plainTitle = (fullTitle) => (0, plain_english_1.capitalize)(fullTitle.replace(/ \([^()]*\)$/, "").replace(/^List of /, ""));
 function excerptHook(heading, body, fullTitle, article = "") {
-    const text = pickTitle(heading, body, fullTitle, article), title = plainTitle(fullTitle), sentences = typeof body === "string" ? [body] : body;
+    // "Or the planet's gravity might break Phobos apart" makes sense without its first word.
+    const sentences = (typeof body === "string" ? [body] : body).map(line => line.replace(/^Or,? (?=\p{L})/u, "")).map(plain_english_1.capitalize);
+    const text = pickTitle(heading, sentences, fullTitle, article), title = plainTitle(fullTitle);
     const least = weakness(text, title, heading), claim = least === undefined ? text : statement(sentences, title, least, heading, article);
     // "What was the Gupta Empire?" beats a title that the first sentence repeats word for word.
     // "The Maldives is the smallest country in Asia by land" is worth saying twice.
@@ -4569,6 +4577,8 @@ function statement(sentences, title, least, heading = "", article = "") {
             const once = shorterForms(start, happened, datable);
             for (const cut of new Set([start, ...once, ...once.flatMap(form => shorterForms(form, happened, datable))])) {
                 const rest = dropped(start, cut);
+                if (cut !== start && stopsShort(cut, rest))
+                    continue;
                 // "The first person to climb the peak and ski down" may not be the first to climb it.
                 if (cut !== start && /\b(?:first|only|last|[a-z]{3,}est|most|least)\b/i.test(cut) && /^ and (?!(?:is|are|was|were|has|have|had|can|it|they|he|she)\b)/.test(rest))
                     continue;

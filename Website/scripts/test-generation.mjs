@@ -2804,6 +2804,13 @@ test("a phrase gives way to a full claim, and the claim keeps every word it need
   assert.doesNotMatch(hook("Porto", "Bridges", "The bridge crosses the river at Porto.", "It took nine years to build the arches."), /Porto took/);
   // It was not the first Hollywood film to be written.
   assert.doesNotMatch(hook("Platoon (movie)", "Introduction", "Platoon was the first Hollywood movie to be written and directed by a veteran of the Vietnam War."), /to be written$/);
+  // Half of a comparison, of a reason or of a pair of verbs.
+  assert.doesNotMatch(hook("Eastern Europe", "Economy", "Eastern Europe accounted for 12.3 percent of European production in 1950 but 14.4 in 1970."), /14\.4$/);
+  assert.doesNotMatch(hook("Archean", "Geology", "The slowing of plate tectonics was probably because of an increase in the viscosity of the mantle due to outgassing of its water.", "It cooled."), /probably$/);
+  assert.doesNotMatch(hook("Blood Road", "Production", "The 2017 documentary feature film Blood Road was mainly shot and produced in Laos with assistance from the government.", "It won an award."), /shot$/);
+  assert.doesNotMatch(hook("Wind", "Introduction", "Warm air rises.", "Higher-pressure air from surrounding areas pushes in to take the place of the warm, rising air."), /the warm$/);
+  assert.doesNotMatch(hook("Phobos", "Future", "It could crash into Mars.", "Or the planet's gravity might break Phobos apart, creating a thin ring around Mars."), /^Or /);
+  assert.doesNotMatch(hook("Laos", "Cinema", "A commercial feature-length film was Sabaidee Luang Prabang, made in 2008.", "The 2017 documentary feature film Blood Road was mainly shot and produced in Laos with assistance from the government."), /shot$/);
   assert.doesNotMatch(hook("Eocene", "Introduction", "The Eocene is not only known for containing the warmest period during the Cenozoic.", "It also marked the decline into an icehouse climate."), /not only/);
   assert.doesNotMatch(hook("Hanoi", "Food", "More than 1,000 stores in Hanoi were found to be selling both meats.", "Residents welcomed the decision online."), /both meats/);
   assert.doesNotMatch(hook("Polynesia", "History", "The islands developed into several kingdoms.", "Some, like the Tu'i Tonga Empire, came to dominate nearby island groups."), /^Some,/);
