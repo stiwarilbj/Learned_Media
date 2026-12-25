@@ -2657,6 +2657,16 @@ test("a number that lost its raised digits never reaches a card", () => {
 test("formal wording becomes everyday English without changing the claim", () => {
   const {plainSentences} = require("../lib/plain-english.ts"), plain = text => plainSentences(text).join(" ");
   assert.equal(plain("The harbour was enlarged in the late 19th century."), "The harbour was enlarged in the late 1800s.");
+  // What a record is measured by, and when a claim holds, stays in the sentence.
+  assert.match(plain("It is the largest lake in the country (by volume)."), /by volume/);
+  assert.match(plain("The road is open to cars (when dry) and to walkers."), /when dry/);
+  // An item in a list isn't the result of the ones before it.
+  assert.equal(plainSentences("Gradual changes include sea level change, oceanic anoxic events, increasing aridity, and a shift in ocean circulation driven by climate change.").length, 1);
+  // An event happens and a ceremony takes place, but trees and ores don't "happen".
+  assert.equal(plain("The first earthquake occurred in 1906 near the coast."), "The first earthquake happened in 1906 near the coast.");
+  assert.equal(plain("If this occurs, a foul is called and the player sits down."), "If this happens, a foul is called and the player sits down.");
+  assert.match(plain("The surrender ceremony occurred in Nanjing in September 1945."), /ceremony took place in Nanjing/);
+  for (const thing of ["Still, some broadleaf trees also occur, including birch and aspen.", "Some of the largest copper deposits in the world occur."]) assert.doesNotMatch(plain(thing), /happen/, thing);
   // "The 1900s" could mean ten years, and a century before Christ counts backwards.
   assert.match(plain("Many roads were paved in the 20th century."), /the 20th century/);
   assert.match(plain("The temple was built in the 15th century BC."), /the 15th century BC/);
@@ -2748,6 +2758,18 @@ test("a full claim from the passage replaces a title that says too little", () =
     ["Water is safe to drink, providing it has been boiled first.", /drink$/], ["Matters were confirmed by the court only when the king agreed.", /confirmed/],
     ["He was the first president to do so.", /do so$/], ["Everyone there had an itchy rash all over.", /all$/],
   ]) assert.doesNotMatch(hook(["It was a long year.", sentence], "Bhutan"), wrong, sentence);
+  assert.doesNotMatch(hook(["This is a drink.", "Beer is sold in 0.2-litre, 0.3-litre and 0.5-litre measures."], "Austria", "Cuisine"), /litre$/);
+  // A later reversal, a tradition and a made-up setting may not turn into a plain fact.
+  for (const [sentence, wrong] of [
+    ["The senator was convicted of fraud and was later cleared of all charges.", /^The senator was convicted of fraud$/], ["The statue was built by the Romans, as local tradition has it.", /by the Romans$/],
+    ["The team won every match, including two that were later annulled.", /every match$/], ["The bridge was closed to traffic during heavy storms.", /to traffic$/],
+    ["In theory, the engine produces unlimited power.", /^(?:When )?the engine produces/i], ["In the novel, the king murdered a rival from the north.", /^(?:When )?the king murdered/i],
+  ]) assert.doesNotMatch(hook(["Little is said of the senator, the statue, the team, the bridge, the engine or the king.", sentence], "Bhutan"), wrong, sentence);
+  // Brackets that hold a condition count too. A short name in brackets may go.
+  assert.equal(hook(["It has many uses.", "Water (only when boiled) is safe to drink."], "Water", "Properties"), "Water: Properties");
+  assert.doesNotMatch(hook(["The lake lies in the north.", "It is the largest lake in the country (by volume)."], "Lake Tana"), /in the country$/);
+  assert.equal(hook(["The end came slowly.", "Tuberculosis (TB) kills more people than any other infection."], "Medicine", "Illness"), "Tuberculosis kills more people than any other infection");
+  assert.doesNotMatch(hook(["Writing for Rolling Stone, Peter Travers praised the cast.", "That gave it 3 stars."], "Wind River (film)"), /Writing for/);
   assert.doesNotMatch(hook(["WALL-E watches a film.", "On what is presumed to be an old Betamax tape."], "Betamax"), /^On what/);
   // The card maker can tell a real title from the topic's name, a bare heading or half a phrase.
   for (const weak of ["Exploration", "Exploration: Modes", "Ideal conditions", "The start of the story", "The climate of Peru"]) assert.equal(hasClearTitle(weak, "Exploration", "Modes"), false, weak);

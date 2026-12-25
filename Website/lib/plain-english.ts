@@ -54,6 +54,8 @@ function removeAsides(text: string, paragraph: string) {
   // "One astronomical unit (AU), is ..." has a comma that belongs to nothing once the aside is gone.
   return outsideQuotes(text, part => part.replace(/^([^,]{3,60} \([^()]*\)), (?=(?:is|are|was|were|has|have|had)\b)/, "$1 ").replace(/\s+\(([^()]*)\)/g, (whole, aside: string) => {
     if (/^(?:\d|[a-z]|[ivx]+)$/.test(aside) || /\b(?:not|except|excluding|only|if|unless|without)\b/i.test(aside)) return whole;
+    // "The largest lake (by volume)" and "open to cars (when dry)" claim less than the words around them.
+    if (/^(?:when|until|depending|provided|assuming|by (?:total |land |surface )?(?:area|volume|population|mass|weight|length|size|height|depth|number|revenue|value|sales|discharge|flow))\b/i.test(aside) && wordCount(aside) < 6) return whole;
     if (/^[A-Z][A-Za-z0-9&-]{1,9}$/.test(aside) && paragraph.split(aside).length > 2) return whole;
     return "";
   }));
@@ -224,6 +226,8 @@ function reshape(text: string, paragraph: string): string[] {
     const ending = text.match(new RegExp(`^([^;:]{35,}?),? (?:and )?(?:thus |thereby |therefore |eventually |effectively )?(${Object.keys(endings).join("|")}) ([^;:]{12,}\\.)$`));
     const when = ending && tense(ending[1]);
     if (ending && when && text.charAt(ending[1].length) === "," && !conditional.test(ending[1])
+      // "Changes include higher seas, increasing aridity, and a shift in currents" is one list.
+      && !(/\b(?:include[sd]?|including|such as)\b.*,/.test(ending[1] + ",") && /, (?:and|or) /.test(ending[3]))
       // "New Orleans, which had been flooded, resulting in ...": "This" would point at the wrong half.
       && !/, (?:which|who|whose|whom|where|when)\b/.test(ending[1]) && !/^(?:up|out|sense|use|rise|when|in|with|at|on|by|after|before|as|from|for|off|down|away|behind|only)\b/.test(ending[3])
       && !/, [^,]*$/.test(ending[1].slice(-12)) && !/(?:,| and) (?:and )?[a-z]+ing |,.*,/.test(ending[3])) {
