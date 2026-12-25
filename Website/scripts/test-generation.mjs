@@ -2722,10 +2722,10 @@ test("titles name what happened instead of announcing the topic", () => {
   assert.equal(hook(["What Overbeck saw worried him.","Overbeck travelled to Turin and brought Nietzsche to a psychiatric clinic in Basel."]), "Overbeck travelled to Turin");
   assert.equal(hook(["Thompson was the fourth prime minister of Canada, serving from 1892 until his death in 1894."]), "The fourth prime minister of Canada");
   assert.equal(hook(["The team Alinghi trains there.","They were the first European team to win the America's Cup in 2003."]), "The first European team to win the America's Cup");
-  assert.equal(hook(["Laundry Service came out in 2001 and sold well."], "Shakira", "2001–2004: Laundry Service and English transition"), "Laundry Service and English transition");
+  assert.equal(hook(["Laundry Service came out in 2001 and sold well."], "Shakira", "2001–2004: Laundry Service and English transition"), "Laundry Service came out in 2001");
   assert.equal(hook(["Around 11.6 million people live in Belgium.","It's a founding member of the European Union and is home to its headquarters."], "Belgium"), "A founding member of the European Union");
   // Majer was the follower, not Schopenhauer.
-  assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /follower/);
+  assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /^(?!Majer was ).*follower/);
   assert.doesNotMatch(hook(["Newborn babies sleep about 18 hours per day.","At 1 year, a baby sleeps for about 14 hours."], "Sleep"), /^A baby sleeps$/);
   assert.equal(hook(["A caldera is a basin-like feature formed by collapse of land."], "Volcano", "Caldera"), "What is a caldera?");
   assert.equal(hook(["Lakes on Titan look like those on Earth."], "Lake", "Distribution"), "Lake: Distribution");
@@ -2735,11 +2735,55 @@ test("titles name what happened instead of announcing the topic", () => {
     assert.doesNotMatch(hook(["It was a long year.", sentence]), wrong, sentence);
 });
 
+test("a full claim from the passage replaces a title that says too little", () => {
+  const {excerptHook, hasClearTitle} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title, section = "Introduction") => excerptHook(section, sentences, title, sentences.join(" "));
+  assert.equal(hook(["The end came slowly.", "Chicken is the most widely-eaten meat in Morocco."], "Morocco", "The cuisine of Morocco"), "Chicken is the most widely-eaten meat in Morocco");
+  assert.equal(hook(["Stephen Grover Cleveland was an American politician.", "He vetoed several bills in his second term."], "Grover Cleveland"), "Cleveland vetoed several bills in his second term");
+  assert.equal(hook(["Antiquarians studied history with care.", "They usually were wealthy people."], "History of archaeology", "Antiquarians"), "Antiquarians usually were wealthy people");
+  assert.doesNotMatch(hook(["Exploration has long shaped trade."], "Exploration"), /’s long/);
+  // A place keeps its second half, and nothing the claim depends on may go.
+  for (const [sentence, wrong] of [
+    ["Carol Bair and her husband visited the park from York, Pennsylvania.", /from York$/], ["Yiddish can be heard mainly in Buenos Aires, Argentina and São Paulo, Brazil.", /mainly in Buenos Aires$/],
+    ["Water is safe to drink, providing it has been boiled first.", /drink$/], ["Matters were confirmed by the court only when the king agreed.", /confirmed/],
+    ["He was the first president to do so.", /do so$/], ["Everyone there had an itchy rash all over.", /all$/],
+  ]) assert.doesNotMatch(hook(["It was a long year.", sentence], "Bhutan"), wrong, sentence);
+  assert.doesNotMatch(hook(["WALL-E watches a film.", "On what is presumed to be an old Betamax tape."], "Betamax"), /^On what/);
+  // The card maker can tell a real title from the topic's name, a bare heading or half a phrase.
+  for (const weak of ["Exploration", "Exploration: Modes", "Ideal conditions", "The start of the story", "The climate of Peru"]) assert.equal(hasClearTitle(weak, "Exploration", "Modes"), false, weak);
+  for (const clear of ["What is tephra?", "Esen later unified the Mongol tribes", "Over 3,000 species of fungi", "The highest mountain on Earth"]) assert.equal(hasClearTitle(clear, "Exploration", "Modes"), true, clear);
+});
+
+test("a passage with a clear title goes ahead of a close one without", async () => {
+  const {hasClearTitle, excerptChoices, excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const articleText = "Little is written here.\n\n== Modes ==\nExploration usually follows a sequence, in which four stages can be identified by careful observers. The first phase is search, in which the subject moves around to contact relevant stimuli, to which the subject then pays attention for a while. Attention is then paid to many small details of the place."
+    + "\n\n== Results ==\nDutch crews mapped the coast of the island in 1644. They named several bays after their ships. The maps were later copied by other sailors.";
+  installNetworkMock({articleText});
+  const {card: first} = await generateFeedFact(cardArgs("clear-title", {apiKey: ""}));
+  assert.equal(first.evidence[0].section, "Results");
+  assert.ok(hasClearTitle(first.hook, first.sources[0].title, "Results"), first.hook);
+  // The passage that was passed over ranks first by itself, and it still gets its turn.
+  const [best] = excerptChoices({title: "Exploration", url: "u", canonicalUrl: "u", extract: articleText}, "Exploration", 3, 5, "varied");
+  assert.equal(best.section, "Modes");
+  assert.equal(hasClearTitle(excerptHook(best.section, best.lines.map(line => line.text), "Exploration", articleText), "Exploration", "Modes"), false);
+  const {card: second} = await generateFeedFact(cardArgs("clear-title", {apiKey: "", avoid: [rememberFact(first)]}));
+  assert.equal(second.evidence[0].section, "Modes");
+});
+
+test("passages of one sentence wait until fuller ones are used", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "== Rivers ==\nThe Yukon River crosses the whole of Alaska from east to west.\n\n== Ports ==\nThe harbor at Nome handles most of the freight for the western coast. Barges carry fuel and food up the rivers each summer. Ice closes the harbor for about half of every year.";
+  const choices = excerptChoices({title: "Alaska", url: "u", canonicalUrl: "u", extract}, "Alaska", 3, 5, "varied");
+  assert.equal(choices[0].section, "Ports");
+  const firstShort = choices.findIndex(choice => choice.lines.length === 1);
+  assert.ok(firstShort > 0 && choices.slice(firstShort).every(choice => choice.lines.length === 1));
+});
+
 test("every title says something about its own passage", () => {
   const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
   const hook = (sentences, title = "Paraguay", section = "Introduction", article = "") => excerptHook(section, sentences, title, article || sentences.join(" "));
   assert.equal(hook(["Most people there speak both.", "Paraguay has two official languages: Spanish and Guarani."]), "Paraguay’s two official languages");
-  assert.equal(hook(["Work was hard to find.", "Kawabata moved to Kamakura in 1934."], "Yasunari Kawabata", "Career"), "Moving to Kamakura");
+  assert.equal(hook(["Work was hard to find.", "Kawabata moved to Kamakura in 1934."], "Yasunari Kawabata", "Career"), "Kawabata moved to Kamakura in 1934");
   assert.equal(hook(["Trade slowed for years.", "It ended with the fall of Constantinople."], "Silk Road"), "The fall of Constantinople");
   assert.equal(hook(["Food was scarce that winter.", "Its arms carry 10 hooked claws and it hunts at night."], "Colossal squid"), "10 hooked claws");
   assert.equal(hook(["Few visitors came, but those who did were told of Edwin Hubble."], "Cosmology"), "Cosmology and Edwin Hubble");

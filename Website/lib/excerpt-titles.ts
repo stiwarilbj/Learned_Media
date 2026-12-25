@@ -10,8 +10,8 @@ const pronoun = /\b(?:it|its|they|their|them|he|his|him|she|her|this|these|that|
 const dullPhrase = /\b(?:interesting|features?|vast|age|number|variety|range|part|form|kind|type|result|series|set|group|member|example|way|lot|term|name|list|period|process|system|role|case|means|factor|aspect|basis|view|sense|level|degree|time|year|century|decade|day|month|study|report|article|section|version|combination|majority|total|average|percentage|similar|different|particular|certain|specific|significant|important|major|main|general|various|new|same|other|single|given|large|small|great|high|low|strong|good|proper|key|common|separate|total|only|first|second|relatively|very|more|less|most|few|further)\b/i;
 const titleLength = (text: string) => { const words = wordCount(text); return words >= 3 && words <= 11 && text.length <= 72 && !cutShort.test(text); };
 /** "Highways like U" was cut at the first period of "U.S." */
-const cutShort = /(?<!\b(?:hepatitis|vitamin|plan|type|group|influenza|class|grade|series|section|malaria|division|league|world war)) (?:[A-Z]|Dr|Mr|Mrs|Ms|St|Jr|Sr|No|Mt|Gen|vs?)$/i;
-const clean = (text: string) => capitalize(text.trim().replace(/[.,;:]+$/, "").replace(/(?<! comes) (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also|often|soon|later|still|never|always)$/, ""));
+const cutShort = /(?<!\b(?:hepatitis|vitamin|plan|type|group|influenza|class|grade|series|section|malaria|division|league|world war)) (?:[A-Z]|Dr|Mr|Mrs|Ms|St|Jr|Sr|No|Mt|Gen|vs?)$| do(?:ing)? (?:so|this|that|it)$| known to \w+$| (?:all|any|each|even|just|such)$/i;
+const clean = (text: string) => capitalize(text.trim().replace(/[.,;:]+$/, "").replace(/^(When .{12,}) (?:at first|as well)$/, "$1").replace(/(?<! comes) (?:in|on|at|of|for|to|by|with|from|and|or|as|than|also|often|soon|later|still|never|always)$/, ""));
 
 /** Words that make a claim less than certain, or less than general. A title may not drop them. */
 const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|could|would|arguably|reportedly|allegedly|supposedly|apparently|said|thought|believed?s?|considered|claim(?:s|ed)?|regarded|seen as|rumou?red|disputed|legend|myth|sometimes|formerly|once|never|not|nearly|almost|if|whether|suggest(?:s|ed)?|argued?|proposed|estimat(?:ed|es?)|seem(?:s|ed)?|appear(?:s|ed)?)\b|n't\b/i;
@@ -19,6 +19,8 @@ const hedge = /\b(?:probably|possibly|perhaps|maybe|likely|unlikely|may|might|co
 const condition = /\b(?:(?:but|and|or|is|are|was|were) only|only (?:if|when|for|in|on|at|after|with|by|to|as|from|true)|if|unless|until|except\w*|exclud\w+|barring|provid(?:ed|ing) (?:that|it|they|you|he|she|the|there|a|an)|assuming|depend\w*|pending|notwithstanding|without|no|not|never|cannot|must|should|needs?|as long as|so long as|subject to|given|otherwise|however|rather|instead)\b|n't\b/i;
 /** What a sentence says beyond the part used as a title. */
 const dropped = (sentence: string, title: string) => sentence.replace(title, "");
+/** "York, Pennsylvania" and "Buenos Aires, Argentina" are single places. */
+const splitsPlace = (sentence: string, title: string) => / \p{Lu}[\p{L}’'.-]+$/u.test(title) && /^, \p{Lu}/u.test(dropped(sentence, title));
 const limited = /\b(?:until|before|after|when|where|while|since|that|which|who|whose|at the time|at that time|at (?:its|the) (?:height|peak)|outside|except|excluding|besides|apart from|other than|according to|by some|if|as of|so far|then|with)\b/i;
 
 /** "The smallest yet the most populous", "one of the fastest growing in the world" and "the largest economy in the region" leave out what they are about. */
@@ -114,6 +116,9 @@ const roleOfNothing = /^an? (?:\S+ ){0,3}(?:number|variety|range|part|form|kind|
 /** "The Danube flows ..." and "Bellow wrote ..." are about the Danube and Saul Bellow. "Danube Island is ..." is not. */
 function opensWith(line: string, title: string) {
   const start = normalizedText(line).replace(/^the /, "") + " ", name = normalizedText(title.replace(/ \([^()]*\)$/, "")).replace(/^the /, ""), last = name.split(" ").at(-1)!;
+  // "Stephen Grover Cleveland was ..." is about Grover Cleveland.
+  const full = line.match(/^((?:\p{Lu}[\p{L}.’'-]+ ){3,5})(?:is|was) /u)?.[1];
+  if (full && name.includes(" ") && name.split(" ").every(word => normalizedText(full).split(" ").includes(word))) return true;
   return [name, last].some(word => word.length > 2 && start.startsWith(word + " ") && (start === word + " " || /^(?:is|was|are|were|has|have|had|can|does|did|[a-z]+s|[a-z]+ed|began|became|made|grew|went|took|won|led|left|wrote|built)\b/.test(start.slice(word.length + 1))));
 }
 /** Whether a sentence, or the "It" that starts it, is about the topic. */
@@ -213,7 +218,7 @@ const sectionQuestions: [RegExp, (name: string, are: boolean, alive: boolean, ov
   [/^(?:mechanism|mechanism of action|operation|how it works)$/i, (name, are) => `How ${name} work${are ? "" : "s"}`]
 ];
 
-const notName = /^(?:The|An?|In|On|At|By|And|But|As|When|For|From|After|Before|With|While|Although|Both|Then|His|Her|He|She|Their|They|Its?|Like|Unlike|Under|To|Of|If|Even|Only|Some|Many|Most|Much|More|However|Later|Also|This|That|These|Those|There|During|Since|Because|Despite|Following|Through|Throughout|Around|About|Over|Until|Once|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Other|Others|Another|Each|Every|All|No|Not|Several|Few|People|Today|Now|Still|Yet|So|Such|Instead|Soon|Here|What|Who|Where|Why|How|Which|You|Your|We|Our|My|Early|Late|Modern|Scientists|Researchers|Critics|Scholars|Historians|President|Vice|Senator|Congressman|Governor|Justice|King|Queen|Emperor|General|Prince|Sir|Dr|Mr|Mrs|Ms|St|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|AD|BC|CE|BCE|God|Earth|English|Latin|Greek|French|German|Spanish|Arabic|Chinese|Japanese|Russian|Italian|Dutch|Portuguese|[A-Z][a-z]+(?:ish|ese|ians?|cans?|eans?)|[A-Z]|[IVXL]+)$/;
+const notName = /^(?:Especially|Particularly|Notably|Namely|Including|Might|Can|Should|Would|Could|Must|Is|Are|Was|Were|Do|Does|Did|Has|Have|Had|Be|The|An?|In|On|At|By|And|But|As|When|For|From|After|Before|With|While|Although|Both|Then|His|Her|He|She|Their|They|Its?|Like|Unlike|Under|To|Of|If|Even|Only|Some|Many|Most|Much|More|However|Later|Also|This|That|These|Those|There|During|Since|Because|Despite|Following|Through|Throughout|Around|About|Over|Until|Once|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Other|Others|Another|Each|Every|All|No|Not|Several|Few|People|Today|Now|Still|Yet|So|Such|Instead|Soon|Here|What|Who|Where|Why|How|Which|You|Your|We|Our|My|Early|Late|Modern|Scientists|Researchers|Critics|Scholars|Historians|President|Vice|Senator|Congressman|Governor|Justice|King|Queen|Emperor|General|Prince|Sir|Dr|Mr|Mrs|Ms|St|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|AD|BC|CE|BCE|God|Earth|English|Latin|Greek|French|German|Spanish|Arabic|Chinese|Japanese|Russian|Italian|Dutch|Portuguese|[A-Z][a-z]+(?:ish|ese|ians?|cans?|eans?)|[A-Z]|[IVXL]+)$/;
 const wideName = /^(?:the )?(?:United (?:States|Kingdom|Nations)|U\.?S\.?|UK|Europe|Asia|Africa|America|(?:North|South|Latin|Central) America|England|Britain|Great Britain|World War(?: I| II| One| Two)?|(?:First|Second) World War|Congress|Parliament|Senate|(?:North|South|East|West)|Soviet Union|European Union|Civil War|Constitution|White House|Supreme Court|House of Representatives|U\.?S\.? (?:Constitution|Senate|Congress|House of Representatives|Supreme Court)|(?:Republican|Democratic) Party|(?:East|West) Coast|Founding Fathers|Christ|Christmas|Internet|Sun|Moon)$/;
 /** "Blunt" is "Emily Blunt" when her article says so and names nobody else like that. */
 function wholeName(surname: string, article: string) {
@@ -279,7 +284,7 @@ function phraseHooks(sentences: readonly string[], title: string, article: strin
     const owned = text.match(new RegExp(`^(?:The )?([^,;:.]{2,40}?) (?:also |now |still )?(has|have|had|is divided into|is made up of|consists of|contains) ((?:[\\p{L}\\d’'-]+ ){1,5}?[\\p{L}’'-]+)${nounEnd}`, "u"));
     if (owned && pairs && !doubtful && about(at, owned[1])) {
       const thing = owned[3].replace(/^(?:an?|the|its|his|her|their) /, ""), words = thing.split(" ");
-      if (words.length > 1 && words.length < 6 && !dullNoun.test(words.at(-1)!) && !/^(?:been|become|to|not|no|only|also|had|[a-z]+(?:ed|en|ght|ung|own|one))$/.test(words[0]) && !/ (?:of|to|by)$/.test(thing) && !dullPhrase.test(thing.replace(/\b(?:first|second|only|high|low|large|small|strong|new|same|major|main|different|separate)\b/g, "")) && !/(?:tion|ment|ity|ness)s?$/.test(words.at(-1)!)) add(`${owner} ${thing}`, 3.6 + later);
+      if (words.length > 1 && words.length < 6 && !dullNoun.test(words.at(-1)!) && !/^(?:been|become|to|not|no|only|also|had|since|never|always|already|often|ever|yet|now|just|once|sometimes|[a-z]+(?:ed|en|ght|ung|own|one|[a-z]{2}ly))$/.test(words[0]) && !/^long (?:been|had|held|drawn|known|[a-z]+ed)\b/.test(thing) && !/ (?:of|to|by)$/.test(thing) && !dullPhrase.test(thing.replace(/\b(?:first|second|only|high|low|large|small|strong|new|same|major|main|different|separate)\b/g, "")) && !/(?:tion|ment|ity|ness)s?$/.test(words.at(-1)!)) add(`${owner} ${thing}`, 3.6 + later);
     }
     // "He moved to Tokyo in 1932."
     const act = text.match(/^(?:In [^,]{4,30}, |At [^,]{2,20}, |After [^,]{4,40}, )?((?:The )?[\p{L}.’'-]+(?: [\p{L}.’'-]+){0,3}?) (?:also |then |later |first |soon |eventually |finally |even |once )?([a-z]+) ([^,;:]{4,70}?)(?=[,;:.]|$)/u);
@@ -336,10 +341,104 @@ const uncapitalizedStart = (line: string) => line.charAt(0).toLowerCase() + line
 const shared = (noun: string) => /^(?:people|scientists|researchers|historians|critics|scholars|experts|authorities|officials|evidence|work|water|movement|idea|plan)$/.test(noun);
 const hasLoneVerb = (phrase: string) => new RegExp(`\\b(?:${FINITE.split("|").filter(verb => !verb.startsWith("[") && !/^(?:works?|uses?|means|needs?|shows?|falls?|rises?|covers?|moves?|lives?|left|set|found|passes|lies|stands?)$/.test(verb.replace(/\?$/, ""))).join("|")})\\b`).test(phrase);
 
+const plainTitle = (fullTitle: string) => capitalize(fullTitle.replace(/ \([^()]*\)$/, "").replace(/^List of /, ""));
 export function excerptHook(heading: string, body: string | readonly string[], fullTitle: string, article = "") {
+  const text = pickTitle(heading, body, fullTitle, article), title = plainTitle(fullTitle);
+  const least = weakness(text, title, heading);
+  return least === undefined ? text : statement(typeof body === "string" ? [body] : body, title, least) ?? text;
+}
+
+/** Whether a card has a title of its own, rather than the topic's name, a bare heading or a phrase such as "Ideal conditions". */
+export function hasClearTitle(text: string, fullTitle: string, heading: string) {
+  return (weakness(text, plainTitle(fullTitle), heading) ?? 0) > -2;
+}
+
+/** How little a title says, as the least value of a sentence that should replace it. A question or a full statement says enough. */
+function weakness(text: string, title: string, heading: string) {
+  if (normalizedText(text) === normalizedText(title) || text.startsWith(title + ": ")) return -9;
+  // Half of a split sentence: "On what is presumed to be an old Betamax tape"
+  if (/^(?:On|In|At|By|From|To|For|With|Of) (?:what|which|whom)\b/.test(text)) return -9;
+  const words = wordCount(text);
+  if (/^(?:(?:About|Over|Around|Nearly|Almost|More than|At least) )?\d/.test(text)) return words < 4 ? 0 : undefined;
+  if (/\?$|^(?:How|Why|What|Where|When|Who|Inside)\b/.test(text)) return;
+  // "The start of the story" and "The climate of Peru" fit too many cards.
+  const lead = text.match(/^(?:The )?(.+?) (?:of|in) /)?.[1];
+  if (lead && words < 9 && !mainVerb.test(text) && !past.test(text) && (/^The (?:start|end|beginning|middle|top|bottom|walls?|loss|size|cost|form|rest|side|idea|use|power|creation|introduction|development|pattern|nature|spread|rise|fall|role|seriousness|purpose|importance|presence|effects?) of /.test(text) || generic.test(lead) || ofPlace.test(lead) || inPlace.test(lead))) return -2.5;
+  if (text === heading && (generic.test(text) || plainSection.test(text) || plainHeading.test(text))) return -4;
+  // "Turkmenistan and Aleksey Kuropatkin" or "Black hole in 1916"
+  if (/ in \d{4}$/.test(text) && words < 6 || / and \p{Lu}/u.test(text) && !mainVerb.test(text) && !past.test(text)) return -2.5;
+  if (text === heading.replace(/ \([^()]*\)$/, "")) return words < 4 ? .4 : undefined;
+  if (words < 4) return /\b(?:first|last|only|[a-z]{3,}est)\b/.test(text) ? -1 : -4;
+}
+
+const opener = /^(?:Hence|Thus|Therefore|Additionally|Furthermore|Moreover|Likewise|But|Still|Also|However|For example|Today|In fact|Instead|Later|Then|As a result|Yet|Even so|Despite this|Meanwhile|Eventually|Soon|Similarly|And|Even),? (?=[\p{L}\d])/u;
+const badStart = /^(?:It|They|This|These|That|Those|He|She|Its|Their|His|Her|We|You|Your|There|Here|Such|Both|Another|Others?|One|Each|So|Neither|Either|Not|Other|What|How|While|When|If|As|After|Before|Although|Though|Because|With|Without|Despite|Until|According|An example|Similar|By (?:comparison|contrast)|In (?:addition|contrast|particular|general|turn|other words|this|that|these|those|many cases)|The (?:first|second|third|last)(?! \p{Ll}+ (?:of|to|in|by|on) )|The (?:other|others|latter|former|same|following|previous|next|resulting|more|two|three)|To|Being|For|Too|Often|Usually|Sometimes|Born|Unlike|Like|Matters|All (?:two|three|four|five|six|seven|eight|nine|ten))\b|^[\d.,]+% (?:is|are|was|were|has|have|had)\b|^(?:Some|Many|Most|Few|Several|All) (?:of (?:them|these|those|it)|are|were|have|had|is|was|can|may|will|also|even|now|still|just|[a-z]+ed (?!\p{Ll}+s\b)|give|go|come|say|think|believe|live|use|make|take|get|became|began|went|came|saw|made|took|left)\b/u;
+const startsLate = /^(?:In|On|At|By|From|During|Under|Over|Among|Between|Within|Through|Throughout|Across|Along|Around|Of|Since)\b/;
+/** "The damaging effects of the famine" says which effects it means. */
+const withoutNamed = (text: string) => text.replace(/\b[Tt]he ((?:[\p{Ll}’'-]+ ){1,3})(?=(?:of|for|to|that|who|which|between|where|behind) )/gu, (whole, words: string) => words.trim().split(" ").some(word => linking.test(word)) ? whole : words)
+  .replace(/\bthe (?=\p{Ll}+ \p{Lu})/gu, "");
+/** "In March 2006, Abramoff was sentenced ..." holds without its date. "In 1970, the population was 5 million" and "At the next table, half fell ill" don't. */
+function datedStart(text: string, happened: boolean) {
+  const lead = happened ? text.match(setting)?.[0] : undefined, rest = lead ? text.slice(lead.length) : "";
+  return lead && new RegExp(`^\\w+ ${date}(?:[ -]${date})*, $`).test(lead) && !/%|\d,\d{3}|\b(?:million|billion)\b|n't\b|\b(?:not|no|never|only|every|all|percent|population|average|rate|share|cost|price|worth)\b|\b(?:was|were|had|held|stood at|reached|totall?ed|numbered) (?:\S+ )?(?:\d|(?:two|three|four|five|six|seven|eight|nine|ten|a) )/.test(rest) ? capitalize(rest) : text;
+}
+/** A complete statement for a passage whose title would only be a fragment. It can run longer than other titles, but it makes sense alone. */
+function statement(sentences: readonly string[], title: string, least: number) {
+  let best: { text: string; value: number } | undefined;
+  const surname = title.match(/ (\p{Lu}[\p{L}’'-]{2,})$/u)?.[1], subject = normalizedText(title).split(" ").filter(word => word.length > 3);
+  for (const [at, line] of sentences.entries()) {
+    const known = [...subject, ...normalizedText(sentences.slice(0, at).join(" ")).split(" ").filter(word => word.length > 3)];
+    const about = isAbout(line, at, sentences, title);
+    // "Antiquarians studied history. They collected artifacts." The first sentence says who "they" are.
+    const owner = !/^(?:It|They) /.test(line) || !at || !sentences.slice(1, at).every(text => /^(?:It|They) /.test(text)) ? undefined
+      : /^They /.test(line) ? sentences[0].match(/^(\p{Lu}[\p{Ll}-]+(?: \p{Ll}+)?s) (?=\p{Ll}+ )/u)?.[1] : about ? sentences[0].match(/^((?:The )?[^,()]{3,40}?) (?:is|was|has|had) /)?.[1] : undefined;
+    const named = owner && normalizedText(owner).split(" ").every(word => !linking.test(word)) ? line.replace(/^(?:It|They)(?= )/, owner) : surname && about ? line.replace(/^(?:He|She) /, surname + " ") : line;
+    const whole = named.replace(/ \([^()]*\)/g, "").replace(/\.$/, "").replace(opener, "").replace(/^[Ii]t was (?:discovered|found|shown|proven) that (?=\p{L})/u, "");
+    const happened = past.test(whole) && !/\b(?:is|are|has|have|can)\b/.test(whole);
+    for (const start of new Set([whole, datedStart(whole, happened)])) {
+      const aside = start.match(/^((?:[^,]|,(?=\d)){12,88}), (?=(?:which|who|where|but|such as|including|especially|usually|often|mostly|mainly|because|while|then|after which|so|as|at about|with|suggesting|resulting|causing|making|having|reaching|leaving|killing|giving|creating|allowing|forming|and (?:it|its|they|their|he|she|his|her|the|some|many|most|this|that|[a-z]+s? (?:is|are|was|were|has|have|had))) |\p{Lu})/u)?.[1];
+      const reason = start.match(/^((?:[^,]|,(?=\d)){12,88}?) because /)?.[1];
+      const act = happened && start.match(/^((?:[^,]|,(?=\d)){12,88}?) and (?:then |later )?(?:was|were|had|took|led|won|lost|became|began|built|wrote|made|left|gave|came|went|held|kept|sold|sent|brought|[a-z]{2,}ed) /)?.[1];
+      // "Islam was first brought to Madagascar in the Middle Ages by Arab traders." A record or a total may need every word.
+      const sure = happened && !/\b(?:only|last|all|every|most|least|each|[a-z]{3,}est|the first)\b/u.test(start);
+      const agent = sure && start.match(/^((?:[^,]|,(?=\d)){12,88}? (?:was|were) .+) by (?!\d|then\b)[^,]+$/)?.[1];
+      // "Cappadocia contains several underground cities carved out of unusual rock."
+      const shaped = !/\b(?:only|all|every|most|least|each|any|no|not|never|[a-z]{3,}est|first)\b|n't\b/.test(start) && start.match(/^((?:[^,]|,(?=\d)){20,88}? \p{Ll}+s) (?:carved|made|formed|found|located|known|called|built|written|designed|created|caused) (?:by|of|out|from|in|as|for|on|near|with) /u)?.[1];
+      const undatable = /\bfirst\b/.test(start), dated = sure && !undatable && start.match(/^((?:[^,]|,(?=\d)){20,88}) (?:after|before|during|following) [^,]+$/)?.[1];
+      for (const cut of [start, aside, reason, act, agent, dated, shaped, sure && !undatable && start.replace(endDate, "")]) {
+        if (!cut) continue;
+        const rest = dropped(start, cut);
+        // Half of a list, such as "Greek, Roman and Arabic naturalists", is not a statement.
+        if (cut !== start && (splitsPlace(start, cut) || /, /.test(cut.replace(/^[^,]*, (?=the |an? |\p{Lu})/u, "")) && /^, and /.test(rest) || /^, \p{Lu}[^,]*(?:, [^,]+)*,? and /u.test(rest) && !/\b(?:two|three|four|five|six|seven|eight|nine|ten|both|\d+)\b/.test(cut))) continue;
+        if (cut !== start && (hedge.test(rest) || condition.test(rest) || /\b(?:when|whenever|once|though|although|despite)\b/.test(rest) || /\bbetween\b(?!.* and )|\b(?:both|either|neither|not|no|never|divided|split|consists?|combin\w+)\b|n't\b/.test(cut))) continue;
+        // "Madigan wrote that despite his bombast" stops before the point.
+        const clause = cut === start ? undefined : cut.match(/^.*\b(?:that|which|who|where|when|while|because|if|as) (.*)$/)?.[1];
+        if (clause !== undefined && (/^(?:despite|although|though|if|when|while|in|with|by|after|before)\b/.test(clause) || !hasVerb.test(clause))) continue;
+        const text = cut.replace(/ also(?= )/, "").replace(/ (?:as well|too)$/, ""), words = wordCount(text);
+        if (words < 4 || words > 16 || text.length > 92 || /["“”()\[\]:;?]/.test(text) || badStart.test(capitalize(text)) || cutShort.test(text) || !hasVerb.test(text) || cut !== start && !mainVerb.test(text) && !past.test(text) && (startsLate.test(text) || !hasVerb.test(text.split(" ").slice(1, -1).join(" "))) || start.includes(", ") && /^\S+(?:ed|ing) (?:by|from|in|to|with|on|at|and|as|for|into|under|out|up) /.test(text) || linking.test(text.split(" ").at(-1)!)) continue;
+        // "Stars get brighter as they age" explains its own "they".
+        const own = text.replace(/(?<=\S+ \S+ .*)\b(?:(?:as|because|when|if|that|before|after|until|while|where|and) (?:it|they)|its|their)\b/g, "").replace(/ that (?!(?:year|time|day|period|era|point|number|way|city|country|area|region|war|case|same)\b)/g, " ");
+        if (pronoun.test((surname && text.startsWith(surname) || text.startsWith(title) || /^\p{Lu}[\p{L}.]+ \p{Lu}/u.test(text) ? own.replace(/\b(?:his|her)\b/g, "") : own).replace(/\b(?:which|who)\b/g, "")) || !/\bthere (?:is|are|was|were)\b/.test(own) && /\bthere\b/.test(own) || /\b(?:respectively|therefore|thus|then|instead|however|here|too|such|above|below|aforementioned|mentioned|listed|article|section|figure|table|example)\b/.test(own)) continue;
+        if (/\b(?:different|similar|lower|higher|larger|smaller|better|worse|later|earlier|one|two|three|four|five|six|many|few|so|dozens|hundreds|thousands|millions|others?|same)$/.test(text) || /^The (?:largest|smallest|biggest|highest|lowest|main|other|remaining|northern|southern|eastern|western) \p{Ll}+ (?:is|are|was|were|has|have|had)\b|^The (?:most|least) \p{Ll}+ (?:is|are|was|were)\b/u.test(text)) continue;
+        const missing = unexplained(withoutNamed(text), known);
+        if (missing > (least < -5 ? 1 : 0)) continue;
+        // A card of one sentence would say the same thing twice.
+        const repeated = words / wordCount(line);
+        if (sentences.length < 2 && repeated > .75) continue;
+        const value = sentenceInterest(text + ".", subject) + (at ? .5 : repeated > .85 ? -.5 : 0) + (/\p{Lu}|\d/u.test(text.slice(1)) ? .4 : 0) + (subject.some(term => normalizedText(text).includes(term)) ? .3 : 0) - Math.max(0, words - 10) * .3 + (words < 7 ? .5 : 0) - missing * 1.5
+          // "Cleveland was an American politician" is true of thousands of people.
+          - (/ (?:is|was) an? (?:\p{L}+ ){0,2}\p{Ll}+$/u.test(text) ? 2 : 0);
+        if (!best || value > best.value) best = { text: capitalize(text), value };
+      }
+    }
+  }
+  return best && best.value > least ? best.text : undefined;
+}
+
+function pickTitle(heading: string, body: string | readonly string[], fullTitle: string, article = "") {
   // "2001–2004: Laundry Service" is about the album, and the card already gives the years that matter.
   const section = heading.replace(/ \([^()]*\)$/, "").replace(/^\d{3,4}(?:s|[–-](?:\d{2,4}|present))?: (?=.{4})/, "");
-  const title = capitalize(fullTitle.replace(/ \([^()]*\)$/, "").replace(/^List of /, ""));
+  const title = plainTitle(fullTitle);
   const sentences = typeof body === "string" ? [body] : body, first = sentences[0] ?? "";
   // MedlinePlus headings already ask what a reader would.
   const fitting = fitsPassage(section, sentences, title, article);
@@ -406,7 +505,7 @@ export function excerptHook(heading: string, body: string | readonly string[], f
   if (word && normalizedText(word[2] ?? word[3]) !== normalizedText(title)) return `The ${word[1]} “${word[2] ?? word[3]}”`;
   // "He was the first president to serve nonconsecutive (not back-to-back) terms."
   const rank = sentences.map((line, at) => isAbout(line, at, sentences, title) && line.replace(/ \([^()]*\)/g, "").match(/ (?:is|was) (?:[\p{L}’']+ )?(the (?:first|only|last|oldest|largest|smallest) [^,;:"]{8,60})\.$/u)?.[1]).find(Boolean);
-  if (rank && !hedge.test(rank)) return capitalize(rank);
+  if (rank && !hedge.test(rank) && !cutShort.test(rank)) return capitalize(rank);
   return shortLine(sentences, terms, title) ?? shortened(first) ?? smallTitle(sentences, title) ?? title;
 }
 
@@ -426,8 +525,8 @@ function shortLine(sentences: readonly string[], subject: string[], title: strin
     // "Mars has two small moons, Phobos and Deimos, ..."
     const clause = whole.match(/^([^,]{12,72}), (?=\p{Lu}|which |who |where |but |(?:reaching|having|making|covering|giving|killing|leaving|creating|causing|becoming|forming|producing|bringing|allowing|helping|including|measuring|stretching|rising|growing|spreading|ending|beginning|starting|showing|leading|turning|sending|forcing|destroying|losing|winning|earning|selling|carrying|marking|adding|ranging|averaging) |and (?:it|they|he|she|the|its|their) )/u)?.[1]
       ?? whole.match(/^([^,]{12,64}?) and (?=(?:it|they|he|she|new ones|others|some|many|most) )/)?.[1];
-    for (const cut of new Set([whole, listed ?? "", clause && !/\b(?:that|which|who|if|when)\b|^\S+(?:ed|ing)\b/.test(clause) ? clause : ""])) {
-      if (cut !== whole && (!cut || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut) || condition.test(dropped(whole, cut)) || /\b(?:when|whenever|once|though|although|despite)\b/.test(dropped(whole, cut)))) continue;
+    for (const cut of new Set([whole, listed ?? "", clause && !/\b(?:that|which|who|if|when)\b|^(?:\S+(?:ed|ing)|Born)\b/.test(clause) ? clause : ""])) {
+      if (cut !== whole && (!cut || splitsPlace(whole, cut) || /\b(?:between|both|not|n't|only|by|of|divided|split|consists?|combin\w+)\b/.test(cut) || hedge.test(cut) || condition.test(dropped(whole, cut)) || /\b(?:when|whenever|once|though|although|despite)\b/.test(dropped(whole, cut)))) continue;
       const undated = cut.replace(/ (?:(?:more|less) than |about |around |over |nearly |almost )?[\d,.]+ (?:million |billion )?years ago$/, "");
       // "Mammoths lived here until 10,000 years ago" needs its date.
       const text = /n't\b|\b(?:not|no|never|only|still)\b|\b(?:until|since|before|from|by|between|than|as|for)$/.test(undated) ? cut : undated, words = wordCount(text);
@@ -443,7 +542,7 @@ function shortLine(sentences: readonly string[], subject: string[], title: strin
   }
   return best && best.value > least ? best.text : undefined;
 }
-const dullStart = /^The (?:first|second|last|other|latter|former),|^(?:So|There|Here|One|Some|Others?|Another|Such|Both|Each|Many|Most|Several|Few|An example|Examples?|Similar|What|How|While|When|If|As(?! an? )|After|Before|Although|Because|With|Without|Despite|In (?:addition|contrast|particular|general|turn|other words))\b/;
+const dullStart = /^The (?:first|second|last|other|latter|former),|^The (?:most|least) [a-z]+ (?:is|are|was|were)\b|^(?:So|There|Here|One|Some|Others?|Another|Such|Both|Each|Many|Most|Several|Few|An example|Examples?|Similar|What|How|While|When|If|As(?! an? )|After|Before|Although|Because|With|Without|Despite|In (?:addition|contrast|particular|general|turn|other words))\b/;
 
 /** "Dust rings", when nothing else in the passage stands out. */
 function smallTitle(sentences: readonly string[], title: string) {
