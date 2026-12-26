@@ -356,7 +356,7 @@ const shared = (noun: string) => /^(?:people|scientists|researchers|historians|c
 const hasLoneVerb = (phrase: string) => new RegExp(`\\b(?:${FINITE.split("|").filter(verb => !verb.startsWith("[") && !/^(?:works?|uses?|means|needs?|shows?|falls?|rises?|covers?|moves?|lives?|left|set|found|passes|lies|stands?)$/.test(verb.replace(/\?$/, ""))).join("|")})\\b`).test(phrase);
 
 const plainTitle = (fullTitle: string) => capitalize(fullTitle.replace(/ \([^()]*\)$/, "").replace(/^List of /, ""));
-export function excerptHook(heading: string, body: string | readonly string[], fullTitle: string, article = "") {
+export function excerptHook(heading: string, body: string | readonly string[], fullTitle: string, article = "", final = false) {
   // "Or the planet's gravity might break Phobos apart" makes sense without its first word.
   const sentences = (typeof body === "string" ? [body] : body).map(line => line.replace(/^Or,? (?=\p{L})/u, "")).map(capitalize);
   const text = pickTitle(heading, sentences, fullTitle, article), title = plainTitle(fullTitle);
@@ -368,7 +368,15 @@ export function excerptHook(heading: string, body: string | readonly string[], f
   // A card of one short sentence would say it twice.
   const same = sentences.length === 1 && normalizedText(claim ?? text) === normalizedText(sentences[0]);
   return (!claim || repeats ? definitionQuestion(sentences, title, heading, article) : undefined)
-    ?? (same || !claim && least !== undefined && least <= -2.5 ? answeredQuestion(sentences, title, article) : undefined) ?? claim ?? text;
+    ?? (same || !claim && least !== undefined && least <= -2.5 ? answeredQuestion(sentences, title, article) : undefined) ?? claim ?? (final && least !== undefined && least <= -2 ? openingClaim(sentences, title, heading, article) ?? reviewQuestion(heading, title) ?? linkQuestion(text, title, article) : undefined) ?? text;
+}
+
+/** "Physical chemistry and Linus Pauling" says less than "How is Linus Pauling connected to physical chemistry?" */
+function linkQuestion(text: string, title: string, article: string) {
+  const name = text.startsWith(title + " and ") ? text.slice(title.length + 5) : "";
+  if (!/^(?:the )?\p{Lu}[\p{L}.’'-]+(?: (?:of |the |de |von |van )?\p{Lu}[\p{L}.’'-]*){0,4}$/u.test(name)) return;
+  const small = uncapitalizedStart(title);
+  return `How is ${name} connected to ${article.includes(" " + small) && !article.includes(" " + title + " ") ? small : title}?`;
 }
 
 /** Whether a card has a title of its own, rather than the topic's name, a bare heading or a phrase such as "Ideal conditions". */
@@ -583,6 +591,57 @@ function statement(sentences: readonly string[], title: string, least: number, h
   if (best && best.value > (least <= -3 ? -9 : least)) return best.text;
   return least <= -3 && !relaxed ? statement(sentences, title, least, heading, article, true) : undefined;
 }
+/** "What did critics say about Wolf Totem?" */
+const reviewQuestion = (heading: string, title: string) => /^(?:critici?sms?|(?:critical )?(?:reception|response)|reviews?)$/i.test(heading) && title.length <= 45 ? `What did critics say about ${title}?` : undefined;
+/** Words after which a sentence can stop and still say something whole: "Vijaya built a city, which ...", "Tom works at a warehouse to support ...". */
+const pause = /, (?!\p{Lu})|,? (?=(?:which|who|whose|because|but|while|whereas|although|though|so that|such as|as well as|including|based on|due to|composed of|consisting of|set (?:by|in))\b)| (?=that (?:requires?|includes?|allows?|gives?|makes?|led|came|began|can|has|have|is|are|was|were)\b)| (?=and (?:not|use|can|will|is|are|was|were|has|have|had|do|does|did|may|began|became|made|took|went|gave|led|left|noticed|found|refused|it|they|he|she|(?:the|its|their|his|her) \S+ (?:is|was|are|were|has|had|can|will|\p{Ll}+ed)|\p{Ll}{3,}(?:ed|es)) )| (?=(?:to (?!the |an? |its |their |his |her |\p{Lu}|\d)|for (?:the|its|their|his|her) |because of |with (?:the|help) |by \p{Ll}+ing |after |before |during |since |where |when |at the )\p{L})/gu;
+/**
+ * The last thing to try before a bare phrase: the opening of a sentence up to such a point.
+ * What it leaves out may add detail, but may not take anything back.
+ */
+function openingClaim(sentences: readonly string[], title: string, heading: string, article: string) {
+  const surname = callName(title), kind = kindOf(title, article), subject = normalizedText(title + " " + heading).split(" ").filter(word => word.length > 3);
+  let best: { text: string; value: number } | undefined;
+  for (const [at, line] of sentences.entries()) {
+    const whole = namesItsKind(namesItsSubject(line, at, sentences, title, heading, article), at, sentences, title, kind)
+      .replace(/ \([^()]*\)/g, "").replace(/\.$/, "").replace(opener, "").replace(/^\d{2,4}: (?=\p{Lu})/u, "").replace(/^(?:On the contrary|Notably|Now),? /, "").replace(/,? however$/, "")
+      // "The Camuy River located in the northwestern region of Puerto Rico is one of the largest"
+      .replace(/^(The (?:\p{Lu}[\p{L}’'-]+ )+)located (?:in|on|at|near) [^,]*? (?=(?:is|was) (?:one|the|an?) )/u, "$1");
+    const lead = whole.match(/^(?:Several |Many |Some |Two |Three )?(?:In|On|At|By|During|After|For|With|From|Throughout|Within|years after|months after|days after) (?!(?:some|many|most|this|that|these|those|which|what|theory|general|practice|principle|other)\b)[^,]{2,90}, (?=\p{Lu}|the |an? |some |many |as many |about |over |more than |several |both |farmers |people |\p{Ll}+ \p{Lu})/u)?.[0];
+    const led = lead && !changesClaim(lead) && !/\b(?:would|could|may|might)\b/.test(whole.slice(lead.length)) && (/ years after |^Years after /.test(lead) || !/\b(?:films?|novels?|books?|plays?|movies?|episodes?|series|games?|myths?|mytholog\w+|legends?|versions?|case|example|instance|exception)\b/i.test(lead)) ? capitalize(whole.slice(lead.length)) : whole;
+    for (const start of new Set([led, whole])) {
+      const stops = [...start.matchAll(pause)].map(match => match.index).filter(index => index > 14);
+      for (const end of new Set([start.length, ...stops])) {
+        const text = start.slice(0, end).replace(/ (?:also|since)(?= \p{Ll}+(?:ed|en)\b)/u, "").replace(/[,;:]$/, ""), rest = start.slice(end).replace(/^ and (?:noticed|found|saw|realized|discovered|learned) that .*$/, ""), words = wordCount(text);
+        // "Jiang's argument that the West grew strong" and "The states of the steppes" only seem to have a verb.
+        const plain = text.replace(/ (?:argument|claim|idea|belief|fact|theory|view|evidence|hope|fear) that .*$/, "").replace(/,? (?:which|who|that)(?= (?:is|are|was|were|has|have|had|can|starred|\p{Ll}+ed)\b).*$/u, "").replace(/^(?:First |Originally )?\p{L}+(?:ed|en) (?:in|by|on|at|from) [^,]*$/u, "").replace(/^(?:The|An?) \S+ (?=of )/, "");
+        if (!hasVerb.test(plain) && !past.test(plain) || end < start.length && /^(?:In|On|At|To|By|For|With|From|During|After|Before|Until|Since|Under|Among) [^,]*$/.test(text) && !/\bthere (?:is|are|was|were)\b/.test(text)) continue;
+        // "Studies have shown that the Homoscleromorpha, a group", "was written after Munsch" and "increases from west" stop halfway.
+        if (end < start.length) {
+          const clause = text.match(/^.*\b(?:that|after|before|when|because|while|until|since|as)\b (.*)$/)?.[1];
+          if (clause !== undefined && !hasVerb.test(clause.replace(/^,.*$|, (?:an?|the) .*$/, "")) && !/^(?:the|an?|\d|early|late) /.test(clause) || / that\b(?! (?:is|are|was|were|has|have|can)\b)/.test(text) && !hasVerb.test(text.replace(/^.* that\b,? ?/, "").replace(/, (?:an?|the|like|such) .*$/, "")) || /\b(?:from|between)\b(?!.*\b(?:to|and)\b)/.test(text) && /^ (?:to|and) /.test(rest)
+            || /\p{L}ing$|\b(?:claim|offer|attempt|effort|ability|plan|right|decision|time|way|need|opportunity|chance|power|tendency|desire|order|permission|failure|refusal|able|unable|likely|ready|willing|free|difficult|easy|hard|possible|impossible)$/u.test(text) && /^ to /.test(rest) || /\b(?:needs?|needed|requires?|required|would|must|too|enough)\b/.test(text) && /^ (?:to|for|in order) /.test(rest) || /, \S+(?: \S+){0,2}$/.test(text) && !/^,/.test(rest)) continue;
+        }
+        // "was given" and "engaged" want to know what follows.
+        if (end < start.length && /\b(?:is|are|was|were|be|been) (?:\p{Ll}+ly )?\p{Ll}+(?:ed|en|t|wn|ld)$|\b(?:engaged|used|allowed|asked|forced|helped|began|started|tried|wanted|led|went|came)$/u.test(text) && !/^(?:, | because| but| which| who)/.test(rest)) continue;
+        if (words < 4 || words > 19 || text.length > 122 || !mainVerb.test(text) && !past.test(text) && !hasVerb.test(text.split(" ").slice(1).join(" ")) || cutShort.test(text) || linking.test(text.split(" ").at(-1)!) && !/ (?:is|are|was|were) (?:\p{Ll}+ly )?\p{Ll}+ed$/u.test(text)) continue;
+        if (rest && (changesClaim(rest) && !/^,? (?:because|which|who|but) |^, as (?:is|are|was|were) /.test(rest) && !(/^, (?:the|an?) /.test(rest) && !condition.test(rest)) || undone.test(rest) || stopsShort(text, rest) || splitsPlace(start, text) || /\b(?:only|all|every|most|least|each|not|no|never|either|neither|first|last|[a-z]{3,}est|between|same|enough|too|so|consists?|divided)\b|n't\b/.test(text) && !/^(?:, (?:which|who|but|because|both)| (?:because|but|which|who|and (?:it|they|he|she|the)) )/.test(rest))) continue;
+        // "Farmers, traders" and "the wolf, the bear and" are halves of a list.
+        if (/^, (?!both |as (?:is|are|was|were) )(?:[^,]+, )*(?:and|or) /.test(rest) && !/^, and (?:it|they|he|she|the \S+ (?:is|was|are|were|has|had)) /.test(rest) || /^,? and \p{Ll}+ed\b/u.test(rest) && /\b(?:is|are|was|were|be|been)$/.test(text)) continue;
+        if (/^(?:It|They|This|These|That|Those|He|She|Its|Their|His|Her|We|You|There|Here|Such|Another|Others?|Which|What|How|So|Then|In (?:other|some|many) respects|Both (?!.* and )|If|Although|Though|While|Because)\b/.test(text) || /^(?:When|As) /.test(text) && !/^When \p{Ll}[^,]{8,60}\b(?:can|will|is|are|must)\b/u.test(text) && !/^As many as /.test(text) || /[()\[\]:;?]/.test(text) || (text.match(/["“”]/g)?.length ?? 0) % 2 || /\b(?:respectively|aforementioned|instead|the (?:above|below|following|former|latter))\b/.test(text)) continue;
+        // Someone or something has to be named before "it" or "his" can stand for it.
+        const own = text.replace(title, "X").replace(/(?<=^\S+ .*)\b(?:its|their|his|her)\b/, "").replace(/ (?:that|which|who)\b/g, "");
+        if (pronoun.test(own)) continue;
+        const known = [...subject, ...normalizedText(sentences.slice(0, at).join(" ")).split(" ").filter(word => word.length > 3)];
+        const named = withoutNamed(text.replace(/["“][^"“”]+["”]/g, "")), missing = unexplained(named, subject), later = unexplained(named, known);
+        if (later > 2) continue;
+        const value = Math.min(3, sentenceInterest(text + ".", subject)) - Math.max(0, words - 11) * .35 - missing * 1.2 - (/^ (?:which|who) /.test(rest) ? 2.5 : 0) - Math.max(0, later) * .5 - (rest && !/^,? ?(?:which|who|because|but|while|such|as|including|based|and (?:it|they|the)|,)/.test(rest.trimStart()) ? words < 7 ? 1.4 : .6 : 0) - (sentences.length < 2 && !rest && start === whole ? 2 : 0) - (/^(?:All|Each|None) (?:of|two|three|four|five)\b/.test(text) ? 2 : 0) + (at ? .3 : 0) - (surname && text.startsWith(surname) ? -.3 : 0);
+        if (!best || value > best.value) best = { text: capitalize(text), value };
+      }
+    }
+  }
+  return best?.text;
+}
 /** A question that one short sentence answers: "The highest waterfall in the world is Angel Falls" or "Cleveland died of a heart attack". */
 function answeredQuestion(sentences: readonly string[], title: string, article: string) {
   for (const line of sentences) {
@@ -594,10 +653,17 @@ function answeredQuestion(sentences: readonly string[], title: string, article: 
     // "A partial solar eclipse happens when the Moon passes between the Sun and Earth"
     const [, event, , many, happens] = text.match(/^((?:(An?|The) )?[^,;:"“”]{4,50}?) (?:(happen|occur|form)|(happens|occurs|forms)) when /) ?? [];
     if (event && !pronoun.test(event) && !badStart.test(event) && !hasVerb.test(event) && !past.test(event)) return `When ${many ? "do" : "does"} ${/^(?:The|An?) /.test(event) ? event.charAt(0).toLowerCase() + event.slice(1) : uncapitalize(event + " ", article)?.trim() ?? event} ${many ?? happens.slice(0, -1)}?`;
+    const small = (name: string) => /^(?:The|An?) /.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : uncapitalize(name + " ", article)?.trim() ?? name;
+    // "The purpose of economic geology is to ..." and "The primary control on the shape of a tableland is the dip of its layers"
+    const [, matter, been] = text.match(/^(The (?:\p{Ll}+ )?(?:purpose|goal|aim|role|function|cause|reason|source|origin|control|difference|effect|result|task|job|meaning|key|name|capital|center|centre|symbol|motto|currency) (?:of|for|on|in|behind|between) (?:(?!\b(?:is|are|was|were|has|have|had|can|which|who|that)\b)[^,;:"“”]){3,70}?) (is|was) (?:to|the|an?|that) /u) ?? [];
+    if (matter && !pronoun.test(matter)) return `What ${been} ${small(matter)}?`;
+    // "Predicting the properties of compounds is one of the major goals of physical chemistry" and "... is the subject of chemical kinetics"
+    const [, being, share] = text.match(/^(?!The |An? )[^,;:"“”]{20,140}? (is|was) ((?:one of )?the (?:\p{Ll}+ )?(?:subject|goals?|aims?|purposes?|tasks?|causes?|uses|functions?|roles?) of (?:the |an? )?[\p{L} -]{4,40}?)(?:$|,)/u) ?? [];
+    if (share && !pronoun.test(share)) return `What ${being} ${share}?`;
     const [, subject, verb, rest] = text.match(/^((?:(?!\b(?:is|are|was|were|has|have|had|can|which|who|that)\b)[^,;:"“”]){4,70}?) (is|are|was|were) (.{3,})$/) ?? [];
     if (!subject || wordCount(subject) > 12 || badStart.test(subject) || pronoun.test(subject) || changesClaim(rest.split(/, | and | but /)[0]) || unexplained(withoutNamed(subject), normalizedText(title).split(" ").filter(word => word.length > 3))) continue;
     if (/^(?:Some|Many|Most|Several|Few|All|No|Every|Any|About|Over|Around|\d)/.test(subject) || past.test(subject.replace(/^(?:The |An? )?\p{Ll}+ed /u, "")) || /\b(?:believes?|says?|thinks?|argues?|may|might|must|should|would|will)\b/.test(subject)) continue;
-    const name = /^(?:The|An?) /.test(subject) ? subject.charAt(0).toLowerCase() + subject.slice(1) : uncapitalize(subject + " ", article)?.trim() ?? subject;
+    const name = small(subject);
     // "The highest waterfall in the world is Angel Falls"
     if (/^The (?:[\p{L}’'-]+ )?(?:[a-z]{3,}est|most \p{Ll}+|only|first|last) \p{Ll}+/u.test(subject) && /^(?:the |an? )?\p{Lu}/u.test(rest) && !/ (?:of|for|to|in|by)$/.test(subject)) return `${/\b(?:person|man|woman|king|queen|president|player|coach|scorer|captain|leader|ruler|governor|mayor|author|singer|astronaut|minister|emperor|driver|member|owner)\b/.test(subject) ? "Who" : "What"} ${verb} ${name}?`;
     const [, action, link, after] = rest.match(/^(?:(?:\p{Ll}+ly|also|still|now|first|often|usually|either) )?(\p{Ll}+(?:ed|en|t|n|wn|de|ld)) (?:either )?(by|in|on|at|from|of|after|for|to|as|near)? ?(.+)$/u) ?? [];

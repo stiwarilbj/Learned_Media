@@ -7,8 +7,8 @@ import type { AnswerStructure, CardExplanationMode, DisplayMode, FactCard as Fac
 import { ANSWER_STRUCTURES, answerStructureLabel, normalizeAnswerStructure, resolveQuestionInstructions } from "@/lib/answer-structure";
 import { resolveWikipediaCoordinates } from "@/lib/wikipedia";
 import { originalArticle, sourceSite } from "@/lib/card-sources";
-import { sourceRelevance } from "@/lib/relevance";
-import { buildSourceSpotlightModel, locatePassageContext, longestSharedPhraseRange, sourceLink, sourceSpotlightContextKey } from "@/lib/source-spotlight";
+import { answerRelevance, sourceRelevance } from "@/lib/relevance";
+import { buildSourceSpotlightModel, locatePassageContext, longestSharedPhraseRange, passageFor, sourceLink, sourceSpotlightContextKey } from "@/lib/source-spotlight";
 import { getSourceSpotlightState, setSourceSpotlightState, subscribeSourceSpotlight, updateSourceSpotlightState, type SpotlightContextState } from "@/lib/source-spotlight-state";
 import { cardExplanationFingerprint, getCardExplanationSelection, setCardExplanationSelection, subscribeCardExplanationSelection } from "@/lib/card-explanations";
 import { buildCardRevealModelForCard, getCardRevealProgress, revealCardThroughSentence, revealNextCardSentence, showAllCardSentences, startCardReveal, subscribeCardRevealProgress } from "@/lib/card-reveal";
@@ -69,9 +69,15 @@ function SourceCredit({ source }: { source?: WikipediaSource }) {
 }
 
 /** How closely the passage matches the card's topic. Reading it needs no model, so every source has a score. */
-function RelevanceScore({ card, source, sourceIndex }: { card: FactCardType; source: WikipediaSource; sourceIndex?: number }) {
-  const score = sourceRelevance(card, source, sourceIndex), topic = card.topicPath.at(-1);
-  return <span className="source-relevance" title={`Relevance score: how closely this article and passage match${topic ? ` “${topic}”` : " your topic"}`}>Relevance {score}%</span>;
+function RelevanceScore({ card, source, sourceIndex, text }: { card: FactCardType; source: WikipediaSource; sourceIndex?: number; text?: string }) {
+  const score = text === undefined ? sourceRelevance(card, source, sourceIndex) : answerRelevance(card, source, text), topic = card.topicPath.at(-1);
+  return <span className="source-relevance" title={text ? "Relevance score: how well this article covers the text above" : `Relevance score: how closely this article and passage match${topic ? ` “${topic}”` : " your topic"}`}>Relevance {score}%</span>;
+}
+
+/** A source under an answer, an explanation or a glossary entry. The link opens the sentence that comes closest to the text. */
+function AnswerSource({ card, source, text }: { card: FactCardType; source: WikipediaSource; text: string }) {
+  const passage = useMemo(() => passageFor(card, source, text), [card, source, text]);
+  return <span className="source-link-controls"><a href={sourceLink(source, passage)} target="_blank" rel="noreferrer" title={`Open this fact on ${sourceSite(source).name}`}>{source.title}<Icon name="external" size={11} /></a><RelevanceScore card={card} source={source} text={text} /></span>;
 }
 
 function EvidenceContextLoader({ workspaceId, cardId, sentenceIndex, expanded, evidenceIndex, source, quote, section, status }: {
@@ -560,7 +566,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
           <span className="source-spotlight-heading"><strong>Source spotlight</strong><button type="button" className="source-spotlight-close" onClick={closeSpotlight} aria-label="Close source spotlight">Close</button></span>
           {groups.map((group) => (
             <span className="source-spotlight-group" key={group.sourceIndex}>
-              <span className="source-spotlight-source"><strong>{group.source.title}</strong><a href={sourceLink(group.source, group.evidence[0])} target="_blank" rel="noreferrer" title={`Open this sentence on ${sourceSite(group.source).name}`} aria-label={`Open this sentence in ${group.source.title} on ${sourceSite(group.source).name}`}><Icon name="external" size={12} /></a></span>
+              <span className="source-spotlight-source"><strong>{group.source.title}</strong><a href={sourceLink(group.source, group.evidence[0])} target="_blank" rel="noreferrer" title={`Open this sentence on ${sourceSite(group.source).name}`} aria-label={`Open this sentence in ${group.source.title} on ${sourceSite(group.source).name}`}><Icon name="external" size={12} /></a><RelevanceScore card={card} source={group.source} sourceIndex={group.sourceIndex} /></span>
               {group.evidence.map((evidence) => {
                 const contextKey = sourceSpotlightContextKey(evidence.index);
                 const context = spotlight.contexts[contextKey];
@@ -741,7 +747,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
                     <dt>{entry.term}</dt><dd>{entry.definition}</dd>
                     <div className="answer-sources">{entry.sourceIndexes.map(sourceIndex => {
                       const source = savedGlossary.sources[sourceIndex];
-                      return source ? <a href={sourceLink(source)} key={`${entry.term}:${sourceIndex}`} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a> : null;
+                      return source ? <AnswerSource card={card} source={source} text={`${entry.term} ${entry.definition}`} key={`${entry.term}:${sourceIndex}`} /> : null;
                     })}</div>
                   </div>)}</dl>
                   : <div className="card-explanation-settings"><span>{glossaryError || "The glossary could not be created."}</span><button type="button" className="text-button" onClick={() => onExplainTerms(card.id)}>Retry</button></div>}
@@ -754,7 +760,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
           </div>
           {selectedExplanation ? <>
             <p>{selectedExplanation.text}</p>
-            <div className="answer-sources">{selectedExplanation.sources.map((source, index) => <a href={sourceLink(source)} key={`${source.canonicalUrl ?? source.url}-${index}`} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a>)}</div>
+            <div className="answer-sources">{selectedExplanation.sources.map((source, index) => <AnswerSource card={card} source={source} text={selectedExplanation.text} key={`${source.canonicalUrl ?? source.url}-${index}`} />)}</div>
           </> : adaptationLoading ? <div className="learning-loading" role="status"><span className="loading-dot" /> Writing a {explanationMode} version from this card’s sources…</div>
             : !hasGeminiKey ? <div className="card-explanation-settings"><span>Add a Gemini key to create this explanation.</span><button type="button" className="text-button" onClick={onOpenSettings}>Open Settings</button></div>
               : <div className="card-explanation-settings"><span>{adaptationError || "This explanation could not be created."}</span><button type="button" className="text-button" onClick={() => onAdaptExplanation(card.id, explanationMode)}>Retry</button></div>}
@@ -788,7 +794,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               <div className="answer-sources">
                 {card.learnMoreProvider === "wikipedia" && <SourceCredit source={card.learnMoreSources![0]} />}
                 {card.learnMoreSources!.slice(0, 3).map((source, index) => (
-                  <span className="source-link-controls" key={source.url + "-" + index}><a href={sourceLink(source)} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a>{card.learnMoreProvider === "wikipedia" && <RelevanceScore card={card} source={source} />}</span>
+                  <AnswerSource card={card} source={source} text={card.learnMoreProvider === "wikipedia" ? "" : card.learnMore!} key={source.url + "-" + index} />
                 ))}
               </div>
             )}
@@ -847,7 +853,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               {card.answerPresentation.structure === "short-explanation" && card.answerPresentation.paragraphs?.map((paragraph, index) => <p key={`${index}:${paragraph}`}>{paragraph}</p>)}
               {card.answerPresentation.fallbackReason && <p className="answer-format-note">{card.answerPresentation.fallbackReason}</p>}
             </> : <p>{card.answer}</p>}
-            <div className="answer-sources">{card.answerSources?.map((source) => <a href={sourceLink(source)} key={source.url} target="_blank" rel="noreferrer">{source.title}<Icon name="external" size={11} /></a>)}</div></div>}
+            <div className="answer-sources">{card.answerSources?.map((source) => <AnswerSource card={card} source={source} text={card.answer!} key={source.url} />)}</div></div>}
           {questionLoading && <div className="learning-loading"><span className="loading-dot" /> Gemini is reading the cited pages</div>}
           {questionError && <p className="learning-error">{questionError}</p>}
         </div>

@@ -3,6 +3,7 @@
  * instant and needs no model or key. A rule may reword a phrase or leave out an
  * aside. It never adds a claim. Citations keep the original sentence.
  */
+import { isEveryday } from "./everyday-words";
 import { contractions, phrases } from "./plain-phrases";
 
 const MONTH = "January|February|March|April|May|June|July|August|September|October|November|December";
@@ -52,7 +53,7 @@ function removeMarkup(text: string) {
 /** Drop asides in parentheses. Keep limits, list markers and an abbreviation the paragraph uses again. */
 function removeAsides(text: string, paragraph: string) {
   // "One astronomical unit (AU), is ..." has a comma that belongs to nothing once the aside is gone.
-  return outsideQuotes(text, part => part.replace(/^([^,]{3,60} \([^()]*\)), (?=(?:is|are|was|were|has|have|had)\b)/, "$1 ").replace(/\s+\(([^()]*)\)/g, (whole, aside: string) => {
+  return outsideQuotes(text, part => part.replace(/^([^,]{3,60} \([^()]*\)), (?=(?:is|are|was|were|has|have|had)\b)/, "$1 ").replace(/,(?= \([^()]*\)[.!?]$)/, "").replace(/\s+\(([^()]*)\)/g, (whole, aside: string) => {
     if (/^(?:\d|[a-z]|[ivx]+)$/.test(aside) || /\b(?:not|except|excluding|only|if|unless|without)\b/i.test(aside)) return whole;
     // "The largest lake (by volume)" and "open to cars (when dry)" claim less than the words around them.
     if (/^(?:when|until|depending|provided|assuming|by (?:total |land |surface )?(?:area|volume|population|mass|weight|length|size|height|depth|number|revenue|value|sales|discharge|flow))\b/i.test(aside) && wordCount(aside) < 6) return whole;
@@ -62,6 +63,8 @@ function removeAsides(text: string, paragraph: string) {
 }
 
 function removeMinorDetail(text: string) {
+  // "An annual battle, called the Chiaraje is still fought" leaves out the second comma.
+  text = text.replace(new RegExp(`^([^,;:]{3,60}, (?:also )?(?:called|named|known as) [^,;:]{2,40}?) (?=(?:is|are|was|were|has|have|had) )`), "$1, ");
   text = text.replace(/^(?:It (?:should be|is) (?:also )?(?:worth noting|noted|worth mentioning) that |(?:Notably|Interestingly|Importantly|Additionally|Furthermore|Moreover|Indeed|In addition), )(?=\w)/, "");
   // Another name for the subject, when the sentence goes straight on to its verb.
   text = text.replace(new RegExp(`, (?:(?:also|formerly|commonly|sometimes|often|originally|previously|better) (?:known|called|spelled|written|referred to)(?: as| simply as)?|abbreviated(?: as| to)?|or simply|born) [^,;:]{2,60}, (?=(?:${FINITE})\\b)`), " ");
@@ -183,7 +186,8 @@ const linkingVerb = /^(?:is|are|was|were|has|have|had|can|cannot|[a-z]+n't|could
 /** Whether these words have their own subject and verb, so they can stand as a sentence. */
 function standsAlone(text: string) {
   const words = text.replace(/^(?:in|by|at|after|before|during|for|from|on|with|next|later|today|now|since|under|like|unlike) [^,]{2,45}, /i, "").split(",")[0].replace(/[.!?]$/, "").split(" ");
-  const verb = words.findIndex(word => new RegExp(`^(?:${FINITE})$`).test(word));
+  // "Hesitant to make a commitment" has only the "make" that follows "to".
+  const verb = words.findIndex((word, at) => words[at - 1] !== "to" && new RegExp(`^(?:${FINITE})$`).test(word));
   if (verb < 1 || /^(?:in|on|at|by|with|without|from|to|of|for|as|than|like|not|only|including|such|which|who|whose|where|when|and|or|but|also|often|usually|never|being|[a-z]+ing|[a-z]+ly|followed|based|compared|known|called|named|located|used|made|given|led|given)$/i.test(words[0])) return false;
   // "species found in caves" has no verb of its own. A linking verb settles it.
   return linkingVerb.test(words[verb]) || !/ed$|^(?:found|made|built|held|led|left|kept|lost|won|written)$/.test(words[verb]) || words.some(word => linkingVerb.test(word))
@@ -281,6 +285,8 @@ function editedSentences(quote: string, paragraph: string): string[] {
   let sentences = [text];
   // Rules that move or cut whole clauses need a sentence without direct speech or quoted names.
   if (!hasQuotedText(text)) {
+    // A timeline: "186: Soldiers led by Maternus raid some towns."
+    text = text.replace(/^(1?\d{3}|20\d\d): (?=\p{Lu}[\p{L}’'-]* )(.*)$/u, (whole, year: string, rest: string) => { const [word, next = ""] = rest.split(" "), event = uncapitalize(rest, paragraph) ?? (word.length > 5 && isEveryday(word.toLowerCase()) && /^\p{Ll}/u.test(next) ? rest.charAt(0).toLowerCase() + rest.slice(1) : undefined); return event && !/[:;]/.test(rest) && standsAlone(event) ? `In ${year}, ${event}` : whole; });
     text = removeMinorDetail(tidyNotation(text)).replace(/\bto bind (the [\p{L} -]{2,25}) together\b/gu, "to hold $1 together");
     text = makeActive(spellUnits(roundFigures(capitalize(text)), paragraph), paragraph);
     sentences = reshape(text, paragraph).flatMap(splitSentence).flatMap(splitSentence);

@@ -388,7 +388,7 @@ function normalizeFact(raw: Partial<FactCard> & { sourceTitle?: string; sourceUr
   const linkedSources = storedSources.map((source, sourceIndex) => {
     const canonicalUrl = source.canonicalUrl ?? source.url.split("#", 1)[0];
     const evidence = raw.evidence?.find((item) => item.sourceIndex === sourceIndex);
-    return evidence?.quote ? { ...source, canonicalUrl, url: evidenceUrl(canonicalUrl, evidence.quote, evidence.section) } : source;
+    return evidence?.quote ? { ...source, canonicalUrl, url: evidenceUrl(canonicalUrl, evidence.quote, evidence.section, evidence.link) } : source;
   });
   const normalizedReferences = normalizeSpotlightSources(linkedSources, raw.evidence ?? [], 3);
   const sources = normalizedReferences.sources;

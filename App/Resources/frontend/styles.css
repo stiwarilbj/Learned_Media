@@ -1437,6 +1437,7 @@ body { background: var(--page-gradient); }
 .source-spotlight-group { display: block; padding-top: 9px; border-top: 1px solid var(--border); }
 .source-spotlight-group + .source-spotlight-group { margin-top: 9px; }
 .source-spotlight-source { color: var(--ink-strong); font-size: 11px; }
+.source-spotlight-source strong { margin-right: auto; }
 .source-spotlight-source a, .source-external-link { display: inline-flex; align-items: center; color: var(--primary); text-decoration: none; }
 .source-spotlight-quote-wrap { display: block; margin-top: 7px; }
 .source-spotlight-section { display: block; margin-bottom: 3px; color: var(--muted-soft); font-size: 10px; font-weight: 700; }

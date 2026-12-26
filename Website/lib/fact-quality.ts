@@ -251,7 +251,7 @@ export function stableEvidenceId(key: string) {
   return "e" + hash.toString(16).padStart(16, "0");
 }
 
-export type GroundedDraft = { title: string; hook: string; claim: string; sentences: string[]; claimEvidence?: string[]; evidence: Array<{ sentence: number; sourceIndex: number; quote: string; section?: string }> };
+export type GroundedDraft = { title: string; hook: string; claim: string; sentences: string[]; claimEvidence?: string[]; evidence: Array<{ sentence: number; sourceIndex: number; quote: string; section?: string; link?: string }> };
 export type EvidenceSourceRecord = { sourceIndex: number; quote: string; section?: string };
 export type EvidenceOwnershipIndex = ReadonlyMap<string, ReadonlyMap<number, EvidenceSourceRecord>>;
 /** Resolve every returned ID against this card's allowlist before citation validation. */
