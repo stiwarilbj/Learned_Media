@@ -3002,6 +3002,13 @@ test("a phrase title becomes a statement or a question, but only when no passage
     assert.equal(hook(title, section, sentence, true), expected);
     assert.notEqual(hook(title, section, sentence, false), expected, "the picker should look for a better passage first");
   }
+  // A title keeps the condition that makes it true.
+  for (const [title, sentence, missing] of [
+    ["Mercury (element)", "Mercury becomes a superconductor when cooled below 4.2 kelvin.", /superconductor$/],
+    ["Shark", "Sharks attack people in places where the water is murky.", /in places$/],
+    ["Voting", "A citizen may vote before the age of 18 in several states.", /may vote$/],
+    ["Glass", "Glass conducts electricity once it is heated above its softening point.", /electricity$/]
+  ]) assert.doesNotMatch(hook(title, "Properties", sentence, true), missing);
   // A title never stops halfway through its sentence.
   for (const [title, section, sentence] of [
     ["Denisovan", "Anatomy", "The two existing Denisovan mandibles show that, like Neanderthals, the Denisovans had no chin."],

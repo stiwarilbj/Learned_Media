@@ -5181,10 +5181,14 @@ function openingClaim(sentences, title, heading, article) {
                     continue;
                 if (rest && (changesClaim(rest) && !/^,? (?:because|which|who|but) |^, as (?:is|are|was|were) /.test(rest) && !(/^, (?:the|an?) /.test(rest) && !condition.test(rest)) || undone.test(rest) || stopsShort(text, rest) || splitsPlace(start, text) || /\b(?:only|all|every|most|least|each|not|no|never|either|neither|first|last|[a-z]{3,}est|between|same|enough|too|so|consists?|divided)\b|n't\b/.test(text) && !/^(?:, (?:which|who|but|because|both)| (?:because|but|which|who|and (?:it|they|he|she|the)) )/.test(rest)))
                     continue;
+                // "Mercury becomes a superconductor" is only true "when cooled below 4.2 kelvin". A past event such as "The engine stopped" stays true without its time.
+                const happened = card_prose_1.past.test(text) && !/\b(?:is|are|can|could|may|might|will|would|becomes?|has|have|does|do)\b/.test(text);
+                if (/\b(?:when|whenever|once)\b/.test(happened ? rest.replace(/,.*$|,? (?:which|who|whose|because|but|and) .*$/, "") : rest) || !happened && /^,? (?:where|before|after|during|while|since)\b/.test(rest))
+                    continue;
                 // "Farmers, traders" and "the wolf, the bear and" are halves of a list.
                 if (/^, (?!both |as (?:is|are|was|were) )(?:[^,]+, )*(?:and|or) /.test(rest) && !/^, and (?:it|they|he|she|the \S+ (?:is|was|are|were|has|had)) /.test(rest) || /^,? and \p{Ll}+ed\b/u.test(rest) && /\b(?:is|are|was|were|be|been)$/.test(text))
                     continue;
-                if (/^(?:It|They|This|These|That|Those|He|She|Its|Their|His|Her|We|You|There|Here|Such|Another|Others?|Which|What|How|So|Then|In (?:other|some|many) respects|Both (?!.* and )|If|Although|Though|While|Because)\b/.test(text) || /^(?:When|As) /.test(text) && !/^When \p{Ll}[^,]{8,60}\b(?:can|will|is|are|must)\b/u.test(text) && !/^As many as /.test(text) || /[()\[\]:;?]/.test(text) || (text.match(/["“”]/g)?.length ?? 0) % 2 || /\b(?:respectively|aforementioned|instead|the (?:above|below|following|former|latter))\b/.test(text))
+                if (/^(?:It|They|This|These|That|Those|He|She|Its|Their|His|Her|We|You|There|Here|Such|Another|Others?|Which|What|How|So|Then|In (?:other|some|many) respects|Both (?!.* and )|If|Although|Though|While|Because)\b/.test(text) || /^(?:When|As) /.test(text) && !/^When \p{Ll}[^,]{8,60}\b(?:can|will|is|are|must)\b/u.test(text) && !/^As many as /.test(text) || /[()\[\]:;?]/.test(text) || (text.match(/["“”]/g)?.length ?? 0) % 2 || /\b(?:respectively|aforementioned|instead|that (?:spring|summer|autumn|fall|winter|year|month|week|day|night)|the (?:above|below|following|former|latter))\b/.test(text))
                     continue;
                 // Someone or something has to be named before "it" or "his" can stand for it.
                 const own = text.replace(title, "X").replace(/(?<=^\S+ .*)\b(?:its|their|his|her)\b/, "").replace(/ (?:that|which|who)\b/g, "");
