@@ -843,7 +843,7 @@
       const url = String(source.url || wikiURL(source.title || "Wikipedia"));
       const canonicalUrl = source.canonicalUrl || url.split("#")[0];
       const quote = (card.evidence || []).find(function (item) { return item.sourceIndex === sourceIndex; });
-      return quote && quote.quote ? Object.assign({}, source, { canonicalUrl: canonicalUrl, url: sourceSpotlight.evidenceUrl(canonicalUrl, quote.quote, quote.section) }) : source;
+      return quote && quote.quote ? Object.assign({}, source, { canonicalUrl: canonicalUrl, url: sourceSpotlight.evidenceUrl(canonicalUrl, quote.quote, quote.section, quote.link) }) : source;
     });
     const references = sourceSpotlight.normalizeSpotlightSources(linkedSources, card.evidence || [], 3);
     const image = card.image || (card.imageUrl ? { url: card.imageUrl, alt: card.title, sourceTitle: first.title, sourceUrl: first.url, filePageUrl: first.url, credit: "Wikipedia image" } : null);
@@ -1397,7 +1397,7 @@
       const external = externalLink(sourceSpotlight.sourceLink(source, group.evidence[0]), "", "source-external-link");
       external.title = "Open this sentence on " + cardWriter.sourceSite(source).name;
       external.setAttribute("aria-label", "Open this sentence in " + source.title + " on " + cardWriter.sourceSite(source).name);
-      groupNode.appendChild(node("span", { className: "source-spotlight-source" }, node("strong", { text: source.title }), external));
+      groupNode.appendChild(node("span", { className: "source-spotlight-source" }, node("strong", { text: source.title }), external, relevanceScore(card, source, group.sourceIndex)));
       group.evidence.forEach(function (evidence) {
         const contextKey = sourceSpotlight.sourceSpotlightContextKey(evidence.index);
         const expanded = Boolean(current && current.expandedEvidence.includes(contextKey));
@@ -1514,7 +1514,7 @@
         const links = node("div", { className: "answer-sources" });
         entry.sourceIndexes.forEach(function (sourceIndex) {
           const source = saved.sources[sourceIndex];
-          if (source) links.appendChild(externalLink(sourceSpotlight.sourceLink(source), source.title));
+          if (source) links.appendChild(answerSource(card, source, entry.term + " " + entry.definition));
         });
         item.appendChild(links);
         list.appendChild(item);
@@ -1619,10 +1619,17 @@
     panel.appendChild(node("p", { className: "card-pocket-map-caption", text: "Present-day borders are shown for geographic orientation." }));
     return panel;
   }
-  function relevanceScore(card, source, sourceIndex) {
+  /** A source under an answer, an explanation or a glossary entry. The link opens the sentence that comes closest to the text. */
+  function answerSource(card, source, text, className) {
+    const passage = sourceSpotlight.passageFor(card, source, text || "");
+    const link = externalLink(source.url ? sourceSpotlight.sourceLink(source, passage) : wikiURL(source.title), source.title || "Wikipedia", className);
+    link.title = "Open this fact on " + cardWriter.sourceSite(source).name;
+    return node("span", { className: "source-link-controls" }, link, relevanceScore(card, source, undefined, text || ""));
+  }
+  function relevanceScore(card, source, sourceIndex, text) {
     const topic = card.topicPath && card.topicPath[card.topicPath.length - 1];
-    const label = node("span", { className: "source-relevance", text: "Relevance " + cardWriter.sourceRelevance(card, source, sourceIndex) + "%" });
-    label.title = "Relevance score: how closely this article and passage match " + (topic ? "“" + topic + "”" : "your topic");
+    const label = node("span", { className: "source-relevance", text: "Relevance " + (text === undefined ? cardWriter.sourceRelevance(card, source, sourceIndex) : cardWriter.answerRelevance(card, source, text)) + "%" });
+    label.title = text ? "Relevance score: how well this article covers the text above" : "Relevance score: how closely this article and passage match " + (topic ? "“" + topic + "”" : "your topic");
     return label;
   }
   function sourceList(card, answer) {
@@ -1637,7 +1644,7 @@
     const links = node("div", { className: "source-links" });
     sources.slice(0, 3).forEach(function (source, sourceIndex) {
       if (hasAnswerStyle) {
-        links.appendChild(node("span", { className: "source-link-controls" }, externalLink(source.url ? sourceSpotlight.sourceLink(source) : wikiURL(source.title), source.title || "Wikipedia"), adapted ? relevanceScore(card, source) : null));
+        links.appendChild(answerSource(card, source, isLearnMore ? card.learnMoreProvider === "wikipedia" ? "" : card.learnMore : card.answer));
         return;
       }
       const sourceControl = node("span", { className: "source-link-controls" });
@@ -3101,7 +3108,7 @@
         panel.appendChild(node("p", { text: savedExplanation.text }));
         const citations = node("div", { className: "answer-sources" });
         savedExplanation.sources.forEach(function (source, sourceIndex) {
-          citations.appendChild(externalLink(sourceSpotlight.sourceLink(source), source.title, "card-explanation-source-" + sourceIndex));
+          citations.appendChild(answerSource(card, source, savedExplanation.text, "card-explanation-source-" + sourceIndex));
         });
         panel.appendChild(citations);
       } else if (state.adaptationLoading === card.id + ":" + explanationMode) {

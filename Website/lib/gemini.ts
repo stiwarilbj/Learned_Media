@@ -1,9 +1,10 @@
-import { excerptCard, excerptChoices, excerptHook, hasClearTitle, originalSentences } from "./wikipedia-excerpts";
+import { excerptCard, withLastTitle, excerptChoices, excerptHook, hasClearTitle, originalSentences } from "./wikipedia-excerpts";
 import { performanceFetch, recordPerformance } from "./performance-diagnostics";
 import { ValidationDiagnostics, type ValidationDiagnostic } from "./validation-diagnostics";
 import { nextOutputCapacity } from "./output-capacity";
 import { articleForTopic, matchingArticle } from "./topic-lookup";
 import { relevanceTo } from "./relevance";
+import { closestSentence, linkWords } from "./source-spotlight";
 import { articleFromSite, originalArticle, otherSites, sourceSite } from "./card-sources";
 import { buildPrompt, buildLearningPrompt, buildFactCardPrompt, buildSearchInterpretationPrompt } from "./prompts";
 import { validateTopicPlan, type TopicQueryPlan } from "./topic-suggestions";
@@ -841,7 +842,7 @@ function cardSchema(sentenceCount: number) {
   });
 }
 
-type CardPassage = GroundingEvidence & { source: WikipediaSource; /** The share of its sentences that earlier cards used. */ reused: number };
+type CardPassage = GroundingEvidence & { source: WikipediaSource; /** The share of its sentences that earlier cards used. */ reused: number; /** The whole article, to find words that only this passage has. */ article: string };
 
 async function findCardPassages(slot: CardAssignment, count: number, used: ReadonlySet<string>, signal: AbortSignal, spent?: (quote: string) => boolean) {
   const title = articleForTopic(slot.path);
@@ -860,7 +861,7 @@ async function findCardPassages(slot: CardAssignment, count: number, used: Reado
     }).sort((left, right) => left.reused - right.reused);
     for (const {section, quote, reused} of ranked) {
       if (passages.some(item => item.quote === quote)) continue;
-      passages.push({source: {...source, extract: `[Section: ${section}]\n${quote}`}, section, quote, reused, sourceIndex: 0});
+      passages.push({source: {...source, extract: `[Section: ${section}]\n${quote}`}, section, quote, reused, article: source.extract, sourceIndex: 0});
       if (passages.length >= 3) break;
     }
   }
@@ -894,7 +895,8 @@ function publishableCard(fact: GroundedFact, slot: CardAssignment, passage: Card
   const sentences = Array.isArray(fact.sentences) ? fact.sentences : [];
   const draft: GroundedDraft = {
     ...cardHeadings(fact, passage), claim: fact.claim ?? "", claimEvidence: [passage.quote], sentences,
-    evidence: sentences.map((_, sentence) => ({ sentence, quote: passage.quote, section: passage.section, sourceIndex: 0 }))
+    // Each sentence links to the part of the passage it comes from.
+    evidence: sentences.map((text, sentence) => ({ sentence, quote: passage.quote, section: passage.section, sourceIndex: 0, link: linkWords(closestSentence(passage.quote, text)?.quote ?? passage.quote, passage.article) }))
   };
   validateDraft(draft, [passage.source], sentenceCount, slot.target);
   const generatedAt = new Date().toISOString();
@@ -904,7 +906,7 @@ function publishableCard(fact: GroundedFact, slot: CardAssignment, passage: Card
     sentences: draft.sentences, sentenceCount: normalizeSentenceLength(sentenceCount), claim: draft.claim,
     evidence: draft.evidence, topicPath: [...slot.path],
     sources: [{ ...passage.source, canonicalUrl: passage.source.canonicalUrl ?? passage.source.url,
-      url: wikipediaEvidenceLink(passage.source.url, passage.quote, passage.section),
+      url: wikipediaEvidenceLink(passage.source.url, passage.quote, passage.section, draft.evidence[0]?.link),
       relevance: relevanceTo(slot.path, passage.source)(passage.section, [...originalSentences(passage.quote)]) }],
     difficulty: slot.target, obscurity: slot.target,
     accent: ["blue", "lilac", "mint", "sand", "coral"][slot.index % 5] as FactCard["accent"],
@@ -991,16 +993,19 @@ async function generateFact({ apiKey, allowSavedKey = false, sessionId = "defaul
     let last: Found | undefined;
     for (const source of sources) {
       // A passage that gives a clear title goes ahead of a slightly better one that doesn't.
-      let spare: FactCard | undefined, looked = 0, best = 0;
+      const spares: FactCard[] = [];
+      let looked = 0, best = 0;
       for (const choice of excerptChoices(source, label, sentenceCount, slot.target, factAngle, exclude, slot.path)) {
-        if (choice.score < minimumScore || spare && (looked >= 50 || best - choice.score > 14)) break;
+        if (choice.score < minimumScore || spares.length && (looked >= 50 || best - choice.score > 14)) break;
         const card = excerptCard(source, choice, slot);
-        if (spare) looked++;
+        if (spares.length) looked++;
         if (!isNew(card)) continue;
         if (hasClearTitle(card.hook, source.title, choice.section)) return { card, clear: true };
-        if (!spare) { spare = card; best = choice.score; }
+        if (!spares.length) best = choice.score;
+        if (spares.length < 5) spares.push(card);
       }
-      if (spare) last ??= { card: spare, clear: false };
+      // None of them has a title that says something, so make one from the opening of a sentence.
+      if (spares.length) last ??= { card: spares.map(card => withLastTitle(card, source)).find((card, at) => card.hook !== spares[at].hook) ?? spares[0], clear: false };
     }
     return last;
   };

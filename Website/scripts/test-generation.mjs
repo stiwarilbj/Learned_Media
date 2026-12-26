@@ -2991,6 +2991,59 @@ test("every title says something about its own passage", () => {
     assert.doesNotMatch(hook(sentences, title, section), /nutshell|quick look|Getting to know|short version|closer look|the story behind|lasting mark|story began|how people reacted/i);
 });
 
+test("a phrase title becomes a statement or a question, but only when no passage has a better one", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (title, section, sentence, final) => excerptHook(section, [sentence], title, sentence, final);
+  for (const [title, section, sentence, expected] of [
+    ["The Glass Menagerie", "Plot", "Tom works at a shoe warehouse to support his family but is frustrated by his job.", "Tom works at a shoe warehouse to support his family"],
+    ["Heidi", "Plot", "Heidi loves her grandfather and the beauty and fresh air of the mountains, and she soon forgets the city.", "Heidi loves her grandfather and the beauty and fresh air of the mountains"],
+    ["Wolf Totem", "Reception", "Some found it hard to follow.", "What did critics say about Wolf Totem?"]
+  ]) {
+    assert.equal(hook(title, section, sentence, true), expected);
+    assert.notEqual(hook(title, section, sentence, false), expected, "the picker should look for a better passage first");
+  }
+  // A title keeps the condition that makes it true.
+  for (const [title, sentence, missing] of [
+    ["Mercury (element)", "Mercury becomes a superconductor when cooled below 4.2 kelvin.", /superconductor$/],
+    ["Shark", "Sharks attack people in places where the water is murky.", /in places$/],
+    ["Voting", "A citizen may vote before the age of 18 in several states.", /may vote$/],
+    ["Glass", "Glass conducts electricity once it is heated above its softening point.", /electricity$/]
+  ]) assert.doesNotMatch(hook(title, "Properties", sentence, true), missing);
+  // A title never stops halfway through its sentence.
+  for (const [title, section, sentence] of [
+    ["Denisovan", "Anatomy", "The two existing Denisovan mandibles show that, like Neanderthals, the Denisovans had no chin."],
+    ["Sponge", "Taxonomy", "Studies have now shown that the Homoscleromorpha, a group thought to belong to the Demospongiae, is separate from it."],
+    ["Rain", "Pattern", "The amount of yearly rainfall increases from west to east, and the coast is wet."],
+    ["Micro black hole", "Mass", "A black hole would need a mass less than the Moon to evaporate at all."]
+  ]) assert.doesNotMatch(hook(title, section, sentence, true), /like Neanderthals$|Demospongiae$|from west$|than the Moon$/);
+});
+
+test("edited sentences keep their sense and their commas", () => {
+  const {plainSentences} = require("../lib/plain-english.ts");
+  for (const [quote, expected] of [
+    ["1810: The University of Berlin was founded.", "In 1810, the University of Berlin was founded."],
+    ["268: Failed usurpation of Aureolus in the West.", "268: Failed usurpation of Aureolus in the West."],
+    ["An annual ritual battle, called the Chiaraje is still fought in Peru.", "An annual ritual battle, called the Chiaraje, is still fought in Peru."],
+    ["The player committing the foul gets ejected, (sitting out of the game for two minutes).", "The player committing the foul gets ejected."],
+    ["Turkmenistan has long served as a thoroughfare for Central Asian empires.", "Turkmenistan has long been a thoroughfare for Central Asian empires."],
+    ["The organisms must have the ability to maintain a steady temperature.", "The organisms must be able to maintain a steady temperature."],
+    ["This work eventually went on to become one of the most famous poems in Dutch.", "This work eventually became one of the most famous poems in Dutch."],
+    ["Vondel dedicated himself almost exclusively to his dramatic work.", "Vondel dedicated himself almost entirely to his dramatic work."],
+    ["Notable additional properties include the optical behavior of materials.", "Notable additional properties include the optical behavior of materials."],
+    ["A virus rarely kills all the individuals in a species.", "A virus rarely kills all the individuals in a species."],
+    ["Many individuals with asthma carry an inhaler.", "Many people with asthma carry an inhaler."]
+  ]) assert.equal(plainSentences(quote).join(" "), expected);
+  // "Hesitant to make a commitment" is not a sentence.
+  assert.match(plainSentences("Although hesitant to make a long-term commitment, McClintock accepted the invitation and became a permanent member of the staff in 1943.").join(" "), /^Although hesitant/);
+});
+
+test("a card saves the words that open its article at each sentence", async () => {
+  mockSites({"en.wikipedia.org Linked otter":restFacts("Linked otter")});
+  const {card} = await generateFeedFact(noKey(["Science","Linked otter"], 0));
+  assert.ok(card.evidence.length && card.evidence.every(item => item.link));
+  assert.ok(card.sources[0].url.endsWith("#:~:text=" + card.evidence[0].link) || card.sources[0].url.endsWith(":~:text=" + card.evidence[0].link), card.sources[0].url);
+});
+
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {
   const {resolveWikipediaArticle} = require("../lib/wikipedia.ts");
   const hosts = [];

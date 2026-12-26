@@ -600,7 +600,18 @@ test('both apps offer the same choice of sources and name the website a card cam
 test('both apps link to the exact fact and show the same relevance score',()=>{
  const view=readFileSync(new URL('../components/learned-media/FactCard.tsx',import.meta.url),'utf8');
  for(const source of [view,native]){assert.ok(source.includes('Relevance score: how closely this article and passage match'));assert.ok(source.includes('source-relevance'));assert.ok(!source.includes('canonicalWikipediaUrl('),'a card link opens the top of the article');}
- const {sourceRelevance}=nativeCardWriter(),web=require('../lib/relevance.ts').sourceRelevance;
+ // Every place that links to a source shows its score: the footer, the source panel, the glossary, explanations, Learn more and answers.
+ assert.equal(view.match(/<RelevanceScore /g).length,3);assert.equal(view.match(/<AnswerSource /g).length,4);assert.equal(view.match(/href=\{sourceLink\(/g).length,3);
+ assert.equal(native.match(/relevanceScore\(card, source/g).length,4);assert.equal(native.match(/ answerSource\(card, source|\(answerSource\(card, source/g).length,4);assert.equal(native.match(/sourceSpotlight\.sourceLink\(/g).length,3);
+ const {sourceRelevance,answerRelevance}=nativeCardWriter(),{sourceRelevance:web,answerRelevance:webAnswer}=require('../lib/relevance.ts');
+ // An answer about Titan is judged by its own article, not by how much that article is about Saturn.
+ const asked={topicPath:['Space','Saturn'],body:'Saturn has rings.',evidence:[],sources:[{title:'Saturn',url:'https://en.wikipedia.org/wiki/Saturn',relevance:96}]},text='Christiaan Huygens discovered Titan in 1655.';
+ for(const score of [answerRelevance,webAnswer]){
+  assert.equal(score(asked,{title:'Titan (moon)',url:'https://en.wikipedia.org/wiki/Titan',extract:'[Section: Discovery]\nThe Dutch astronomer Christiaan Huygens discovered Titan on March 25, 1655.'},text),100);
+  assert.ok(score(asked,{title:'Ring',url:'https://en.wikipedia.org/wiki/Ring',extract:'Rings are round.'},text)<20);
+  assert.equal(score(asked,{title:'Saturn',url:'https://en.wikipedia.org/wiki/Saturn#Rings'},text),96);
+  assert.equal(score(asked,{title:'Moon',url:'https://en.wikipedia.org/wiki/Moon',relevance:52},''),52);
+ }
  for(const [topicPath,title,quote] of [[['Space','Saturn'],'Saturn','Saturn has bright rings.'],[['Space','Saturn'],'Jupiter','Its rings are dark.'],[['Europe','Belgium','Economy'],'Belgium','Belgium has an open economy.']]){
   const card={topicPath,body:quote,evidence:[{sentence:0,sourceIndex:0,section:'Overview',quote}]},source={title,url:'https://en.wikipedia.org/wiki/A'};
   assert.equal(sourceRelevance(card,source,0),web(card,source,0));

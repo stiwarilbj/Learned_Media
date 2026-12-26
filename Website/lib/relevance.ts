@@ -1,4 +1,5 @@
 import { normalizedText } from "./fact-quality";
+import { canonicalWikipediaUrl } from "./source-spotlight";
 import { subtopicSubject } from "./topic-articles";
 import { articleForTopic } from "./topic-lookup";
 import type { FactCard, WikipediaSource } from "./types";
@@ -122,4 +123,13 @@ export function sourceRelevance(card: Pick<FactCard, "topicPath" | "evidence" | 
   const saved = source.extract?.match(/^\[Section:\s*([^\]]+)\]\s*([^\n]+)/);
   const quotes = evidence.length ? [...new Set(evidence.map(item => item.quote))] : saved ? [saved[2]] : [card.body];
   return relevanceTo(card.topicPath, source)(evidence[0]?.section ?? saved?.[1] ?? "", quotes);
+}
+
+/** The score next to a source under an answer, an explanation or a glossary entry. The card's own article keeps its score. Any other article gets the share of the text's words that its passages contain. */
+export function answerRelevance(card: Pick<FactCard, "topicPath" | "evidence" | "body" | "sources">, source: WikipediaSource, text: string) {
+  const own = card.sources.findIndex(item => canonicalWikipediaUrl(item) === canonicalWikipediaUrl(source));
+  if (text && typeof source.relevance !== "number" && own >= 0) return sourceRelevance(card, card.sources[own], own);
+  const wanted = [...new Set(wordsOf(text))].filter(word => word.length > 2);
+  if (typeof source.relevance === "number" || !source.extract || !wanted.length) return sourceRelevance(card, source);
+  return Math.round(100 * shareOf(wanted, [...new Set(wordsOf(source.title + " " + source.extract))]));
 }

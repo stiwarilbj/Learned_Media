@@ -6,6 +6,7 @@ export type SpotlightEvidence = {
   sourceIndex: number;
   quote: string;
   section?: string;
+  link?: string;
 };
 
 export type SpotlightSourceGroup = {
@@ -252,6 +253,59 @@ function plainRuns(quote: string) {
   return quote.split(/[.,;:!?]+(?=\s|$)|[()[\]{}<>"“”„«»…—|=]|\s[–-]\s/).map(run => run.trim().split(/\s+/).filter(Boolean)).filter(words => words.length);
 }
 
+const encodeWords = (words: readonly string[]) => encodeURIComponent(words.join(" ")).replace(/-/g, "%2D");
+
+/** Where a browser would first find these words: whole words, in any case. */
+function firstMatch(text: string, words: string, from: number) {
+  const letter = /[\p{L}\p{N}_]/u;
+  for (let at = text.indexOf(words, from); at >= 0; at = text.indexOf(words, at + 1))
+    if (!(at && letter.test(text[at - 1]) && letter.test(words[0])) && !letter.test(text[at + words.length] ?? " ")) return at;
+  return -1;
+}
+
+/**
+ * The words for a link to this quotation, chosen with the whole article at hand. They are the shortest ones that no earlier
+ * part of the article has, because a short search is less likely to run into a reference mark such as [3] on the page.
+ */
+/** Fewer words than this may also stand in a caption or a table, which the text of an article leaves out. */
+const fewest = 6;
+export function linkWords(quote: string, article: string): string | undefined {
+  const text = article.toLowerCase(), whole = quote.replace(/\s+/g, " ").trim(), from = text.indexOf(whole.toLowerCase()), to = from + whole.length;
+  if (from < 0 || whole.toLowerCase().length !== whole.length) return;
+  const runs = plainRuns(whole), inside = (at: number) => at >= from && at < to;
+  let best: { words: string; run: number; used: number; end: number } | undefined;
+  for (let run = 0; run < runs.length && !best; run++) for (let used = Math.min(fewest, runs[run].length); used >= 3 && used <= Math.min(9, runs[run].length); used++) {
+    const words = runs[run].slice(0, used), at = firstMatch(text, words.join(" ").toLowerCase(), 0);
+    // Four words such as "in the late 1800s" may stand in a caption, which the article's text leaves out.
+    if (inside(at) && (used >= fewest || runs[run].length === runs.reduce((most, words) => Math.max(most, Math.min(fewest, words.length)), 0))) { best = { words: encodeWords(words), run, used, end: at + words.join(" ").length }; break; }
+  }
+  if (!best) for (let run = 1; run < runs.length && !best; run++) {
+    // The same words come earlier too, so the ones before them settle which place is meant.
+    const words = runs[run].slice(0, 6), start = whole.indexOf(words.join(" ")), before = whole.slice(0, start).trim().split(" ").slice(-4).join(" ");
+    const at = words.length >= 3 && start > 0 ? text.indexOf((before + " " + words.join(" ")).toLowerCase()) : -1;
+    if (inside(at)) best = { words: encodeWords([before]) + "-," + encodeWords(words), run, used: words.length, end: at + before.length + 1 + words.join(" ").length };
+  }
+  if (!best) return;
+  const { run, used, end } = best;
+  // A second search for the end of the sentence takes over if the page has a reference mark in the middle of the first.
+  let spare = "";
+  for (let last = runs.length - 1; last >= run && !spare; last--) {
+    const rest = last === run ? runs[last].slice(used) : runs[last];
+    for (let count = 4; count <= Math.min(8, rest.length) && !spare; count++) {
+      const words = rest.slice(-count);
+      if (firstMatch(text, words.join(" ").toLowerCase(), 0) >= end && inside(firstMatch(text, words.join(" ").toLowerCase(), 0))) spare = "&text=" + encodeWords(words);
+    }
+  }
+  for (let last = runs.length - 1; last >= run; last--) {
+    const rest = last === run ? runs[last].slice(used) : runs[last];
+    for (let count = 3; count <= Math.min(6, rest.length); count++) {
+      const words = rest.slice(-count), at = firstMatch(text, words.join(" ").toLowerCase(), end);
+      if (inside(at)) return `${best.words},${encodeWords(words)}${spare}`;
+    }
+  }
+  return best.words + spare;
+}
+
 /**
  * The words a browser should look for on the page. A few words from the start and the end of the quotation are enough,
  * and unlike the whole text they still match when the page has reference marks in between.
@@ -263,7 +317,7 @@ function textDirective(quote: string) {
   let at = runs.findIndex(words => words.length >= 6);
   if (at < 0) at = runs.reduce((best, words, index) => words.length > runs[best].length ? index : best, 0);
   if (runs[at].length < 3) return "";
-  const encode = (words: string[]) => encodeURIComponent(words.join(" ")).replace(/-/g, "%2D");
+  const encode = encodeWords;
   const start = runs[at].slice(0, 8), rest = runs[at].slice(8);
   const last = runs.slice(at + 1).findLast(words => words.length >= 3) ?? (rest.length >= 3 ? rest : undefined);
   if (last) return `${encode(start)},${encode(last.slice(-6))}`;
@@ -271,21 +325,45 @@ function textDirective(quote: string) {
 }
 
 /** An article address that opens at the sentence behind a fact. If the page no longer has those words, it opens at the section. */
-export function evidenceUrl(url: string, quote?: string, section?: string) {
+export function evidenceUrl(url: string, quote?: string, section?: string, link?: string) {
   const base = url.split("#", 1)[0];
   const heading = (section ?? quote?.match(/^\[Section:\s*([^\]]+)\]/i)?.[1] ?? "").trim();
-  const words = textDirective((quote ?? "").replace(/^\[Section:[^\]]+\]\s*/i, "").replace(/\s+/g, " ").trim());
+  const words = link || textDirective((quote ?? "").replace(/^\[Section:[^\]]+\]\s*/i, "").replace(/\s+/g, " ").trim());
   // Only the wikis name their sections in the address.
   const anchor = heading && !/^Introduction$/i.test(heading) && /^https:\/\/[a-z-]+\.(?:m\.)?(?:wikipedia|wikivoyage)\.org\//.test(base) ? encodeURIComponent(heading.replace(/\s+/g, "_")) : "";
   return anchor || words ? `${base}#${anchor}${words ? `:~:text=${words}` : ""}` : base;
 }
 
+/** The sentence of a source that shares the most words with a text. An answer opens its article there. */
+export function closestSentence(extract: string, text: string): { quote: string; section?: string } | undefined {
+  const words = (value: string) => new Set(wordsWithRanges(value).map(word => word.value).filter(word => word.length > 2 && !meaningfulStopWords.has(word)));
+  const wanted = words(text);
+  let best: { quote: string; section?: string } | undefined, most = 1;
+  for (const { name, text: part } of sectionTexts(extract)) for (const line of part.split(/\n+/)) for (const { text: quote } of sentenceRanges(line)) {
+    const own = words(quote), shared = [...own].filter(word => wanted.has(word)).length;
+    // A long sentence shares words by chance, so its length counts a little against it.
+    const score = shared - own.size / 40;
+    if (shared > 1 && score > most) { most = score; best = { quote, section: name || undefined }; }
+  }
+  return best;
+}
+
+/** The passage behind an answer, an explanation or a glossary entry. If the source kept no text, it is the card's own passage from that article. Without a text, the passage saved with the source stands. */
+export function passageFor(card: Pick<FactCard, "evidence" | "sources">, source: WikipediaSource, text: string): { quote: string; section?: string; link?: string } | undefined {
+  if (!text) return;
+  const own = card.sources.findIndex(item => canonicalWikipediaUrl(item) === canonicalWikipediaUrl(source)), evidence = (card.evidence ?? []).filter(item => item.sourceIndex === own);
+  const found = source.extract ? closestSentence(source.extract, text) : undefined;
+  if (found) return evidence.find(item => item.quote === found.quote) ?? found;
+  const match = closestSentence(evidence.map(item => item.quote).join("\n"), text)?.quote;
+  return evidence.find(item => match && item.quote.includes(match)) ?? evidence[0];
+}
+
 /** Where a source link goes: the exact sentence if the card has one, or else the place saved with the source. */
-export function sourceLink(source: WikipediaSource, evidence?: { quote: string; section?: string }) {
+export function sourceLink(source: WikipediaSource, evidence?: { quote: string; section?: string; link?: string }) {
   const base = canonicalWikipediaUrl(source);
-  if (evidence?.quote) return evidenceUrl(base, evidence.quote, evidence.section);
+  if (evidence?.quote) return evidenceUrl(base, evidence.quote, evidence.section, evidence.link);
   // "More from Wikipedia" saves its passage with the source.
-  if (source.extract?.startsWith("[Section:") && source.extract.lastIndexOf("[Section:") === 0 && source.extract.length < 2500) return evidenceUrl(base, source.extract.split("\n").slice(0, 2).join(" "));
+  if (source.extract?.startsWith("[Section:") && source.extract.lastIndexOf("[Section:") === 0 && source.extract.length < 2500) return evidenceUrl(base, source.extract.split("\n").slice(0, 2).join(" "), undefined, source.link);
   return source.url.includes(":~:text=") ? source.url : base;
 }
 

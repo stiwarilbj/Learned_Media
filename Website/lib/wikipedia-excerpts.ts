@@ -6,6 +6,7 @@ import type { FactCard, WikipediaSource } from "./types";
 import { contentWords, flowScore, hasVerb, mainVerb, past, polishCard, sentenceInterest, unexplained, type ProseLine } from "./card-prose";
 import { excerptHook, hasClearTitle } from "./excerpt-titles";
 import { plainSentences, wordCount } from "./plain-english";
+import { linkWords } from "./source-spotlight";
 import { wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
 export { excerptHook, hasClearTitle };
@@ -63,7 +64,11 @@ const toReader = /\b(?:[Yy]ou|[Yy]ours?|[Yy]ourself)\b/;
 const advice = /^(?:If|Ask|Call|Talk|Tell|Get|See|Make|Take|Try|Use|Avoid|Wash|Don['’]t|Do not|Check|Keep|Learn|Find|Contact|Eat|Be|Stay|Wear|Work|Follow|Remember|Know|Practice|Cook|Clean|Cover|Limit|Choose|Stop|Quit|Go|Seek) (?!.*\b(?:causes?|happens?)\b)|\byou(?:['’]ll| (?:should|must|need|may need|might need|will need|may want|can (?:do|take|help|try|also|use|reduce|lower|prevent)|have to))\b|\b[Yy]our (?:(?:health ?care )?(?:provider|professional|doctor|team)|child|baby)\b|\b(?:talk|speak) (?:to|with)\b|\bshould\b/;
 /** A forecast or a "still today" that was written years ago. */
 const outdated = /\b(?:expected|projected|forecast|predicted|scheduled|planned|due|set) (?:to|for)\b.*\b20(?:[01]\d|2[0-6])\b|\b[Aa]s of (?:\w+ )?20[01]\d\b/;
-const badText = /\b(?:in|of) this (?:article|section|page|list)\b|\b[Ll]ists? of .* can be found\b|^(?:While|Although|Though|Whereas|Unless|Because(?! of)) [^,]*$|\b(?:will|would|could|might|must|should) (?:is|are|was|were|has|had)\b|^[A-Z][a-z]+ The [a-z]|\*|^Notable [a-z]+ (?:include|are|were|[a-z]+ed)\b|\b(?:with|to|for|from|on) (?:whom|which)\b[^,.]* (?:with|to|for|from|on)[.,]|[a-z] however (?!much|many|long|small|large|slowly|briefly|you)[a-z]|\b[Ii]n the other (?:side|hand)\b|\bhave not to\b|\b[Tt]th[a-z]+|\b(made up of|consists? of|known as|based on|located in|such as)\b.*\b\1\b|^An? (?:(?!of\b|and\b|or\b)[a-z-]+ ){1,4}(?!series|species|means|always|perhaps|sometimes|this|his|its|was|is|has|class|mass|glass|process|gas|bus|virus|campus|census|focus|status|crisis|basis|analysis|canvas|press|princess|address|business|illness|disease|lens|chaos)[a-z]{3,}s (?:are|were)\b|\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|--|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+const badText = /^(?:But|However,) that the\b|\b(?:in|of) this (?:article|section|page|list)\b|\b[Ll]ists? of .* can be found\b|^(?:While|Although|Though|Whereas|Unless|Because(?! of)) [^,]*$|\b(?:will|would|could|might|must|should) (?:is|are|was|were|has|had)\b|^[A-Z][a-z]+ The [a-z]|\*|^Notable [a-z]+ (?:include|are|were|[a-z]+ed)\b|\b(?:with|to|for|from|on) (?:whom|which)\b[^,.]* (?:with|to|for|from|on)[.,]|[a-z] however (?!much|many|long|small|large|slowly|briefly|you)[a-z]|\b[Ii]n the other (?:side|hand)\b|\bhave not to\b|\b[Tt]th[a-z]+|\b(made up of|consists? of|known as|based on|located in|such as)\b.*\b\1\b|^An? (?:(?!of\b|and\b|or\b)[a-z-]+ ){1,4}(?!series|species|means|always|perhaps|sometimes|this|his|its|was|is|has|class|mass|glass|process|gas|bus|virus|campus|census|focus|status|crisis|basis|analysis|canvas|press|princess|address|business|illness|disease|lens|chaos)[a-z]{3,}s (?:are|were)\b|\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|--|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+
+/** "427–429: Roman civil war" is a line of a timeline. "First, the formation of an indurated surface layer beneath a fairly flat surface." has words that look like verbs, but it isn't a sentence. */
+const fragment = (text: string) => /^\d{1,4}(?: (?:BCE?|CE|AD))?(?: ?[–-] ?\d{1,4}(?: (?:BCE?|CE|AD))?)?[:,] (?!\d)|^(?:\p{Lu}[\p{L}’'-]* ){1,4}(?:assassinated|murdered|killed|defeated|founded|elected|crowned|captured|destroyed|deposed) by\b/u.test(text)
+  || /^(?:First|Second|Third|Fourth|Next|Then|Finally|Last), (?:the|an?) /.test(text) && !hasVerb.test(text.replace(/(?<=\b(?:an?|the|\p{Ll}+(?:ly|ed|ic|al|ous|ive|ck|en)) )\p{Ll}+ed (?=\p{Ll}+)/gu, ""));
 
 /** The usable sentences of one paragraph, already in plain English. A gap ends a run. */
 function* paragraphRuns(paragraph: string, subject: string[], exclude: string[], unusable: (text: string) => boolean) {
@@ -72,7 +77,7 @@ function* paragraphRuns(paragraph: string, subject: string[], exclude: string[],
     const edited = plainSentences(quote, paragraph);
     if (edited.join(" ").split(" ").length < 5 || edited.some(text => {
       const words = wordCount(text);
-      return words < 4 || words > 34 || text.length > 230 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text) || badText.test(text) || outdated.test(text) || unusable(text) || !hasVerb.test(text) || !hasVerb.test(text.replace(/, (?:which|who|whose|where) [^,]*/g, "")) || !mainVerb.test(text) && /^(?:With|In|On|At|After|Before|During|By|From|For|Of|Including|Such)\b[^,]*$/.test(text)
+      return words < 4 || words > 34 || text.length > 230 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text) || badText.test(text) || outdated.test(text) || unusable(text) || fragment(text) || !hasVerb.test(text) || !hasVerb.test(text.replace(/, (?:which|who|whose|where) [^,]*/g, "")) || !mainVerb.test(text) && /^(?:With|In|On|At|After|Before|During|By|From|For|Of|Including|Such)\b[^,]*$/.test(text)
         || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
         || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text));
     })) {
@@ -217,13 +222,13 @@ export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { p
   const {section, lines} = excerpt;
   const sentences = lines.map(line => line.text);
   const generatedAt = new Date().toISOString();
-  const canonicalUrl = source.canonicalUrl ?? source.url;
+  const canonicalUrl = source.canonicalUrl ?? source.url, link = linkWords(lines[0].quotes[0], source.extract ?? "");
   return {
     id: "wiki-" + Date.now() + "-" + slot.index + "-" + Math.random().toString(36).slice(2, 8),
     hook: excerptHook(section, sentences, source.title, source.extract), title: source.title, body: sentences.join(" "), sentences,
     sentenceCount: sentences.length as FactCard["sentenceCount"], claim: sentences[0], topicPath: [...slot.path],
-    evidence: lines.flatMap(({quotes}, sentence) => quotes.map(quote => ({sentence, quote, section, sourceIndex: 0}))),
-    sources: [{...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quotes[0], section),
+    evidence: lines.flatMap(({quotes}, sentence) => quotes.map(quote => ({sentence, quote, section, sourceIndex: 0, link: linkWords(quote, source.extract ?? "")}))),
+    sources: [{...source, canonicalUrl, link, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quotes[0], section, link),
       relevance: excerpt.relevance ?? relevanceTo(slot.path, source)(section, lines.flatMap(line => line.quotes)),
       extract: "[Section: " + section + "]\n" + [...new Set(lines.flatMap(line => line.quotes))].join(" ")}],
     difficulty: slot.target, obscurity: slot.target,
@@ -231,6 +236,9 @@ export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { p
     createdAt: generatedAt, provenance: { provider: "wikipedia", generatedAt }
   };
 }
+
+/** The card with a title of the last resort. It is only worth making when no passage has a better one. */
+export const withLastTitle = (card: FactCard, source: WikipediaSource): FactCard => ({ ...card, hook: excerptHook(card.evidence?.[0]?.section ?? "", card.sentences ?? [card.body], source.title, source.extract, true) });
 
 export async function moreFromWikipedia(card: FactCard, signal: AbortSignal) {
   const source = card.sources[0] && await originalArticle(card.sources[0], signal, true);
