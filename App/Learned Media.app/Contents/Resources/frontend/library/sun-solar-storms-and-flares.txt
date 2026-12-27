@@ -1,0 +1,14 @@
+Let’s take a closer look at each of these phenomena.
+== Solar Flares ==
+A solar flare is an intense burst of radiation, or light, on the Sun. These flashes span the electromagnetic spectrum — including X-rays, gamma rays, radio waves, and ultraviolet and visible light.Solar flares are the most powerful explosions in the solar system — the biggest ones can have as much energy as a billion hydrogen bombs.
+== Radiation Storms ==
+Solar eruptions can accelerate charged particles — electrons and protons — into space at incredibly high speeds, initiating a radiation storm. The fastest particles travel so quickly they can zip across roughly 93 million miles from the Sun to Earth in about 30 minutes or less.
+== CMEs can detonate in different directions and move at different speeds ==
+The fastest ones travel at millions of miles per hour. When directed at Earth, CMEs can reach our planet in as little as 15 hours, while the slowest ones can take several days to arrive. As they billow away from the Sun, fast CMEs can sweep up and accelerate any charged particles ahead of them, potentially increasing the intensity or risk of a radiation storm.
+CMEs carry not only charged particles but intense magnetic fields. With the right conditions, CMEs can trigger strong geomagnetic storms when they reach Earth.
+== Solar Activity Cycle ==
+Solar storms and their related phenomena all wax and wane with the Sun’s 11-year cycle of activity. Such events are more common during solar maximum (or peak of the solar cycle) but are less frequent during solar minimum (or low point of the cycle).Sunspots, or dark “blemishes” on the Sun, also increase during solar maximum and mark magnetically active regions on the Sun, which give rise to solar eruptions. When a large group of sunspots or a particularly active region on the Sun comes into view, it’s a good time to be on the lookout for solar storms that could be headed our way.
+== Sunspots ==
+Sunspots are dark areas on the Sun and part of active regions that produce solar flares, radiation storms, and coronal mass ejections.
+== Citizen Science ==
+Contribute to NASA science projects that explore our solar system and beyond.

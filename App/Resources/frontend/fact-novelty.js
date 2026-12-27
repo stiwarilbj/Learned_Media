@@ -3,6 +3,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PriorFactClaimSelector = exports.FactNoveltyIndex = void 0;
+exports.hashFactKey = hashFactKey;
 exports.preparePriorFactTopicQuery = preparePriorFactTopicQuery;
 exports.isRepeatedFact = isRepeatedFact;
 exports.factNoveltySignature = factNoveltySignature;
@@ -68,7 +69,8 @@ function canonicalToken(token) {
 function tokenSet(value) {
     return new Set(normalizeText(value).split(" ").filter(word => word.length > 2 && !/^\d+$/.test(word) && !STOP_WORDS.has(word)).map(canonicalToken));
 }
-function hash(value) {
+/** Saved facts, novelty signatures and used-passage lookups must all use this one hash. */
+function hashFactKey(value) {
     let first = 2166136261;
     let second = 0x9e3779b9;
     for (const character of value) {
@@ -136,12 +138,12 @@ function prepare(value, index = 0) {
     const relationTokens = new Set([...claimTokens].filter(term => RELATION_CANONICAL.has(term)));
     const fullClaim = normalizeText(claim);
     const fullBody = normalizeText(body);
-    const claimFingerprint = hasClaim ? String(source?.claimFingerprint || (fullClaim ? hash(fullClaim) : "")) : "";
-    const fingerprint = String(source?.fingerprint || hash(`${fullClaim} ${fullBody}`.trim()));
-    const claimKey = fullClaim && hasClaim ? (signature ? String(source.claimFingerprint ?? "") : hash(fullClaim)) : "";
-    const bodyKey = signature ? String(source.bodyFingerprint ?? "") : fullBody ? hash(fullBody) : "";
+    const claimFingerprint = hasClaim ? String(source?.claimFingerprint || (fullClaim ? hashFactKey(fullClaim) : "")) : "";
+    const fingerprint = String(source?.fingerprint || hashFactKey(`${fullClaim} ${fullBody}`.trim()));
+    const claimKey = fullClaim && hasClaim ? (signature ? String(source.claimFingerprint ?? "") : hashFactKey(fullClaim)) : "";
+    const bodyKey = signature ? String(source.bodyFingerprint ?? "") : fullBody ? hashFactKey(fullBody) : "";
     const evidenceKeys = Array.isArray(source?.evidenceKeys)
-        ? source.evidenceKeys.filter((term) => typeof term === "string").map((term) => signature ? term : hash(term))
+        ? source.evidenceKeys.filter((term) => typeof term === "string").map((term) => signature ? term : hashFactKey(term))
         : [];
     if (!signature && !evidenceKeys.length && Array.isArray(source?.evidence)) {
         const sources = Array.isArray(source?.sources) ? source.sources : [];
@@ -158,7 +160,7 @@ function prepare(value, index = 0) {
             const url = String(sourceItem?.canonicalUrl ?? sourceItem?.url ?? sourceUrl ?? "").split("#", 1)[0];
             if (!url)
                 continue;
-            evidenceKeys.push(hash(`${url}|${normalizeText(item.section)}|${normalizeText(quote)}`));
+            evidenceKeys.push(hashFactKey(`${url}|${normalizeText(item.section)}|${normalizeText(quote)}`));
         }
     }
     return {
@@ -231,7 +233,7 @@ function factNoveltySignature(memory) {
     const prepared = prepare(memory);
     return {
         kind: "fact-novelty", version: 1, id: prepared.id, title: prepared.title.slice(0, 180), claim: prepared.promptClaim, hasClaim: prepared.hasClaim,
-        fingerprint: hash(`${normalizeText(prepared.claim)} ${normalizeText(prepared.body)}`.trim()), claimFingerprint: prepared.hasClaim ? hash(normalizeText(prepared.claim)) : "", bodyFingerprint: prepared.body ? hash(normalizeText(prepared.body)) : "",
+        fingerprint: hashFactKey(`${normalizeText(prepared.claim)} ${normalizeText(prepared.body)}`.trim()), claimFingerprint: prepared.hasClaim ? hashFactKey(normalizeText(prepared.claim)) : "", bodyFingerprint: prepared.body ? hashFactKey(normalizeText(prepared.body)) : "",
         ...(prepared.hasClaim ? {} : { bodyTerms: [...prepared.bodyTokens].slice(0, 48).join(" ") }), detailMarkers: prepared.details, negated: prepared.negated,
         topicPath: prepared.topicPath.slice(0, 5), evidenceKeys: prepared.evidenceKeys.slice(0, 6)
     };

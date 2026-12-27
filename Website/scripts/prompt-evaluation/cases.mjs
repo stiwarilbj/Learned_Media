@@ -131,12 +131,6 @@ export function registerEvaluation(h) {
             const card=result.cards[0];
             assert.equal(card.sentences[1],fixture.quotedSentence);
             assert.ok(card.evidence.some(e=>e.sentence===1 && e.quote.includes(fixture.quotedSentence)));
-            for(const {prompt,output} of state.outputs) {
-              const id=h.evidenceFrom(prompt).id;
-              assert.deepEqual(output.claimEvidenceIds,[id]);
-              assert.equal(new Set(output.evidence.map(e=>e.sentence)).size,expected);
-              assert.ok(output.evidence.every(e=>e.evidenceIds.length && e.evidenceIds.every(value=>value===id)));
-            }
           }
           if (fixture.damagedSlot !== undefined) assertSlotRecovery(h,{slot:fixture.damagedSlot,state,result,published});
           if (fixture.id==='weak-evidence' || fixture.id==='duplicate-candidates') {

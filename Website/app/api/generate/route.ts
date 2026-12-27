@@ -1,8 +1,10 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { describeGeminiError, generateFeedFact, geminiFailureDetails } from "@/lib/gemini";
 import type { FactAvoidKey, FactMemory } from "@/lib/fact-quality";
 import type { FactNoveltySignature } from "@/lib/fact-novelty";
 import { isFactAngle, normalizeFactAngle } from "@/lib/fact-angle";
-import { WikipediaBusyError } from "@/lib/wikipedia";
+import { setSavedFileReader, WikipediaBusyError } from "@/lib/wikipedia";
 import type { Difficulty, FeedSettings, LearningProfile } from "@/lib/types";
 import { NextResponse } from "next/server";
 
@@ -14,7 +16,10 @@ type GenerateBody = {
   rabbitHole?: string | null;
   factAngle?: string;
   index?: number;
+  quick?: boolean;
 };
+
+setSavedFileReader(name => readFile(path.join(process.cwd(), "public", name), "utf8"));
 
 /** One request writes one card. */
 export async function POST(request: Request) {
@@ -32,6 +37,7 @@ export async function POST(request: Request) {
       rabbitHole: body.rabbitHole,
       factAngle: normalizeFactAngle(body.factAngle),
       index: body.index,
+      quick: body.quick === true,
       signal: request.signal
     });
     return NextResponse.json(result);

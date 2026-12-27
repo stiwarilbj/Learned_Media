@@ -1,16 +1,18 @@
 import Foundation
 
 public enum GeminiModelPolicy {
-    public static let requiredWorkingModels = 1
-    public static let primaryModels = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    /// The website's list, in the order the models are tried. Each has its own free quota.
     public static let allowedModels: [String] = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-2.5-flash-lite",
+        "gemini-3.6-flash",
         "gemini-3.8-flash",
-        "gemini-3-flash-preview",
-        "gemini-2.5-flash"
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
     ]
+
+    /// 3.8 Flash does not accept MINIMAL.
+    public static func thinkingLevel(for model: String) -> String {
+        model == "gemini-3.8-flash" ? "LOW" : "MINIMAL"
+    }
 
     public static func isEligible(id: String, methods: [String]) -> Bool {
         let value = normalize(id)
@@ -26,15 +28,6 @@ public enum GeminiModelPolicy {
         id.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^models/", with: "", options: .regularExpression)
             .lowercased()
-    }
-
-    public static func attemptRounds(models: [String], recover: Bool = true) -> [[String]] {
-        let initial = sort(models)
-        guard recover else { return [initial] }
-        let primaries = primaryModels.filter { initial.contains($0) }
-        let others = initial.filter { !primaryModels.contains($0) }
-        let recovery = Array(repeating: primaries, count: 3).flatMap { $0 } + others
-        return [initial, recovery, recovery]
     }
 }
 
@@ -70,6 +63,23 @@ public enum GeminiAccessIssue: String {
         case .restricted: "Google blocked Gemini API access for this key or project. Check the key’s Generative Language API restrictions and the project’s verification and billing status in Google AI Studio."
         case .denied: "Google denied access to this model."
         }
+    }
+}
+
+public enum GeminiQuota {
+    /// A quota ID can contain both PerProject and PerModel. Only switch models
+    /// when every reported violation is about one model.
+    public static func scope(status: Int, payload: String) -> String? {
+        guard status == 429 else { return nil }
+        let ids = payload.matches(of: #/"quotaId"\s*:\s*"([^"]+)"/#).map { String($0.output.1) }
+        if !ids.isEmpty { return ids.allSatisfy { matches("per[_ -]?model", $0) } ? "model" : "project" }
+        if matches("per[_ -]?model", payload), !matches("project.wide|across all models", payload) { return "model" }
+        if matches("per.?day|daily quota|(?:requests?|tokens?) per day|project.{0,40}quota|quota.{0,40}project", payload) { return "project" }
+        return matches("model[_ -]specific|model quota", payload) ? "model" : "unknown"
+    }
+
+    private static func matches(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: [.caseInsensitive, .regularExpression]) != nil
     }
 }
 

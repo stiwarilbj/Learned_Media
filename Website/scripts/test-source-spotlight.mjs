@@ -219,4 +219,63 @@ test("shared segmentation keeps legacy mapping and passage context independent a
   }
 });
 
+test("source links open at the exact fact on every website, in both apps", () => {
+  for (const native of [false, true]) {
+    const { api } = isolatedSpotlight(native, true), page = "https://en.wikipedia.org/wiki/Little_Ice_Age";
+    const link = (quote, section, url = page) => api.evidenceUrl(url, quote, section);
+    // The first and last words are enough, so a reference mark such as [3] in between does no harm.
+    assert.equal(link("The Yellow River froze for ten weeks that winter, and carts crossed it near the city of Zhengzhou.", "East Asia"),
+      page + "#East_Asia:~:text=The%20Yellow%20River%20froze%20for%20ten%20weeks%20that,it%20near%20the%20city%20of%20Zhengzhou");
+    // A hyphen or a comma inside the words would end the instruction early.
+    assert.equal(link("A well-known painter showed 1,200 skaters."), page + "#:~:text=A%20well%2Dknown%20painter%20showed%201%2C200%20skaters");
+    // A date alone can stand anywhere, so the link looks for the words after it.
+    assert.match(link("In the late 1800s, people grew concerned about logging activity in the area."), /#:~:text=people%20grew%20concerned/);
+    // Only the wikis have a section to fall back on. The introduction has none.
+    assert.doesNotMatch(link("Mars has two small moons named Phobos and Deimos.", "Moons", "https://science.nasa.gov/mars/facts/"), /#Moons/);
+    assert.match(link("Mars has two small moons named Phobos and Deimos.", "Moons", "https://science.nasa.gov/mars/facts/"), /facts\/#:~:text=Mars%20has/);
+    assert.doesNotMatch(link("The river froze for ten weeks that winter.", "Introduction"), /#Introduction/);
+    assert.equal(link("", "East Asia"), page + "#East_Asia");
+    assert.equal(link(undefined, undefined, page + "#Old_place"), page);
+    // A saved card uses its own quotation. "More from Wikipedia" uses the passage saved with the source.
+    const source = { title: "Little Ice Age", url: page, canonicalUrl: page };
+    assert.match(api.sourceLink(source, { quote: "The river froze for ten weeks that winter.", section: "East Asia" }), /#East_Asia:~:text=The%20river%20froze/);
+    assert.match(api.sourceLink({ ...source, extract: "[Section: Europe]\nThe canals of Holland froze almost every winter." }), /#Europe:~:text=The%20canals/);
+    assert.equal(api.sourceLink({ ...source, extract: "The whole article." }), page);
+    assert.equal(api.sourceLink({ ...source, extract: "[Section: A]\nOne part of it is here.\n[Section: B]\nAnother part is there." }), page);
+  }
+});
+
+test("a link looks for words that no earlier part of the article has, in both apps", () => {
+  const article = "== California ==\nBarbara Boxer was re-elected with 52% of the vote in 2010.\n\n== Washington ==\nFour-term senator Patty Murray (Democrat) was re-elected with 52% of the vote in 2010.\n\n"
+    + "== Release ==\nIn the United States, the distribution of the film was handled by Amazon Studios and Magnolia Pictures. In the United Kingdom, the distribution of the film was handled by Amazon Studios and Curzon Artificial Eye.\n\n"
+    + "== Religion ==\nChristianity is the dominant religion followed by about 89 percent of the population.";
+  for (const native of [false, true]) {
+    const { api } = isolatedSpotlight(native, true), words = quote => decodeURIComponent(api.linkWords(quote, article));
+    // The same words come earlier, so the ones before them settle which place is meant.
+    assert.match(words("Four-term senator Patty Murray (Democrat) was re-elected with 52% of the vote in 2010."), /^senator Patty Murray \(Democrat\)-,was re-elected/);
+    assert.match(words("In the United Kingdom, the distribution of the film was handled by Amazon Studios and Curzon Artificial Eye."), /^In the United Kingdom,-,the distribution of the film was,.*Curzon Artificial Eye/);
+    // The end of the sentence is a second search, in case a reference mark splits the first.
+    assert.equal(words("Christianity is the dominant religion followed by about 89 percent of the population."), "Christianity is the dominant religion followed,of the population&text=percent of the population");
+    assert.equal(api.linkWords("This is not in the article at all.", article), undefined);
+    const page = "https://en.wikipedia.org/wiki/A", source = { title: "A", url: page, canonicalUrl: page };
+    assert.equal(api.sourceLink(source, { quote: "A quote of some words.", section: "Release", link: "some,words" }), page + "#Release:~:text=some,words");
+    assert.equal(api.sourceLink({ ...source, extract: "[Section: Release]\nA quote of some words.", link: "some,words" }), page + "#Release:~:text=some,words");
+  }
+});
+
+test("an answer links to the sentence behind it, in both apps", () => {
+  for (const native of [false, true]) {
+    const { api } = isolatedSpotlight(native, true), page = "https://en.wikipedia.org/wiki/Saturn", other = "https://en.wikipedia.org/wiki/Ring";
+    const card = { sources: [{ title: "Saturn", url: page, canonicalUrl: page }], evidence: [
+      { sentence: 0, sourceIndex: 0, quote: "Saturn has a bright system of rings.", section: "Rings", link: "a" }, { sentence: 1, sourceIndex: 0, quote: "Titan is the largest moon and has a thick atmosphere.", section: "Moons", link: "b" }] };
+    // The source kept no text, so the card's own quotations decide.
+    assert.equal(api.passageFor(card, { title: "Saturn", url: page }, "Its moon Titan has an atmosphere").link, "b");
+    assert.equal(api.passageFor(card, { title: "Saturn", url: page }, "Something else").link, "a");
+    const found = api.passageFor(card, { title: "Ring", url: other, extract: "[Section: Origin]\nRings may form when a moon breaks apart. Most are thin.\n\n[Section: Dust]\nDust rings are faint and hard to see." }, "Faint dust makes some rings hard to see");
+    assert.equal(found.quote, "Dust rings are faint and hard to see."); assert.equal(found.section, "Dust");
+    assert.equal(api.passageFor(card, { title: "Ring", url: other }, "Faint dust"), undefined);
+    assert.equal(api.passageFor(card, { title: "Saturn", url: page }, ""), undefined);
+  }
+});
+
 process.on("exit", () => { Module._extensions[".ts"] = oldTsLoader; });

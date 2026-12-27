@@ -29,7 +29,7 @@ const movie_catalog_1 = require("./movie-catalog");
 const television_music_sports_catalog_1 = require("./television-music-sports-catalog");
 const history_science_taxonomy_catalog_1 = require("./history-science-taxonomy-catalog");
 const topic_suggestions_1 = require("./topic-suggestions");
-exports.TOPIC_CATALOG_VERSION = 28;
+exports.TOPIC_CATALOG_VERSION = 29;
 const branch = (label, children) => ({ label, children });
 const series = (label, aliases = []) => ({ label, children: [], aliases });
 const LITERATURE_SEED = branch("Literature", [
@@ -369,6 +369,7 @@ function slug(value) {
     const normalized = value.toLowerCase().trim()
         .replace(/c\+\+/g, "c-plus-plus")
         .replace(/c#/g, "c-sharp")
+        .replace(/^b\+ trees$/, "b-plus-trees")
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/(^-|-$)/g, "");
     return normalized || "topic";
@@ -3657,7 +3658,8 @@ exports.DEFAULT_SETTINGS = {
     obscurity: 5,
     displayMode: "picture-text",
     sentenceLength: 3,
-    surpriseMe: false
+    surpriseMe: false,
+    sources: "all"
 };
 function createDefaultTopics() {
     return (0, topic_catalog_1.createCatalogTopics)();

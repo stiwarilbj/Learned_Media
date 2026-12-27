@@ -163,7 +163,7 @@ function exportText(workspaceName, exportedAt, cards) {
         "",
     ];
     cards.forEach((card, index) => {
-        lines.push("=".repeat(72), `${index + 1}. ${card.title}`, `Hook: ${card.hook}`, `Fact: ${card.body}`, `Topic path: ${card.topicPath.join(" / ")}`, "Wikipedia Sources:");
+        lines.push("=".repeat(72), `${index + 1}. ${card.title}`, `Hook: ${card.hook}`, `Fact: ${card.body}`, `Topic path: ${card.topicPath.join(" / ")}`, "Sources:");
         (card.sources ?? []).forEach((source) => lines.push(`- ${source.title}`, `  ${source.url}`));
         if (card.image?.credit)
             lines.push(`Image credit: ${card.image.credit}`);

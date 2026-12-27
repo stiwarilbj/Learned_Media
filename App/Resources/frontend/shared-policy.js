@@ -3658,7 +3658,8 @@ exports.DEFAULT_SETTINGS = {
     obscurity: 5,
     displayMode: "picture-text",
     sentenceLength: 3,
-    surpriseMe: false
+    surpriseMe: false,
+    sources: "all"
 };
 function createDefaultTopics() {
     return (0, topic_catalog_1.createCatalogTopics)();

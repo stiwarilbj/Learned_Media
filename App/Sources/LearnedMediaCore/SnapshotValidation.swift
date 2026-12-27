@@ -145,6 +145,7 @@ public enum SnapshotValidation {
         if (value["persistenceVersion"] as? Int ?? 0) >= 2 && (!number(settings["obscurity"]) || !text(settings["displayMode"]) || !number(settings["sentenceLength"])) { return "fields" }
         guard optional(settings["obscurity"], number), optional(settings["sentenceLength"], number), optional(settings["surpriseMe"], boolean),
               optional(settings["displayMode"], { ["text", "picture-text"].contains($0 as? String ?? "") }),
+              optional(settings["sources"], { ["all", "wikipedia"].contains($0 as? String ?? "") }),
               optional(value["theme"], { ["light", "dark"].contains($0 as? String ?? "") }), optional(value["savedAt"], date),
               optional(value["feedStarted"], boolean), optional(value["started"], boolean) else { return "fields" }
         for field in ["learningProfile", "profile"] {

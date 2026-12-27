@@ -1,9 +1,15 @@
 import type { FactAngle } from "./fact-angle";
 import { completeSentences, normalizedText, SENTENCE_LENGTH_OPTIONS } from "./fact-quality";
+import { originalArticle, sourceSite } from "./card-sources";
+import { relevanceTo } from "./relevance";
 import type { FactCard, WikipediaSource } from "./types";
-import { plainSentences } from "./plain-english";
-import { resolveWikipediaArticle, wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
+import { contentWords, flowScore, hasVerb, mainVerb, past, polishCard, sentenceInterest, unexplained, type ProseLine } from "./card-prose";
+import { excerptHook, hasClearTitle } from "./excerpt-titles";
+import { plainSentences, wordCount } from "./plain-english";
+import { linkWords } from "./source-spotlight";
+import { wikipediaBusyMessage, wikipediaEvidenceLink } from "./wikipedia";
 
+export { excerptHook, hasClearTitle };
 const DETAILS_MODEL_TIMEOUT_MS = 8_000;
 
 /** The display copy of one original sentence. */
@@ -19,27 +25,31 @@ const angles: Record<FactAngle, RegExp> = {
   "overlooked-detail": /\b(rarely|also|only|unusual|lesser.known|contains?|includes?)\b/i
 };
 
-type Line = { text: string; quote: string; dependent: boolean };
-type Excerpt = { lines: Line[]; section: string; score: number };
-const dependent = /^(?:Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|For example|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
+type Line = { text: string; quote: string; dependent: boolean; interest: number; words: string[]; plain: string };
+type Excerpt = { lines: ProseLine[]; section: string; score: number; relevance?: number };
+const dependent = /^(?:(?:At first|Initially|Originally),? only (?:one|two|three|some|a few),|An example of (?:such|this|these)\b|(?:A|The) similar\b|The same\b|(?:Some|Others|Many|Most|Several|Few)(?:,| (?:are|were|have|had|also|still|now|can|could|will|would|do|did|may|might)) |And|Or|Yet|Besides|Meanwhile|Eventually|Soon|Next|Alternatively|Conversely|For instance|In particular|Particularly|Specifically|In turn|In other words|In fact|Overall|Finally|Lastly|Subsequently|Ultimately|Again|Otherwise|Similar|Others?|Second|Third|Even (?:after |before |with |without |in )?(?:this|that|these|those|so|then)\b|Additionally|Furthermore|Moreover|Indeed|Consequently|Therefore|Thus|Hence|Accordingly|Nevertheless|Instead|Similarly|Likewise|So|That (?=[a-z]+(?:ed|s|n't)? )|Later,|Then,?|Afterwards?,?|After that,?|He|She|His|Her|They|They're|It's|Their|These|Those|This|Its?|There|We|Such|Both|Another|But|Still|However|By then|As a result|In addition|In contrast|In comparison|By comparison|By contrast|As such|On the other hand|For example|At (?:the|that|this) (?:time|point|moment)|Together,|Within (?:\w+ )?(?:hours|days|weeks|months|years)|After another|During the (?:trip|visit|war|battle|attack|meeting|fight|campaign|night),|In (?:answer|response|return|reply|one (?:event|case|example|instance))|One (?:leads|goes|is|was|has|had|can|reason|problem|result|example|such)\b|If (?:so|true|correct|that|this|it|he|she|they)\b|\S+(?: \S+){0,3} (?:did|does|do|was|were|is|are|had|has|have), too\b|The latter|The former|(?:The \w+|One|Some|Many|Most|Each|All) of (?:these|those|them)|(?:When|While|At|By|During|In|After|Before|Following|Despite|With|For|On) (?:this|that|these|those|it|its|he|his|she|her|they|their|the same|the following|the previous))\b/;
+/** "In parts of the region, they ..." and "Scholars argue that it ..." name nobody. */
+const unnamed = /^(?!It\b)(?:[\p{Lu}][\p{L}.’'-]*|(?:Most |Many |Some )?[a-z]+s) (?:[\p{Lu}][\p{L}.’'-]* ){0,3}(?:(?:also|often|usually|still|[a-z]+ly) )?(?!(?:as|if|for|that|when|because)\b)[a-z]+ (?:it|them|this|these)\b|^[^,]{3,40}, (?:that|this) (?:was|is|had|has|made|meant)\b|^(?:More|Most|Less|Equally|Also) [a-z]+ (?:was|were|is|are)\b|, (?:he|she|they|it) (?:said|says|noted|added|argued|wrote|explained|believed|thought|reasoned|claimed|told [^,]+),|^Because of [^,]*\b(?:they|it|he|she)\b|(?:^| )(?:go|live|work|moved|went|arrived|stayed|settled|lived|worked) there\.$|^(?:(?:Known|Born|Built|Made|Found|Set|Held|Shot|Cut|Kept|Sent|Sold|[A-Z][a-z]*(?:ed|en|wn|ing))\b[^,]*, (?:it|they|he|she)\b)|^(?:First|Like|Unlike|In|On|At|By|During|After|Before|From|For|With|Since|Until|Under|Around|To|Here|Then|Today|Later|Eventually|Soon) ?[^,]*, (?:they|their|he|she|these|this|those|it(?! (?:is|was|has been) (?:\w+ )?(?:estimated|believed|thought|possible|said|clear|unclear|common|easy|difficult|hard|not|necessary)\b))\b|^(?:Scholars|Historians|Some|Many|Others|Critics|Experts|Researchers|Scientists|Several|It)\b[^,]{0,40} that (?:it|they|he|she|this|these|the latter)\b|^(?:In|On|By|At|As of|Since|During) [^,]*, (?:about|over|around|nearly|almost|more than|at least|up to|many|some|most|several|\d)(?:[^,]|,(?=\d))*\b(?:its|it|them)\b|^(?:Often|Sometimes|Usually|Soon|Here|There|Once|Again|Perhaps|Maybe|Now|Today) (?:they|he|she|it|these|this)\b|^(?:From|Under|Through|Until|Since|Among|Within|According to|Because of|Due to|Of|To) (?:his|her|its|their|this|these|that|those|the same)\b|^The (?:last|first|second|third|fourth|others?|same|two|three|largest|smallest|biggest|rest|remainder) (?:is|are|was|were|can|could|has|had|have|may|will|would)\b|^(?:The|An?|Little|Few|Much|No|Some|Many|Most|Several|All|Evidence|Traces|Details|Part|One|Two|Three|Other) (?:(?!(?:is|are|was|were|has|had|have|can|may|would|could|will|[a-z]+ed)\b)[a-z-]+ ){0,3}(?:of|about|to|for|from|by|behind|against) (?:their|his|her|its|them|him|it|these|this|those)\b/u;
 const pointsBack = /^(?:\S+ ){1,7}(?:this|these|those) (?!(?:day|days|year|years|century|planet)\b)/i;
-const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b/i;
-const discovery = /\b(?:can|allows?|enables?|because|instead|unlike|despite|helps?|uses?|makes?|built|invented|discovered|found that|revealed|prevents?|produces?|survives?|creates?)\b/i;
-const ignore = /^(?:references|notes|citations|sources|bibliography|external links|further reading|see also|works cited|footnotes|publications|selected works|discography|filmography|awards and nominations)\b/i;
+const missingContext = /\b(?:the (?:incident|aforementioned|latter|former)|(?:earlier|later) (?:that|the same) (?:day|month|year)|(?:this|that) (?:project|period|plan|time|event|incident|idea|year|era))\b|\b(?:by|of|to|after|with|about|for|despite|from|do|did|does|doing) (?:this|that)(?=[,.;]| and\b| but\b)/i;
+/** A first sentence can't lean on something the reader hasn't seen. */
+const poorOpening = /\b(?:resulting|ensuing|subsequent|also|another|other|further|again|as well|similarly|the same|such|then|later|former|respectively|these|those)\b/i;
+const drySection = /^(?:etymology|terminology|classification|taxonomy|nomenclature|historiography|scholarship|methodology|definitions?|administrat\w+|governance|government|politics|demographics|economy|administrative .+|awards.*|honou?rs.*|reception|critical .+|legacy|in popular culture|popular culture|research|theor(?:y|ies).*|education|overview|geography|cast.*|ratings|soundtrack|release|home (?:media|video).*|accolades|marketing|box office|members|discography|tenure|cabinet|foreign relations|transport\w*|infrastructure|sports?|media|models?|types?|mathematic\w*|formula\w*|see also|gallery|tracks?.*|statistics)$/i;
+const ignore = /^(?:references|notes|citations|sources|bibliography|external links|further reading|see also|related (?:pages|articles|websites)|other (?:websites|pages)|more reading|works cited|footnotes|publications|selected works|discography|filmography|awards and nominations)\b/i;
 
 /** Flesch reading ease: about 70 is plain English, below 40 is academic. The subject's own name doesn't count. */
-function readingEase(lines: Line[], subject: string[]) {
+function readingEase(lines: readonly ProseLine[], subject: string[]) {
   const words = lines.flatMap(line => line.text.toLowerCase().match(/\p{L}+/gu) ?? []);
   const syllables = words.reduce((sum, word) => sum + (subject.some(term => word.startsWith(term.slice(0, 6))) ? 1.5
     : word.replace(/e$/, "").match(/[aeiouy]+/g)?.length ?? 1), 0);
   return 206.8 - 1.015 * words.length / lines.length - 84.6 * syllables / words.length;
 }
 
-function* originalSentences(paragraph: string) {
+export function* originalSentences(paragraph: string) {
   let pending = "";
   for (const piece of completeSentences(paragraph)) {
     const sentence = pending + piece;
-    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St|Gen|Jr|Sr|vs|No|Mt)|\b[A-Z]|\b(?:[A-Z]\.)+[A-Z])\.$/.test(sentence)) {
+    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|St|Gen|Jr|Sr|vs?|No|Mt|c|ca|cf|fl|r|approx|Capt|Col|Lt|Sgt|Gov|Sen|Rev|Inc|Ltd|Bros|e\.g|i\.e|et al|Ph|Messrs|Hon|Fr|Ft)|\b[A-Z]|\b(?:[A-Z]\.)+[A-Z])\.$/.test(sentence)) {
       pending = sentence + " ";
       continue;
     }
@@ -48,156 +58,193 @@ function* originalSentences(paragraph: string) {
   }
 }
 
-/** Prefer a coherent run of neighboring sentences, never stitch unrelated fragments together. */
-export function excerptChoices(source: WikipediaSource, topic: string, count: number, difficulty: number, angle: FactAngle, exclude: string[] = []) {
+/** Encyclopedias rarely speak to the reader, so these words mark a quotation or a how-to. */
+const toReader = /\b(?:[Yy]ou|[Yy]ours?|[Yy]ourself)\b/;
+/** MedlinePlus does speak to the reader. Explaining is fine, but a fact card shouldn't give medical advice. */
+const advice = /^(?:If|Ask|Call|Talk|Tell|Get|See|Make|Take|Try|Use|Avoid|Wash|Don['’]t|Do not|Check|Keep|Learn|Find|Contact|Eat|Be|Stay|Wear|Work|Follow|Remember|Know|Practice|Cook|Clean|Cover|Limit|Choose|Stop|Quit|Go|Seek) (?!.*\b(?:causes?|happens?)\b)|\byou(?:['’]ll| (?:should|must|need|may need|might need|will need|may want|can (?:do|take|help|try|also|use|reduce|lower|prevent)|have to))\b|\b[Yy]our (?:(?:health ?care )?(?:provider|professional|doctor|team)|child|baby)\b|\b(?:talk|speak) (?:to|with)\b|\bshould\b/;
+/** A forecast or a "still today" that was written years ago. */
+const outdated = /\b(?:expected|projected|forecast|predicted|scheduled|planned|due|set) (?:to|for)\b.*\b20(?:[01]\d|2[0-6])\b|\b[Aa]s of (?:\w+ )?20[01]\d\b/;
+const badText = /^(?:But|However,) that the\b|\b(?:in|of) this (?:article|section|page|list)\b|\b[Ll]ists? of .* can be found\b|^(?:While|Although|Though|Whereas|Unless|Because(?! of)) [^,]*$|\b(?:will|would|could|might|must|should) (?:is|are|was|were|has|had)\b|^[A-Z][a-z]+ The [a-z]|\*|^Notable [a-z]+ (?:include|are|were|[a-z]+ed)\b|\b(?:with|to|for|from|on) (?:whom|which)\b[^,.]* (?:with|to|for|from|on)[.,]|[a-z] however (?!much|many|long|small|large|slowly|briefly|you)[a-z]|\b[Ii]n the other (?:side|hand)\b|\bhave not to\b|\b[Tt]th[a-z]+|\b(made up of|consists? of|known as|based on|located in|such as)\b.*\b\1\b|^An? (?:(?!of\b|and\b|or\b)[a-z-]+ ){1,4}(?!series|species|means|always|perhaps|sometimes|this|his|its|was|is|has|class|mass|glass|process|gas|bus|virus|campus|census|focus|status|crisis|basis|analysis|canvas|press|princess|address|business|illness|disease|lens|chaos)[a-z]{3,}s (?:are|were)\b|\b(?:I|[Mm]y|me|[Ww]e|[Oo]ur|us)\b|[{}\[\]|<>\\;—]|^(?:January|February|March|April|May|June|July|August|September|October|November|December|\d{4}s?)(?: \d{1,2})?: |\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed|et al)\b|https?:|\.{3}|…|\b(?:[A-Z][a-z]?\d+){2,}|\b(?:[a-z]\.){2,}|\s[–-]\s|--|\bc\.|:$|^(?:Where|Which|Whose) [^,?]*\.$|^(?:Is|Are|Was|Were) [^?]*\.$|×\s?10\d|\/(?:cm|m|km|s)[23]\b|\b(?:table|list|count|chart|map|figure|diagram|image|section|article)s? (?:below|above)\b|\bthe following (?:table|list|section)\b|[a-z]{3}\.[A-Z][a-z]|\b[Tt]heir (?:is|are|was|were)\b|\b[Mm]ost recent(?:ly)?\b|\bas (?:such\.$|follows\b)|^(?:[A-Z][\w.'’-]+ ){1,4}as (?:the |an? )?(?:[A-Z][\w.'’-]+ ?){1,4}[,:] |\b[Tt]he (?:is|was|are|were|has|had|takes)\b|\b(?:but|and|or|nor|because|although|the|an?|if|while|whose)\.$/;
+
+/** "427–429: Roman civil war" is a line of a timeline. "First, the formation of an indurated surface layer beneath a fairly flat surface." has words that look like verbs, but it isn't a sentence. */
+const fragment = (text: string) => /^\d{1,4}(?: (?:BCE?|CE|AD))?(?: ?[–-] ?\d{1,4}(?: (?:BCE?|CE|AD))?)?[:,] (?!\d)|^(?:\p{Lu}[\p{L}’'-]* ){1,4}(?:assassinated|murdered|killed|defeated|founded|elected|crowned|captured|destroyed|deposed) by\b/u.test(text)
+  || /^(?:First|Second|Third|Fourth|Next|Then|Finally|Last), (?:the|an?) /.test(text) && !hasVerb.test(text.replace(/(?<=\b(?:an?|the|\p{Ll}+(?:ly|ed|ic|al|ous|ive|ck|en)) )\p{Ll}+ed (?=\p{Ll}+)/gu, ""));
+
+/** The usable sentences of one paragraph, already in plain English. A gap ends a run. */
+function* paragraphRuns(paragraph: string, subject: string[], exclude: string[], unusable: (text: string) => boolean) {
+  let run: Line[] = [];
+  for (const quote of originalSentences(paragraph)) {
+    const edited = plainSentences(quote, paragraph);
+    if (edited.join(" ").split(" ").length < 5 || edited.some(text => {
+      const words = wordCount(text);
+      return words < 4 || words > 34 || text.length > 230 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text) || badText.test(text) || outdated.test(text) || unusable(text) || fragment(text) || !hasVerb.test(text) || !hasVerb.test(text.replace(/, (?:which|who|whose|where) [^,]*/g, "")) || !mainVerb.test(text) && /^(?:With|In|On|At|After|Before|During|By|From|For|Of|Including|Such)\b[^,]*$/.test(text)
+        || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
+        || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text));
+    })) {
+      if (run.length) yield run;
+      run = [];
+      continue;
+    }
+    // Only the start of an original sentence can open a card.
+    for (const [part, text] of edited.entries()) run.push({ quote, text, interest: sentenceInterest(text, subject), words: contentWords(text), plain: normalizedText(text),
+      dependent: part > 0 || dependent.test(quote) || dependent.test(text) || pointsBack.test(text) || missingContext.test(text) || unnamed.test(text) || text.endsWith("?") || /^(?:\S+ ){1,5}(?:then|therefore|thus|likewise|accordingly)\b/.test(text)
+        || /^.[^\p{Lu}]*\b(?:he|she|his|her|him)\b/u.test(text) && !/^(?!(?:The|An?|In|On|At|Had|If|When|As|After|Before|While|Because|Since|Despite|Although|During|For|From|With|By|Once|Only|Even|Soon|Then|There|Some|Many|Most|One|Both|All) )\p{Lu}[\p{L}’'-]+ /u.test(text) });
+  }
+  if (run.length) yield run;
+}
+
+const reference = /\b(?:it|its|itself|they|their|them|themselves|he|his|him|himself|she|her|hers|herself|this|these|those|such|both|others?|another|either|neither|latter|former|same|ones?)\b|\bthat (?:year|time|day|month|period|war|point|era|century|event)\b|^(?:In other words|In turn|In fact|In particular|Particularly|In contrast|By contrast|Conversely|Instead|Similarly|Likewise|Meanwhile|However|But|Still|Even so|So|Thus|Then|Hence|Therefore|As a result|As such|For example|For instance|That|Also|Further|Finally|Later|Afterwards?|Soon|Eventually|Again|Nevertheless|Otherwise|Consequently|Accordingly)\b|^(?:An? |The )?(?:smaller|greater|larger|bigger|higher|lower|later|earlier|newer|older|further|more|fewer|less|additional|extra|similar|different|comparable|equivalent|corresponding|subsequent|next|second|third|fourth|last|remaining|resulting)\b/i;
+/** Whether a line needs one of the lines left out before it: "Led by Haftar, it controls ..." says nothing about the army named earlier. */
+function leansOn(text: string, skipped: readonly Line[], known: ReadonlySet<string>, subject: readonly string[]) {
+  if (reference.test(text)) return true;
+  // "The work was ..." needs its introduction, unless it is the topic itself.
+  const opening = text.match(/^The (\p{Ll}[\p{Ll}-]*(?: \p{Ll}+)?)/u);
+  if (opening && !subject.some(term => opening[1].includes(term.slice(0, 5)))) return true;
+  const missing = new Set(skipped.flatMap(line => line.words).filter(word => !known.has(word)));
+  // "The trade" or "Zara", when only the missing line told the reader about them.
+  const named = text.match(/\b[Tt]he (?:[\p{Ll}-]+ ){0,2}[\p{Ll}-]+|\p{Lu}[\p{L}’'-]+/gu) ?? [];
+  return contentWords(named.join(" ")).some(word => missing.has(word));
+}
+
+/** Sentences for one card, starting at a line that needs no introduction. A dull line in the middle may be left out. */
+function* passagesFrom(run: Line[], start: number, count: number, subject: readonly string[]) {
+  let paths = [{ picked: [start], total: run[start].interest }];
+  yield paths[0].picked;
+  // One more than asked for, because two short sentences may be joined.
+  for (let size = 2; size <= count + 1; size++) {
+    const longer: typeof paths = [];
+    for (const { picked, total } of paths) {
+      const last = picked.at(-1)!, known = new Set(picked.flatMap(index => run[index].words));
+      for (let next = last + 1; next <= Math.min(last + 3, run.length - 1); next++) {
+        const line = run[next];
+        // "This landmass", when the card doesn't show the words that introduced the landmass.
+        const before = picked.map(index => run[index]);
+        if ([...line.text.matchAll(/\b(?:[Tt]his|[Tt]hese|[Tt]hat|[Tt]hose) ([a-z]{4,})/g)].some(([, noun]) => run.slice(0, next).some(part => part.quote.toLowerCase().includes(noun)) && !before.some(part => part.text.toLowerCase().includes(noun)))) continue;
+        // "Parks admires Lincoln. It tells the story of two brothers." skips the play.
+        if (/^It (?:tells|stars|follows|premiered|features|was (?:written|directed|published|released|performed|recorded))\b/.test(line.text) && !work.test(before.at(-1)!.text)) continue;
+        // Keep both halves of a split sentence, and leave nothing out that the next line leans on.
+        if (next > last + 1 && (line.dependent || run.slice(next).some(part => part.quote === line.quote && leansOn(part.text, run.slice(last + 1, next), known, subject)) || !line.words.some(word => known.has(word)) || run[last + 1].quote === run[last].quote)) continue;
+        longer.push({ picked: [...picked, next], total: total + line.interest - (next - last - 1) * .4 });
+      }
+    }
+    paths = longer.sort((a, b) => b.total - a.total).slice(0, 3);
+    if (!paths.length) return;
+    for (const path of paths.slice(0, 2)) yield path.picked;
+  }
+}
+
+const work = /["“]|\b(?:play|film|movie|show|series|story|book|novel|poem|song|album|musical|opera|game|version|comic|documentary|episode|single|track|drama|comedy|it)s?\b/i;
+
+/** True and important, but not what a card on a broad topic should open with. */
+const graphic = /\b(?:rap(?:ed|es?|ing|ists?)|molest\w*|incest\w*|sexual(?:ly)? (?:assault|abuse|violence|slave)\w*|mutilat\w*|dismember\w*|genital\w*|masturbat\w*)\b/i;
+const notFirstName = /^(?:The|In|On|At|By|An?|And|But|As|When|For|From|After|Before|With|While|Although|Both|Since|North|South|East|West|New|Great|Upper|Lower|Central|Old|Saint|San|Mount|Lake|Greater|Northern|Southern|Eastern|Western|Imperial|Soviet|Nazi|Ancient|Modern|Early|Late|Then|His|Her|Their|Its|Like|Unlike|Under|To|Of|If|Even|Only|Some|Many|However|Later|Also|This|That|These|University|House|[A-Z][a-z]+(?:an|ish|ese|ern))$/;
+/** The full name of someone the passage calls by surname only: "Henson" becomes "Jim Henson". */
+function fullName(text: string, article: string, title: string, known: Map<string, string>) {
+  const match = text.match(/^(?:[A-Z][a-z]+ [^,]{2,40}, )?(\p{Lu}[\p{Ll}’-]{2,}) (?:was|had|also|first|later|then|himself|herself|[a-z]+ed|wrote|said|told|took|led|made|found|began|became|won|lost|left|gave|saw|thought|knew)\b/u);
+  const surname = match?.[1];
+  if (!surname || title.includes(surname) || notFirstName.test(surname) || !new RegExp(`\\b(?:[Hh]e|[Hh]is|[Ss]he|[Hh]er|who|said|wrote|told|argued|himself|herself)\\b`).test(text)) return text;
+  const seen = known.get(surname);
+  if (seen !== undefined) return text.replace(surname, seen);
+  const full = article.match(new RegExp(`(?:^|[^\\p{L}])((?:\\p{Lu}[\\p{Ll}’-]+ |\\p{Lu}\\. ){1,2}${surname})(?!\\p{L})`, "u"))?.[1].split(" ");
+  while (full && full.length > 2 && notFirstName.test(full[0])) full.shift();
+  known.set(surname, full && full.length > 1 && !full.some(word => notFirstName.test(word)) ? full.join(" ") : surname);
+  return text.replace(surname, known.get(surname)!);
+}
+
+/** Passages of neighboring sentences, best first: on the topic, interesting, and pleasant to read as a whole. */
+export function excerptChoices(source: WikipediaSource, topic: string, count: number, difficulty: number, angle: FactAngle, exclude: string[] = [], path: readonly string[] = [topic]) {
   if (!source.extract || /may (?:also )?refer to:/i.test(source.extract.slice(0, 250))) return [];
   // Redirects may use a different last name or spelling than the text of the article.
   const focus = normalizedText(topic).split(" ").filter(word => word.length > 3 && !/^(?:with|that|from|into|their|about|history)$/.test(word));
   const subject = normalizedText(source.title).split(" ").filter(word => word.length > 3);
-  const choices: Excerpt[] = [];
-  let section = "Introduction";
-  const sizes = SENTENCE_LENGTH_OPTIONS.filter(size => size <= count).reverse();
+  const sizes: readonly number[] = SENTENCE_LENGTH_OPTIONS.filter(size => size <= count);
+  const choices: Excerpt[] = [], names = new Map<string, string>(), closeness = relevanceTo(path, source);
+  const spoken = sourceSite(source).id === "medlineplus" ? advice : toReader;
+  // Plain text drops the raised digits of powers, so "10⁸" arrives as "108". Once an article has written one, no such number is safe.
+  const powers = /[×x]\s?10[−–-]?\d/.test(source.extract);
+  const unusable = (text: string) => spoken.test(text) || powers && /(?<![\d.,]|\b[Ii]n )10(?!00?\b)[−–-]?\d{1,2}(?![\d%]|[.,]\d)/.test(text);
+  let section = "Introduction", plot = false;
   for (const part of source.extract.split(/\n+/)) {
     const heading = part.trim().match(/^=+\s*(.*?)\s*=+$/);
-    if (heading) { section = heading[1]; continue; }
-    let run: Line[] = [];
+    if (heading) {
+      section = heading[1];
+      // "Part 1" under "Plot" is still the plot.
+      if (/^==[^=]/.test(part.trim())) plot = false;
+      plot ||= /^(?:plot|synopsis|story|premise|summary|episodes?)\b|storylines?\b/i.test(section);
+      continue;
+    }
     const paragraph = part.trim();
     if (!paragraph || ignore.test(section) || /[{}<>|]/.test(section)) continue;
-    for (const quote of originalSentences(paragraph)) {
-      const edited = plainSentences(quote, paragraph);
-      if (edited.some(text => {
-        const words = text.split(" ").length;
-        return words < 4 || words > 38 || text.length > 245 || !/^[\p{Lu}0-9].*[.!?][”"']?$/u.test(text)
-          || /[{}\[\]|<>\\]|\b(?:ISBN|doi:|Retrieved|Archived from|listen to|citation needed)\b|https?:|\.{3}|…|;.*;|\b(?:[A-Z][a-z]?\d+){2,}/.test(text)
-          || (text.match(/"/g)?.length ?? 0) % 2 || text.includes("“") !== text.includes("”")
-          || (text.match(/\(/g)?.length ?? 0) !== (text.match(/\)/g)?.length ?? 0) || exclude.some(old => old.includes(quote) || old.includes(text));
-      }) || edited.join(" ").split(" ").length < 5) {
-        run = [];
-        continue;
-      }
-      for (const [part, text] of edited.entries()) {
-        // Only the start of an original sentence can open a card.
-        run.push({ quote, text, dependent: part > 0 || dependent.test(quote) || dependent.test(text) || pointsBack.test(text) || missingContext.test(text) });
-        if (run.length > count) run.shift();
-        const size = sizes.find(n => {
-          if (n > run.length) return false;
-          return !run[run.length - n].dependent;
-        });
-        if (!size) continue;
-        const lines = run.slice(-size);
-        const body = lines.map(line => line.text).join(" ");
-        const terms = new Set(normalizedText(section + " " + body).split(" "));
-        const relevance = Math.max(focus.filter(term => terms.has(term)).length,
-          exclude.length ? 0 : subject.filter(term => terms.has(term)).length);
-        const complexity = lines.reduce((sum, line) => sum + Math.max(0, line.text.length - 95) / 20
-          + Math.max(0, line.text.split(" ").length - 22) * .5
-          + (line.text.match(/[,;()]/g)?.length ?? 0) * .65 + (line.text.match(/\b[a-z]{11,}\b/gi)?.length ?? 0) * .8, 0);
-        // Prefer a self-contained explanation over a timeline, a list of initials or a digression.
-        const years = body.match(/\b(?:1\d{3}|20\d\d)\b/g)?.length ?? 0;
-        const clutter = (body.match(/\b[A-Z]{3,}\b/g)?.length ?? 0) + Math.max(0, years - 1)
-          + Math.max(0, (body.match(/\d+(?:[,.]\d+)*/g)?.length ?? 0) - size);
-        const opening = lines[0].text;
-        const explains = /\b(?:because|so that|enabling|allowing|uses?|allows?|helps?|prevents?|releases?|accounts for|instead of)\b/i.test(opening);
-        const firstWords = new Set(normalizedText(opening).split(" "));
-        const score = relevance * 3 + (angles[angle].test(body) ? angle === "varied" ? 2 : 6 : 0)
-          + (section === "Introduction" ? difficulty <= 4 ? 3 : difficulty <= 6 ? 0 : -2 : 1)
-          + (lines[0].text.length < 110 ? 1 : 0)
-          + (paragraph.startsWith(lines[0].quote) ? 1 : 0)
-          + (subject.some(term => firstWords.has(term)) ? 2 : 0)
-          + (exclude.length && topic === section ? 4 : 0)
-          + (discovery.test(lines[0].text) ? 3 : discovery.test(body) ? 1 : 0)
-          - (/\b(?:marriages?|children|personal life|family|tourism)\b/i.test(section) && !focus.some(term => normalizedText(section).includes(term)) ? 3 : 0)
-          + (explains ? 2.5 : 0)
-          - (/\b(?:are those with|is defined as|are known to date)\b/i.test(body) ? 3 : 0)
-          - (/^(?:At least |About |Approximately )?[\d,]+ (?:were|are|have)\b|, [A-Z][a-z]+ [a-z]+ (?:are|were) /u.test(opening) ? 3 : 0)
-          - clutter * 1.6 - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4)
-          + (/\b(?:largest|smallest|oldest|longest|fastest|deadliest|tallest|deepest|heaviest|strongest|survived?|escaped?)\b/i.test(body) ? 1.5 : 0)
-          - complexity / size - (count - size) * 5;
-        choices.push({ lines, section, score });
+    const sectionWords = normalizedText(section);
+    const sectionScore = (section === "Introduction" ? difficulty <= 4 ? 3 : difficulty <= 6 ? 0 : -2 : 1)
+      + (exclude.length && topic === section ? 4 : 0) - (drySection.test(section) ? 1.5 : 0)
+      // Don't give away the ending.
+      - (plot ? 40 : 0)
+      - (/\b(?:marriages?|children|personal life|family|tourism)\b/i.test(section) && !focus.some(term => sectionWords.includes(term)) ? 3 : 0);
+    for (const run of paragraphRuns(paragraph, subject, exclude, unusable)) {
+      for (const [start, opener] of run.entries()) {
+        if (opener.dependent) continue;
+        const introduced = fullName(opener.text, source.extract, source.title, names);
+        for (const picked of passagesFrom(run, start, count, subject)) {
+          const lines = polishCard(picked.map((index, at) => ({ text: at ? run[index].text : introduced, quotes: [run[index].quote] })), paragraph);
+          if (!sizes.includes(lines.length)) continue;
+          const sentences = lines.map(line => line.text), body = sentences.join(" ");
+          const terms = new Set([sectionWords, ...picked.map(index => run[index].plain)].join(" ").split(" "));
+          const relevance = Math.max(focus.filter(term => terms.has(term)).length, exclude.length ? 0 : subject.filter(term => terms.has(term)).length);
+          const match = closeness(section, lines.flatMap(line => line.quotes));
+          const interests = picked.map(index => run[index].interest);
+          // One dull sentence is enough to spoil a card.
+          const interest = interests.reduce((sum, value) => sum + value, 0) / picked.length * .7 + Math.min(...interests) * .3;
+          const story = sentences.every(text => past.test(text)) && /\b(?:he|she|they|\p{Lu}[\p{Ll}’'-]+) (?:\w+ed|made|took|led|built|wrote|won|lost|found|sent|gave|told|went|came|shot|sold)\b/u.test(body) ? 1.2 : 0;
+          const first = sentences[0], firstWords = new Set(opener.plain.split(" "));
+          const opening = (subject.some(term => firstWords.has(term)) ? 1.2 : 0) + (first.length < 110 ? 1 : first.length > 150 ? -1.5 : 0) + run[picked[0]].interest * .5
+            - (poorOpening.test(first) ? 3 : 0) - (paragraph.startsWith(opener.quote) ? 0 : 1.2)
+            // "The plan" needs an introduction, unless the article is about it.
+            - Math.min(3, unexplained(first, subject) * 1.1 + (/^The [a-z]/.test(first) && unexplained(first.split(" ").slice(0, 4).join(" "), subject) ? 1 : 0));
+          const close = run[picked.at(-1)!].interest * .25 - (/\b(?:is|are) (?:also )?(?:known|called|named|listed)\b/.test(sentences.at(-1)!) ? 1 : 0);
+          const years = new Set(body.match(/\b(?:1\d{3}|20\d\d)\b/g) ?? []).size;
+          // Nobody asked for sexual violence by choosing a war or a country, so such a passage waits until nothing else is left.
+          const harsh = graphic.test(body) && !graphic.test(source.title) ? 60 : 0;
+          const score = Math.min(1, relevance) * 2.5 - Math.max(0, 72 - match) / 3 - Math.max(0, 60 - match) / 1.5 + Math.min(3, relevance) * .4 + sectionScore + opening + close + story + interest * 3 + (lines.length > 1 ? flowScore(sentences) * 1.6 : 0)
+            + (angles[angle].test(body) ? angle === "varied" ? 1 : 6 : 0) - harsh - Math.max(0, years - 1) * 1.2
+            - Math.min(10, Math.max(0, 78 - difficulty * 4 - readingEase(lines, subject)) / 4) - (count - lines.length) * (count > 4 ? 6 : 10)
+            // One sentence leaves nothing for a title to add, so it waits until the rest is used up.
+            - (lines.length === 1 && count > 2 ? 25 : 0);
+          choices.push({ lines, section, score, relevance: match });
+        }
       }
     }
   }
   return choices.sort((a,b) => b.score - a.score);
 }
 
-// Plain section names say little on a card. These fit after any title.
-const sectionHooks: [RegExp, string][] = [
-  [/^(?:etymology|name|names|naming|terminology|etymology and .+)$/i, "where the name comes from"],
-  [/^(?:history|background|origins?|early history|historical background)$/i, "the story behind it"],
-  [/^(?:discovery|discovery and .+)$/i, "how it was found"],
-  [/^(?:causes?|cause and .+|aetiology|etiology)$/i, "what causes it"],
-  [/^(?:signs and symptoms|symptoms)$/i, "what it does to the body"],
-  [/^(?:diagnosis)$/i, "how doctors spot it"],
-  [/^(?:treatments?|management|treatment and .+)$/i, "how it’s treated"],
-  [/^(?:prevention)$/i, "how to prevent it"],
-  [/^(?:uses?|applications?|usage)$/i, "what it’s used for"],
-  [/^(?:distribution|habitat|range|distribution and habitat|habitat and .+)$/i, "where it lives"],
-  [/^(?:diet|feeding|food and feeding)$/i, "what’s on the menu"],
-  [/^(?:legacy|impact|influence|aftermath|significance)$/i, "the lasting mark"],
-  [/^(?:construction|building)$/i, "how it was built"],
-  [/^(?:mechanism|mechanism of action|operation|function|how it works|principles?)$/i, "how it works"],
-  [/^(?:description|characteristics|features|properties|anatomy|anatomy and .+|morphology)$/i, "a closer look"],
-  [/^(?:reaction|reactions|reception|response)$/i, "how people reacted"],
-  [/^(?:risks?|risk factors|dangers|safety)$/i, "what the risks are"]
-];
-
-function excerptHook(section: string, first: string, title: string) {
-  // Form a question only when the subject is unambiguous. Keep the answer in the body.
-  const discoveryDate = first.match(/^In \d{4}, .{3,50} discovered (the .{2,60})\.$/);
-  if (discoveryDate) return "Who discovered " + discoveryDate[1] + "?";
-  if (/\b(?:nest|nests|nesting)\b/i.test(first)) return "A look inside the nest";
-  const ability = first.match(/^([\p{Lu}][\p{L}’'-]*(?: [\p{L}’'-]+){0,3}) can (?!be |also be |not |only )(?:also )?[a-z]+ /u);
-  if (ability) return "What can " + ability[1].replace(/^(The|An?) /, word => word.toLowerCase()) + " do?";
-  const mechanism = first.match(/^((?:Most |Many |Some )[a-z-]+) use [a-z -]{2,35}? to ((?:send|move|find|get|make|keep|catch|store|build|produce|protect|create|carry|hold) [a-z -]{2,38})\.$/);
-  if (mechanism) return "How do " + mechanism[1].toLowerCase() + " " + mechanism[2] + "?";
-  const share = first.match(/^(.{3,45}) accounts for [\d.]+% of (.{3,55})\.$/);
-  if (share) return "How much of " + share[2] + " comes from " + share[1].replace(/^The /, "the ") + "?";
-  const person = first.match(/^([A-Z][\p{L}’'-]+(?: [A-Z][\p{L}’'-]+){0,3}) (?:first )?met ([A-Z][\p{L}’'-]+(?: [A-Z][\p{L}’'-]+){0,3}) (?:in|on|through) /u);
-  if (person) return "How " + person[1] + " met " + person[2];
-  const stages = first.match(/^([A-Z][\p{L} -]{2,30}) (?:occurs|takes place) in (\w+) stages\./u);
-  if (stages) return "The " + stages[2] + " stages of " + stages[1];
-  const proportion = first.match(/^[\w -]+ percent of (?:the )?world[’']s population (watched|saw) (.{5,55}?)\.$/i);
-  if (proportion) return "How many people " + proportion[1] + " " + proportion[2] + "?";
-  const date = first.match(/^(?:In|By|During|On) (\d{4}|the \d{4}s|[A-Z][a-z]+ \d{4})[, ]/);
-  if (date) return first.startsWith("By ") ? "What had changed by " + date[1] + "?" : "What happened in " + date[1] + "?";
-  if (/\bwas born\b/.test(first)) return "Where the story began";
-  if (/\bwas invented in [A-Z]/.test(first)) return "Where did it all start?";
-  if (/\bcan be seen from\b/.test(first)) return "How far away can you see it from?";
-  if (/^Unlike\b|\b(?:is|are|was|were) the only\b/.test(first)) return "What sets it apart?";
-  if (/\bwas discovered in \d{4}\b/.test(first)) return "When was it discovered?";
-  if (/\b(?:larvae|hatch|young|nest|offspring)\b/i.test(first) && /reproduction|life cycle/i.test(section)) return "How the life cycle begins";
-  if (/^(the )?(aftermath|consequences) of /i.test(section)) return section.replace(/^(the )?(aftermath|consequences) of /i, "What followed ");
-  const topic = first.match(/^(?:The |An? )?(.{3,40}?) (is|are) /);
-  if (topic && topic[1].toLowerCase() === section.toLowerCase()) return `What ${topic[2]} ${topic[1].charAt(0).toLowerCase() + topic[1].slice(1)}?`;
-  const angle = sectionHooks.find(([pattern]) => pattern.test(section))?.[1];
-  if (angle && title.length <= 34) return title + ": " + angle;
-  if (section !== "Overview" && section !== "Introduction" && section.length <= 46) return section;
-  return title + " in a nutshell";
-}
-
 export function excerptCard(source: WikipediaSource, excerpt: Excerpt, slot: { path: readonly string[]; target: FactCard["difficulty"]; index: number }): FactCard {
   const {section, lines} = excerpt;
   const sentences = lines.map(line => line.text);
   const generatedAt = new Date().toISOString();
-  const canonicalUrl = source.canonicalUrl ?? source.url;
+  const canonicalUrl = source.canonicalUrl ?? source.url, link = linkWords(lines[0].quotes[0], source.extract ?? "");
   return {
     id: "wiki-" + Date.now() + "-" + slot.index + "-" + Math.random().toString(36).slice(2, 8),
-    hook: excerptHook(section, sentences[0], source.title), title: source.title, body: sentences.join(" "), sentences,
+    hook: excerptHook(section, sentences, source.title, source.extract), title: source.title, body: sentences.join(" "), sentences,
     sentenceCount: sentences.length as FactCard["sentenceCount"], claim: sentences[0], topicPath: [...slot.path],
-    evidence: lines.map(({quote}, sentence) => ({sentence, quote, section, sourceIndex: 0})),
-    sources: [{...source, canonicalUrl, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quote),
-      extract: "[Section: " + section + "]\n" + [...new Set(lines.map(line => line.quote))].join(" ")}],
+    evidence: lines.flatMap(({quotes}, sentence) => quotes.map(quote => ({sentence, quote, section, sourceIndex: 0, link: linkWords(quote, source.extract ?? "")}))),
+    sources: [{...source, canonicalUrl, link, url: wikipediaEvidenceLink(canonicalUrl, lines[0].quotes[0], section, link),
+      relevance: excerpt.relevance ?? relevanceTo(slot.path, source)(section, lines.flatMap(line => line.quotes)),
+      extract: "[Section: " + section + "]\n" + [...new Set(lines.flatMap(line => line.quotes))].join(" ")}],
     difficulty: slot.target, obscurity: slot.target,
     accent: (["blue", "lilac", "mint", "sand", "coral"] as const)[slot.index % 5],
     createdAt: generatedAt, provenance: { provider: "wikipedia", generatedAt }
   };
 }
 
+/** The card with a title of the last resort. It is only worth making when no passage has a better one. */
+export const withLastTitle = (card: FactCard, source: WikipediaSource): FactCard => ({ ...card, hook: excerptHook(card.evidence?.[0]?.section ?? "", card.sentences ?? [card.body], source.title, source.extract, true) });
+
 export async function moreFromWikipedia(card: FactCard, signal: AbortSignal) {
-  const source = card.sources[0] && await resolveWikipediaArticle(card.sources[0].title, signal, undefined, true);
+  const source = card.sources[0] && await originalArticle(card.sources[0], signal, true);
   if (!source) throw new Error(wikipediaBusyMessage() ?? "The source article is unavailable. Try again later.");
   const [excerpt] = excerptChoices(source, card.evidence?.[0]?.section || card.title, 3, card.difficulty, "varied",
-    [card.body, ...(card.evidence ?? []).map(item => item.quote)]);
+    [card.body, ...(card.evidence ?? []).map(item => item.quote)], card.topicPath);
   if (!excerpt) throw new Error("There’s no other clear passage here. Open the source to read the full article.");
   const extra = excerptCard(source, excerpt, {path: card.topicPath, target: card.difficulty, index: 0});
   return { answer: extra.body, citations: extra.sources };

@@ -10,7 +10,8 @@ const date = (value: unknown) => typeof value === "string" && Number.isFinite(Da
 const number = (value: unknown) => typeof value === "number" && Number.isFinite(value);
 const optional = (value: unknown, check: (value: any) => boolean) => value == null || check(value);
 const sourceValid = (value: unknown) => object(value) && text(value.title) && text(value.url)
-  && optional(value.canonicalUrl, v => typeof v === "string") && optional(value.extract, v => typeof v === "string");
+  && optional(value.canonicalUrl, v => typeof v === "string") && optional(value.extract, v => typeof v === "string")
+  && optional(value.relevance, number);
 const resolvedAnswerStructures = ["short-explanation", "ordered-steps", "side-by-side-comparison"];
 function answerPresentationValid(value: unknown): boolean {
   if (!object(value) || !text(value.directAnswer) || !resolvedAnswerStructures.includes(value.structure)
@@ -104,6 +105,7 @@ function stateFailure(value: unknown): Failure | undefined {
     || !optional(settings.obscurity, number) || !optional(settings.sentenceLength, number)
     || !optional(settings.displayMode, v => v === "text" || v === "picture-text")
     || !optional(settings.surpriseMe, v => typeof v === "boolean")
+    || !optional(settings.sources, v => v === "all" || v === "wikipedia")
     || !optional(value.theme, v => v === "light" || v === "dark")
     || !optional(value.savedAt, date) || !optional(value.feedStarted, v => typeof v === "boolean") || !optional(value.started, v => typeof v === "boolean")) return "fields";
   for (const field of ["learningProfile", "profile"]) {

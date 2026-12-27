@@ -178,3 +178,52 @@ test("a limit the browser hides still counts as busy, with longer waits each tim
     delete globalThis.window;
   }
 });
+
+/** Run with a slow card for some topics. Each write logs whether it was a quick one. */
+async function runWithSlowCards({ slow, count = 4, patienceMs = 10, show = () => true, topics = topicsFrom(["A", "B", "C", "D"]) }) {
+  const log = [], controller = new AbortController();
+  const shown = await runCardsOneByOne({
+    count, patienceMs, topics, signal: controller.signal,
+    async write(topic, _, quick) {
+      log.push(`${quick ? "quick" : "write"} ${nameOf(topic)}`);
+      if (!quick && slow[nameOf(topic)]) return slow[nameOf(topic)](controller);
+      return nameOf(topic) + (quick ? "" : "*");
+    },
+    show(card) { const accepted = show(card, controller); if (accepted) log.push(`show ${card}`); return accepted; }
+  });
+  return { shown, log };
+}
+const after = (ms, value) => () => new Promise(resolve => setTimeout(resolve, ms, value));
+
+test("a run with a model opens with a quick card", async () => {
+  assert.deepEqual((await runWithSlowCards({ slow: {}, count: 3 })).log, ["quick A", "show A", "write B", "show B*", "write C", "show C*"]);
+  assert.deepEqual((await runWithSlowCards({ slow: {}, count: 1 })).log, ["write A", "show A*"], "a single card is worth the wait");
+});
+
+test("a slow card lets the next topic go first, then takes its turn", async () => {
+  const { shown, log } = await runWithSlowCards({ slow: { B: after(30, "B*") }, patienceMs: 20 });
+  assert.equal(shown, 4);
+  assert.deepEqual(log, ["quick A", "show A", "write B", "quick C", "show C", "show B*", "write D", "show D*"]);
+});
+
+test("the last turn waits for a slow card, so its answer is never wasted", async () => {
+  const { log } = await runWithSlowCards({ slow: { B: after(40, "B*") }, count: 2, patienceMs: 1 });
+  assert.deepEqual(log, ["quick A", "show A", "write B", "show B*"]);
+});
+
+test("a slow card that repeats a quick one is dropped without giving up its topic", async () => {
+  const seen = new Set();
+  const { shown } = await runWithSlowCards({
+    slow: { Only: after(20, "first") }, count: 3, patienceMs: 5, topics: () => [{ path: ["Only"] }],
+    show(card) { const isNew = !seen.has(card) || card === "Only"; seen.add(card); return isNew; }
+  });
+  assert.equal(shown, 3);
+});
+
+test("Stop ends the wait for a slow card", async () => {
+  const { shown } = await runWithSlowCards({
+    slow: { B: () => new Promise(() => {}) }, patienceMs: 60_000,
+    show(card, controller) { setTimeout(() => controller.abort(), 5); return true; }
+  });
+  assert.equal(shown, 1);
+});

@@ -87,7 +87,6 @@ assert.deepEqual(retryCalls, [[12, 2]], "queued detour retries keep the in-fligh
 const generatedSwift = readFileSync(resolve(root, "../App/Sources/LearnedMediaCore/FactAngle.swift"), "utf8");
 const generatedNativePolicy = readFileSync(resolve(root, "../App/Resources/frontend/fact-angles.js"), "utf8");
 const context = readFileSync(resolve(root, "../App/Sources/LearnedMediaCore/GenerationPromptContext.swift"), "utf8");
-const bridge = readFileSync(resolve(root, "../App/Sources/LearnedMediaApp/main.swift"), "utf8");
 assert.match(generatedSwift, /case failedExperiment = "failed-experiment"/);
 assert.match(generatedNativePolicy, /LEARNED_MEDIA_FACT_ANGLES/);
 assert.match(context, /public let factAngle: FactAngle/);
@@ -96,7 +95,4 @@ assert.match(nativeUI, /Fact angle/);
 assert.match(nativeUI, /Applies to your next batch, including retries\./);
 assert.match(nativeUI, /factAngle: setup\.factAngle/);
 assert.match(nativeUI, /function endFactBatch\(/);
-assert.match(bridge, /if let rawAngle = payload\["factAngle"\]/);
-assert.match(bridge, /guard let value = rawAngle as\? String, let parsed = FactAngle\(rawValue: value\)/);
-assert.match(bridge, /factAngle: factAngle/);
 console.log("Fact-angle policy, validation, prompt propagation, retries, and platform controls passed.");

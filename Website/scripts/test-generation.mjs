@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, test } from "node:test";
 import { runInNewContext } from "node:vm";
@@ -28,7 +28,7 @@ const { parseStructuredResponse } = require("../lib/structured-response.ts");
 const { transientRetryDelayMs } = require("../lib/retry-timing.ts");
 const { completeSentenceChunks, rememberFact, selectEvidence, evidencePassageKey, stableEvidenceId, restoreEvidenceReferences, factWritingRules, difficultyRubric, SENTENCE_LENGTH_OPTIONS, validateDraft } = require("../lib/fact-quality.ts");
 const { factSpecificityReason, FactSpecificityError, SPECIFICITY_FAILURE } = require("../lib/fact-specificity.ts");
-const { FactNoveltyIndex, factNoveltySignature, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
+const { FactNoveltyIndex, factNoveltySignature, factNoveltySignatures, isRepeatedFact, selectPriorFactClaims } = require("../lib/fact-novelty.ts");
 const { sharedWikipediaResolutionCache } = require("../lib/wikipedia.ts");
 const { TOPIC_ARTICLES, mappedTopicArticle } = require("../lib/topic-articles.ts");
 const originalFetch = globalThis.fetch;
@@ -138,8 +138,7 @@ function installNetworkMock(options = {}) {
         const sentences = sentenceSet(word, count);
         output = {
           status: "grounded", title: factBundle(word).title, hook: factBundle(word).hook, claim: factBundle(word).claim,
-          sentences, claimEvidenceIds: [passage.id],
-          evidence: sentences.map((_, sentence) => ({sentence, evidenceIds: [passage.id]}))
+          sentences
         };
         if (options.needsEvidenceSlot === words.indexOf(word) && !state.omittedSlots.has(word)) {
           state.omittedSlots.add(word);
@@ -387,9 +386,11 @@ test("generic subtopics look up the team, league, sport, war or country above th
     [["Entertainment","Sports","Basketball","NBA","Boston Celtics","Modern Era"], "Boston Celtics"],
     [["Entertainment","Sports","Basketball","WNBA","History","Modern Era"], "WNBA"],
     [["Entertainment","Sports","Soccer","Premier League","Arsenal","Invincibles Era"], "Arsenal F.C."],
+    [["Entertainment","Sports","Baseball","Major League Baseball","Texas Rangers","Modern Era"], "Texas Rangers (baseball)"],
+    [["Entertainment","Sports","Soccer","Ligue 1","Olympique De Marseille","Founding Years"], "Olympique de Marseille"],
     [["Entertainment","Sports","Cricket","Cricket National Teams","Australia","Early Test Cricket"], "Australia national cricket team"],
     [["Entertainment","Sports","Tennis","Greatest Players"], "Tennis"],
-    [["Entertainment","Sports","Baseball","Baseball History","Dead-Ball Era"], "Dead-Ball Era"],
+    [["Entertainment","Sports","Baseball","Baseball History","Dead-Ball Era"], "Dead-ball era"],
     [["History","War History","Paris Commune","Memory and Legacy"], "Paris Commune"],
     [["History","World Political History","Canada","Major Political Events","Major Wars and Political Crises"], "History of Canada"],
     [["History","World Political History","Canada","Major Political Events","Modern Government and Elections"], "Politics of Canada"],
@@ -399,6 +400,40 @@ test("generic subtopics look up the team, league, sport, war or country above th
     [["History","World Political History","Ireland","Political Institutions and Parties","Constitutional Development"], "Politics of the Republic of Ireland"],
     [["Modern Era"], "Modern Era"]
   ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("election cycles look up the first year, which every Wikipedia election article answers to", async () => {
+  for (const [path, title] of [
+    [["History","United States","U.S. Political History","Elections","Senate","Senate Election Cycle 1948–1949"], "1948 United States Senate elections"],
+    [["History","United States","U.S. Political History","Senate","Senate Elections and Representation","Senate Election Cycle 1790–1791"], "1790 United States Senate elections"],
+    [["History","United States","U.S. Political History","Elections","House","House Election Cycle 1788–1789"], "1788 United States House of Representatives elections"],
+    [["History","United States","U.S. Political History","House","House Elections and Representation","House Election Cycle 2024–2025"], "2024 United States House of Representatives elections"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("broad topics look up an article about their subject instead of searching for the label", async () => {
+  const politics = ["History","United States","U.S. Political History"];
+  for (const [path, title] of [
+    [[...politics,"Supreme Court","Supreme Court Eras","New Deal Court"], "Hughes Court"],
+    [[...politics,"Vice Presidents","George Clinton (1805–1812)","Major Initiatives and Controversies"], "George Clinton (vice president)"],
+    [["History","World Political History","Democratic Republic of the Congo","Political Institutions and Parties","Constitutional Development"], "Politics of the Democratic Republic of the Congo"],
+    [["History","East Asia","Mongol Era"], "Mongol Empire"],
+    [["History","Middle East","Mongol Era"], "Ilkhanate"],
+    [["History","War History","Wars by Region","Europe","British Isles and Ireland","Early and Medieval Britain","Anglo-Saxon and Viking Wars","Mercian Wars"], "Penda of Mercia"],
+    [["Science","Computer Science","Data Structures","Trees","Binary Trees"], "Binary tree"],
+    [["Science","Natural Disasters","Floods","Flash Floods and Urban Floods","Other Flash Floods"], "Flash flood"],
+    [["Science","Extinction Events and Extinct Life","Mass Extinction Events","End-Permian Extinction"], "Permian–Triassic extinction event"],
+    [["Entertainment","Sports","American Football","NFL","Buffalo Bills","K-gun and Four Super Bowls"], "1990 Buffalo Bills season"],
+    [["Entertainment","Sports","Other Sports","Rowing and Canoeing","Greatest Crews"], "Rowing (sport)"]
+  ]) assert.deepEqual(await lookupTitles(path), [title], path.join(" > "));
+});
+
+test("no catalog topic named Other relies on a search for its label", () => {
+  const {createCatalogTopics, flattenTopics} = require("../lib/topic-catalog.ts");
+  const topics = flattenTopics(createCatalogTopics()).map(({path}) => path);
+  const branches = new Set(topics.map(path => path.slice(0, -1).join(" > ")));
+  const unmapped = topics.filter(path => path.at(-1).startsWith("Other ") && !branches.has(path.join(" > ")) && !mappedTopicArticle(path));
+  assert.deepEqual(unmapped.map(path => path.join(" > ")), []);
 });
 
 test("every mapped article belongs to a current catalog topic", () => {
@@ -484,8 +519,8 @@ test("a project quota limit leaves the first card on screen and sends nothing mo
 for (const [description, options] of [
   ["overload", {requestFailures:Object.fromEntries(ALLOWED_GEMINI_MODELS.map(m=>[m,503]))}],
   ["malformed JSON", {malformedModels:ALLOWED_GEMINI_MODELS}],
-  ["overload followed by invalid evidence", {requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:503},
-    transformOutput(output){if (output.evidence) output.evidence=[]; return output;}}]
+  ["overload followed by an unusable card", {requestFailures:{[ALLOWED_GEMINI_MODELS[0]]:503},
+    transformOutput(output){if (output.sentences) output.sentences=output.sentences.slice(1); return output;}}]
 ]) test(description + " spends at most two requests on a card", async () => {
   const state=installNetworkMock(options);
   const sessionId=await connectMock(state);
@@ -510,9 +545,8 @@ test("a truncated card gets one fallback with a larger limit",async()=>{
 
 for (const [description,damage] of [
   ["wrong title type", card=>card.title=123],
-  ["unknown citation", card=>card.evidence[0].evidenceIds=["foreign"]],
   ["unsupported number", card=>card.sentences[0]+=" In 18331."],
-  ["missing claim support", card=>card.claimEvidenceIds=[]],
+  ["missing claim", card=>delete card.claim],
   ["unsupported angle", card=>card.status="angle_unavailable"],
   ["unsupported cause", card=>card.claim="The amber meteorograph caused a flood at the observatory."],
   ["missing sentence", card=>card.sentences.pop()]
@@ -1747,7 +1781,7 @@ test("validation diagnostics coalesce by operation, slot and type without retain
 
 test("total validation failure retains compact diagnostic counts", async () => {
   const state = installNetworkMock({transformOutput(output) {
-    if (output.evidence) output.evidence[0].evidenceIds = ["unknown"];
+    if (output.sentences) output.sentences[0] += " In 18331.";
     return output;
   }});
   const sessionId = await connectMock(state);
@@ -1824,7 +1858,9 @@ test("keyless cards use edited neighboring sentences with original, clickable ev
   assert.equal(card.provenance.provider,"wikipedia");
   assert.deepEqual(card.sentences, ["The station is in the valley near a river.", "Scientists used a small raft to measure the current.", "About 30 people helped with the survey."]);
   assert.equal(card.evidence[0].quote,original);
-  assert.ok(card.sources[0].url.includes("#:~:text="));
+  // The link opens at the fact itself, or at its section if the page has changed.
+  assert.match(card.sources[0].url, /#Fieldwork:~:text=\S/);
+  assert.ok(card.sources[0].relevance >= 0 && card.sources[0].relevance <= 100);
   assert.ok(card.evidence.every((e,i)=>e.sentence === i && e.section === "Fieldwork" && articleText.includes(e.quote)));
 });
 
@@ -1895,27 +1931,182 @@ test("stalled Gemini gives way to the already loaded article, Stop cancels both 
         if(cancel) controller.abort();
       });
     };
-    t.mock.timers.enable({apis:["setTimeout"]});
+    t.mock.timers.enable({apis:["setTimeout","Date"],now:originalDateNow()});
     const pending=generateFeedFact(cardArgs(sessionId,{signal:controller.signal}));
     if(cancel){
       await assert.rejects(pending,/canceled/i);
       assert.equal(calls,1);
     } else {
-      // About 6 seconds for the first model and 3 for a second. Then the reader gets the article.
-      for(const [call,wait] of [[1,6_000],[2,3_000]]){
-        await until(()=>calls===call);
-        t.mock.timers.tick(wait);
-      }
+      // One stalled request is enough. A second model would keep the reader waiting and cost another request.
+      await until(()=>calls===1);
+      t.mock.timers.tick(8_500);
       const {card}=await pending;
       assert.equal(card.provenance.provider,"wikipedia");
-      assert.equal(calls,2);
+      assert.equal(calls,1);
       // The next card doesn't wait for slow models again.
       const next=await generateFeedFact(cardArgs(sessionId,{avoid:[rememberFact(card)]}));
       assert.equal(next.card.provenance.provider,"wikipedia");
-      assert.equal(calls,2);
+      assert.equal(calls,1);
     }
     t.mock.timers.reset();
     assert.equal(state.wikipediaQueries.length,1);
+  }
+});
+
+/** Hold Gemini's answers until the test releases them. Wikipedia answers at once. */
+function holdGemini(state) {
+  const mock=globalThis.fetch, held=[];
+  globalThis.fetch=(url,init)=>{
+    if(!String(url).includes("generativelanguage.googleapis.com"))return mock(url,init);
+    return new Promise((resolve,reject)=>{
+      init.signal.addEventListener("abort",()=>reject(new DOMException("aborted","AbortError")),{once:true});
+      held.push({model:String(url).match(/models\/([^:]+)/)[1],prompt:JSON.parse(init.body).contents[0].parts[0].text,answer:()=>resolve(mock(url,init))});
+    });
+  };
+  return held;
+}
+
+test("quick cards appear while Gemini writes, never share its passage and cost nothing", async () => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const held=holdGemini(state);
+  const writing=generateFeedFact(cardArgs(sessionId));
+  await until(()=>held.length===1);
+  const reserved=evidenceFrom(held[0].prompt).section;
+  const quick=[];
+  for(let index=0;index<3;index++) quick.push((await generateFeedFact(cardArgs(sessionId,{quick:true,avoid:quick.map(rememberFact)}))).card);
+  assert.ok(quick.every(card=>card.provenance.provider==="wikipedia" && card.evidence[0].section!==reserved));
+  assert.equal(held.length,1);
+  held[0].answer();
+  const {card}=await writing;
+  assert.equal(card.provenance.provider,"gemini");
+  assert.equal(card.evidence[0].section,reserved);
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("a run shows a quick card first and then uses every Gemini answer, even slow ones", async () => {
+  for (const [ms,providers] of [[0,["wikipedia","gemini","gemini","gemini"]],[220,["wikipedia","wikipedia","gemini","gemini"]]]) {
+    const state=installNetworkMock({delayMs:ms});
+    const sessionId=await connectMock(state);
+    const shown=[];
+    await runCardsOneByOne({
+      count:4, patienceMs:150, signal:new AbortController().signal, topics:()=>words.slice(0,6).map(word=>({path:["Science",`${word} topic`]})),
+      write:async(topic,index,quick)=>(await generateFeedFact({...cardArgs(sessionId),topic,index,quick,avoid:shown.map(rememberFact)})).card,
+      show(card){shown.push(card);return true;}
+    });
+    assert.deepEqual(shown.map(card=>card.provenance.provider),providers);
+    assert.equal(geminiCallCount(state),providers.filter(name=>name==="gemini").length);
+    assert.equal(new Set(shown.map(card=>card.topicPath.join())).size,4,"no topic repeats");
+  }
+});
+
+test("Gemini never gets a passage that an earlier card used, and unusable passages are not sent again", async () => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const mock=globalThis.fetch, passages=[];
+  let usable=true;
+  globalThis.fetch=(url,init)=>{
+    if(!String(url).includes("generativelanguage.googleapis.com"))return mock(url,init);
+    passages.push(evidenceFrom(JSON.parse(init.body).contents[0].parts[0].text).text);
+    if(usable)return mock(url,init);
+    const text=JSON.stringify({status:"needs_evidence"});
+    return Promise.resolve(new Response(JSON.stringify({candidates:[{finishReason:"STOP",content:{parts:[{text}]}}]}),{status:200}));
+  };
+  const shown=[];
+  const next=async()=>{
+    // The feed sends its history in this compact form.
+    const {card}=await generateFeedFact(cardArgs(sessionId,{index:shown.length,avoid:factNoveltySignatures(shown.map(rememberFact))}));
+    shown.push(card);
+    return card.provenance.provider;
+  };
+  for(let count=0;count<4;count++)assert.equal(await next(),"gemini");
+  assert.equal(new Set(passages).size,4);
+  usable=false;
+  for(let count=0;count<3;count++)assert.equal(await next(),"wikipedia");
+  assert.equal(new Set(passages).size,passages.length);
+});
+
+test("a topic whose text is all used gets an unused excerpt first and Gemini only after that", async () => {
+  const text="Amber drills use a hollow bit because it brings out a complete core. Amber teams label each core so that the layers stay in order. Amber labs keep the cores cold to protect the gas inside them.";
+  const state=installNetworkMock({articleText:`== Drilling ==\n${text}`});
+  const sessionId=await connectMock(state);
+  const url="https://en.wikipedia.org/wiki/Shared_Article";
+  const used=quotes=>quotes.map((quote,index)=>rememberFact({id:`old-${index}`,title:`Old ${index}`,hook:"",body:`Old body ${index}`,claim:`Old claim ${index}`,topicPath:["History"],sources:[{url,canonicalUrl:url}],evidence:[{quote,section:"Drilling",sourceIndex:0}]}));
+  const args=avoid=>cardArgs(sessionId,{settings:{obscurity:5,sentenceLength:1,surpriseMe:false},avoid:factNoveltySignatures(used(avoid))});
+  assert.equal((await generateFeedFact(args([text]))).card.provenance.provider,"wikipedia");
+  assert.equal(geminiCallCount(state),0);
+  await generateFeedFact(args([text,...text.match(/[^.]+\./g).map(item=>item.trim())])).catch(error=>assert.match(error.message,/No new readable/));
+  assert.equal(geminiCallCount(state),1);
+});
+
+test("a stalled model is left alone for longer each time while another one takes over", async t => {
+  const state=installNetworkMock();
+  const sessionId=await connectMock(state);
+  const held=holdGemini(state);
+  t.mock.timers.enable({apis:["setTimeout","Date"],now:originalDateNow()});
+  const stall=async()=>{
+    const count=held.length;
+    const pending=generateFeedFact(cardArgs(sessionId));
+    await until(()=>held.length===count+1);
+    t.mock.timers.tick(8_500);
+    assert.equal((await pending).card.provenance.provider,"wikipedia");
+  };
+  const quiet=async()=>{
+    const count=held.length;
+    await generateFeedFact(cardArgs(sessionId));
+    assert.equal(held.length,count,"no request during the pause");
+  };
+  await stall();
+  t.mock.timers.tick(19_000);
+  await quiet();
+  t.mock.timers.tick(1_000);
+  await stall();
+  assert.deepEqual(held.map(call=>call.model),ALLOWED_GEMINI_MODELS.slice(0,2));
+  t.mock.timers.tick(39_000);
+  await quiet();
+  t.mock.timers.tick(1_000);
+  const pending=generateFeedFact(cardArgs(sessionId));
+  await until(()=>held.length===3);
+  held[2].answer();
+  assert.equal((await pending).card.provenance.provider,"gemini");
+});
+
+test("a daily limit is checked once an hour at most, not every minute", async t => {
+  const [daily]=ALLOWED_GEMINI_MODELS;
+  const state=installNetworkMock({requestFailures:{[daily]:429},retryDelay:"30s",
+    quotaIds:["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]});
+  const sessionId=await connectMock(state);
+  // Noon in California, well before the quota returns.
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-07-01T19:00:00Z")});
+  const asked=()=>geminiCalls(state).filter(call=>call.model===daily).length;
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),1);
+  t.mock.timers.setTime(Date.parse("2026-07-01T19:59:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),1);
+  t.mock.timers.setTime(Date.parse("2026-07-01T20:01:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),2);
+  // Ten minutes before midnight, the wait ends when the quota does.
+  t.mock.timers.setTime(Date.parse("2026-07-02T06:50:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  t.mock.timers.setTime(Date.parse("2026-07-02T07:01:00Z"));
+  await generateFeedFact(cardArgs(sessionId));
+  assert.equal(asked(),4);
+});
+
+test("a card with a poor heading is fixed here instead of being thrown away", async () => {
+  for (const damage of [
+    card=>{card.hook="Too short";},
+    card=>{card.hook="This heading keeps going for far more than the twelve words that fit on one card";},
+    card=>{card.hook=card.title;},
+  ]) {
+    const state=installNetworkMock({transformOutput(output){ if(output.status) damage(output); return output; }});
+    const {card}=await generateFeedFact(cardArgs(await connectMock(state)));
+    assert.equal(card.provenance.provider,"gemini");
+    assert.notEqual(card.hook,card.title);
+    assert.ok(card.hook.split(" ").length>=4 && card.hook.split(" ").length<=12, card.hook);
+    assert.equal(geminiCallCount(state),1);
   }
 });
 
@@ -1933,7 +2124,30 @@ test("excerpts read naturally without a model", () => {
     "The animal has a compact genome and a generation time of about two weeks; however, it cannot be cultured in a normal laboratory.": ["The animal has a compact genome and a generation time of about two weeks.", "But it can't be cultured in a normal laboratory."],
     "The bridge, which was repainted by a local firm during the spring of 1890, carries thousands of cars and trains across the river every single day.": ["The bridge carries thousands of cars and trains across the river every single day."],
     "Most photosynthetic organisms living in the open ocean are photoautotrophs, which means that they are able to make food directly from carbon dioxide.": ["Most photosynthetic organisms living in the open ocean are photoautotrophs.", "That means they can make food directly from carbon dioxide."],
+    // Notes, dashes and stiff wording become ordinary prose.
+    "The settlement was founded c. 1200 and later constructed around a harbour.": ["The settlement was founded about 1200 and later built around a harbour."],
+    "The valley flooded in 1911 — the 4th flood in a decade.": ["The valley flooded in 1911, the fourth flood in a decade."],
+    "The novel was written by Johanna Spyri.": ["Johanna Spyri wrote the novel."],
+    "The first tram, however, failed.": ["But the first tram failed."],
+    "The lake covers 1,200 km2 and is 45 m deep.": ["The lake covers 1,200 square kilometers and is 45 meters deep."],
+    "The first forests grew around 385 Ma, far from the sea.": ["The first forests grew around 385 million years ago, far from the sea."],
+    // What a clause leads to gets a sentence of its own, in the right tense.
+    "The dam broke during a storm in the spring of 1911, forcing thousands of people to leave the valley.": ["The dam broke during a storm in the spring of 1911.", "That forced thousands of people to leave the valley."],
+    "Sea ice is less dense than the water below it, allowing large floes to drift for hundreds of miles.": ["Sea ice is less dense than the water below it.", "That lets large floes drift for hundreds of miles."],
+    "Although the river is short, it carries more water than the Thames.": ["The river is short, but it carries more water than the Thames."],
+    "Although the harbour was small and difficult to enter, the town became one of the richest in the country.": ["The harbour was small and difficult to enter.", "Still, the town became one of the richest in the country."],
+    "The canal joined the two rivers near the old harbour, enabling access to clean water for the whole of the northern valley.": ["The canal joined the two rivers near the old harbour.", "That allowed access to clean water for the whole of the northern valley."],
+    "About 10% of people with the condition have multiple sclerosis.": ["About 10% of people with the condition have multiple sclerosis."],
+    "The museum bought an additional series of paintings.": ["The museum bought an additional series of paintings."],
+    "Although the area is only a tenth of Europe, the Alps provide most of the water for the lowlands in the summer.": ["Although the area is only a tenth of Europe, the Alps provide most of the water for the lowlands in the summer."],
     // These must stay as they are.
+    "The runner won the 100 m race and a 28 m rope climb.": ["The runner won the 100 m race and a 28 m rope climb."],
+    "The company paid $30 m for the mill.": ["The company paid $30 m for the mill."],
+    "The evidence indicates that the fire started in the kitchen.": ["The evidence indicates that the fire started in the kitchen."],
+    "The tower was built by the river.": ["The tower was built by the river."],
+    "The bridge is due to open in 2030.": ["The bridge is due to open in 2030."],
+    "Between the 5th century and the 15th century, trade grew.": ["Between the 5th century and the 15th century, trade grew."],
+    "Mount Tambora erupted in 1815, killing thousands, destroying villages, and darkening the sky for several days over the region.": ["Mount Tambora erupted in 1815, killing thousands, destroying villages, and darkening the sky for several days over the region."],
     "The treaty applied to every member state (except Denmark).": ["The treaty applied to every member state (except Denmark)."],
     "On September 11, 2001, four planes were hijacked.": ["On September 11, 2001, four planes were hijacked."],
     "Exactly 1,234,567 votes were counted.": ["Exactly 1,234,567 votes were counted."],
@@ -1947,8 +2161,158 @@ test("excerpts read naturally without a model", () => {
   for(const original of [
     "Critics of the project claimed that the dam was unsafe for the valley below, and it was closed for many years after the inspection.",
     "They made a new bed for the river outside the city walls, so it is said, of lead and stone with channels at one and the other end.",
+    "The survey, which may have been incomplete, suggested that the river was falling, leaving the harbour dry for part of the year.",
+    "He joined the navy in 1912 with his brother and sailed to Malta, Cyprus, and the island of Crete in the summer of that year.",
     "It typically rejects moon snails because they are too large to open; limpets, rock scallops and abalone, because they are too securely fixed."
   ]) assert.equal(plainSentences(original).length,1,original);
+});
+
+test("a card reads as one piece: openings, pronouns and time links", () => {
+  const {polishCard}=require("../lib/card-prose.ts");
+  const polish=(...texts)=>polishCard(texts.map((text,i)=>({text,quotes:["q"+i]})),texts.join(" "));
+  const read=(...texts)=>polish(...texts).map(line=>line.text);
+  // Years become a story, but only when the gap is certain.
+  assert.deepEqual(read("In 1986, the army sent a captain to Lusaka.","In 1988, the plan came to light in a court case."),
+    ["In 1986, the army sent a captain to Lusaka.","Two years later, the plan came to light in a court case."]);
+  assert.deepEqual(read("The canal was dug between 1880 and 1890.","In 1892, the first ships used it for trade."),
+    ["The canal was dug between 1880 and 1890.","In 1892, the first ships used it for trade."]);
+  // A subject isn't repeated, unless the pronoun would be a guess.
+  assert.deepEqual(read("The old bridge is made of iron from a local mine.","The old bridge has carried trains across the wide valley since the war."),
+    ["The old bridge is made of iron from a local mine.","It has carried trains across the wide valley since the war."]);
+  assert.match(read("The president is head of state and of the government.","The president is elected by the citizens for a term of six years.")[1],/^The president/);
+  // "He" and "she" need proof in the sentence itself, not a "his" somewhere on the card.
+  assert.deepEqual(read("Shafak spent her early years in a small town near Madrid.","Shafak wrote the first of several novels about Istanbul there."),
+    ["Shafak spent her early years in a small town near Madrid.","She wrote the first of several novels about Istanbul there."]);
+  assert.match(read("Republicans were successful in Maine, where Blaine gave his best speech.","Republicans were less successful in the rest of the country.")[1],/^(?:They|Republicans) were/);
+  assert.match(read("Goguryeo grew under King Jangsu, who moved his court to the south.","Goguryeo was one of the great powers in the east of Asia.")[1],/^Goguryeo/);
+  // A name with no such proof stays. It may be a person.
+  assert.match(read("Albert Einstein was born in the German city of Ulm.","Albert Einstein was awarded the Nobel Prize for his work on light and matter.")[1],/^(?:He|Albert Einstein) was/);
+  assert.match(read("Albert Einstein was born in the German city of Ulm.","Albert Einstein was awarded the Nobel Prize for work on light and matter.")[1],/^Albert Einstein was/);
+  assert.match(read("The assassin was arrested by the police at the border.","The assassin was sent to a prison in the north of the country.")[1],/^The assassin/);
+  assert.match(read("Austria has kept its mountain forests for many hundreds of years.","Austria has more than a thousand lakes in the south of the country.")[1],/^It has/);
+  assert.match(read("Blaine asked Britain for a treaty, but it was never signed.","Blaine was no longer in office when his successor took up the plan again.")[1],/^(?:He|Blaine) was/);
+  assert.match(read("In 2012, Montenegro began its talks with the union.","In 2014, Albania is an official candidate for joining the union.")[1],/2014/);
+  assert.match(read("A sajal was the head of a small town.","A sajal was lord of a site and answered to a greater ruler in the capital.")[1],/^A sajal/);
+  // Only a year that dates the event counts.
+  for (const [first,second] of [["The bridge was built after 1990.","In 1992, the bridge carried thousands of trains across the river."],
+    ["It replaced an old bridge built in 1990.","In 1992, the first trains crossed the river on it."],
+    ["The town had about 500 people by 1990.","In 1992, the first trains crossed the river there."]]) assert.match(read(first,second)[1],/1992/,first);
+  // "Since 1996" doesn't say what happened in 1996.
+  assert.match(read("Since 1996, the islands have reported to the commission of the ocean.","In 2002, the islands asked to become a full member of it.")[1],/^In 2002/);
+  // Two short sentences are joined, and keep both quotations.
+  const [joined,...rest]=polish("The comet is made of ice.","It has a long tail.");
+  assert.equal(rest.length,0);
+  assert.deepEqual(joined,{text:"The comet is made of ice and has a long tail.",quotes:["q0","q1"]});
+  // The first sentence can't add to something the reader never saw.
+  assert.equal(read("The city was also flooded in the spring.")[0],"The city was flooded in the spring.");
+});
+
+test("titles come from the fact and never promise something else", () => {
+  const {excerptHook}=require("../lib/wikipedia-excerpts.ts");
+  const hook=(body,section="Culture",title="Bhutan",article="")=>excerptHook(section,body,title,article);
+  assert.equal(hook(["Bhutan was the first nation in the world to ban tobacco."]),"The first nation in the world to ban tobacco");
+  assert.equal(hook(["Because sea ice is less dense than water, it floats on the ocean's surface."],"Sea ice","Ocean"),"Why sea ice floats on the ocean's surface");
+  assert.equal(hook(["He worked with Simmons to design a custom electronic drum kit."],"History","Def Leppard"),"A custom electronic drum kit");
+  assert.equal(hook(["Farmers left the hills.","When the crops failed, people ate seeds and fodder."],"Famine","Deccan"),"When the crops failed, people ate seeds and fodder");
+  // A title may not claim more than the sentence does.
+  for (const [body,wrong] of [["The temple is probably the oldest wooden building in Japan.",/^(?!.*probably).*oldest/i],["The island was the largest island in the world before the flood.",/^(?!.*before the flood).*largest/i],
+    ["In 1950, the tower was the tallest building in the whole country.",/tallest/i],["It is said that the town was the first place in the world to use stamps.",/first/i],
+    ["The lake is the largest body of water in the region that never freezes.",/largest/i],["The storm passed quickly and fewer than 100 people died.",/^(?!.*fewer than).*people died/i],
+    ["Historians think that between 10,000 and 20,000 people died.",/people died/i]]) assert.doesNotMatch(hook([body],"Overview"),wrong,body);
+  assert.equal(hook(["In 1886, the town became the first place in the world to use stamps."]),"The first place in the world to use stamps");
+  // Without a better idea, the title stays grammatical.
+  const plain=(title,article)=>excerptHook("Introduction",["Little is said here."],title,article);
+  assert.match(plain("1796 United States presidential election","The election was held in 1796."),/^Little is said here$/);
+  assert.match(plain("Manufacturing","A manufacturing plant. Most manufacturing is done by machines, and manufacturing needs power."),/^Little is said here$/);
+  assert.doesNotMatch(excerptHook("Introduction",["In Bruges is a 2008 crime film."],"In Bruges","In Bruges is a 2008 crime film."),/^What/);
+  // This sentence says the cloud was not like a sand storm.
+  assert.doesNotMatch(hook(["Unlike a sudden sand storm, the cloud was black and rolled across the ground."],"Causes","Dust Bowl"),/sand storm/i);
+  const andes="Mining in the Andes is old. Farms in the Andes are small. People in the Andes grow potatoes.";
+  assert.equal(hook(["Copper is common here."],"Mining","Andes",andes),"Mining in the Andes");
+  assert.equal(hook(["It rains often here."],"Climate","Andes",andes),"The climate of the Andes");
+  assert.equal(hook(["Copper is common here."],"Reforms (1982–1991)","Andes",andes),"Andes: Reforms");
+});
+
+test("the passage that reads best wins, and its opening stands alone", () => {
+  const {excerptChoices}=require("../lib/wikipedia-excerpts.ts");
+  const best=(extract,title="Mississippi River",count=3)=>excerptChoices({title,url:"https://en.wikipedia.org/wiki/X",extract},title,count,5,"varied")[0]?.lines.map(line=>line.text)??[];
+  const dry="== Administration ==\nThe Mississippi River is associated with various administrative frameworks and significant institutional responsibilities. The commission's policies characterize the implementation of regional development initiatives. Several organizations are involved in the coordination of strategic considerations.";
+  const vivid="== Bridges ==\nThe first railroad bridge across the Mississippi River was built in 1856. Two weeks after the bridge opened, a steamboat rammed it and set it on fire. The owner of the boat took the railroad to court, but he lost.";
+  assert.match(best(dry+"\n"+vivid)[0],/^The first railroad bridge/);
+  // The ending of a film stays secret, also under a subheading of the plot.
+  assert.match(best("== Plot ==\n=== Part 1 ===\nThe killer escapes from the river and burns the house. He steals a boat and hides on an island. The police shot him at night.\n== Production ==\nThe film was shot on the river in 36 days. The crew built a house and burned it for the last scene.","River film",3)[0],/^The film was shot/);
+  // "They" and "the plan" need someone to have introduced them.
+  assert.match(best("In parts of the region, they hunt fish at night. Fishermen on the Mississippi River catch huge catfish by hand.","Mississippi River",1)[0],/^Fishermen/);
+  // A surname alone gets its first name from the article.
+  const henson="Jim Henson made puppets.\n== Cast ==\nHenson was reluctant to join, but he agreed to build the puppets for the show. He gave up his fee and kept the rights to his puppets.";
+  assert.ok(excerptChoices({title:"Sesame Street",url:"u",extract:henson},"Sesame Street",2,5,"varied").some(choice=>choice.lines[0].text.startsWith("Jim Henson was reluctant")));
+  // A sentence that lost its exponent, or that leans on something unseen, isn't used.
+  assert.deepEqual(best("The mantle of the Mississippi River has a mass of 4.01×1024 kg and is hot. Known as Old Man River, it was mapped by two brothers. Even after this, the Mississippi River was hard to cross."),[]);
+  assert.deepEqual(best("Where h is the depth of the Mississippi River in feet."),[]);
+  // Direct address and quotations of a whole paragraph aren't facts about the topic.
+  assert.deepEqual(best("Once you were apes, and even now you are more of an ape than any ape on the Mississippi River."),[]);
+});
+
+test("an explorer never becomes it, and a or an fits the word after it", () => {
+  const {polishCard}=require("../lib/card-prose.ts"), {plainSentences}=require("../lib/plain-english.ts");
+  const card=(first,second,paragraph=first+" "+second)=>polishCard([{text:first,quotes:["a"]},{text:second,quotes:["b"]}],paragraph).map(line=>line.text);
+  const [,marquette]=card("Marquette traveled with a Sioux Indian who named it Ne Tongo in 1673.","Marquette proposed calling it the River of the Immaculate Conception.");
+  assert.match(marquette,/^Marquette /);
+  // "Its" can belong to something else too, so what the person does decides.
+  assert.match(card("Marquette explored the river and its banks in 1673.","Marquette had a small crew.")[1],/^Marquette /);
+  // A country with "its" still reads naturally.
+  assert.match(card("Peru is home to many kinds of wildlife because of its deserts and forests.","Peru has a population of over 32 million.")[1],/^It /);
+  const plain=text=>plainSentences(text).join(" ");
+  assert.match(plain("The northern peaks have an extremely cold climate in winter."),/ a very cold climate/);
+  assert.match(plain("The plate attracts an (acidic) film of water."),/ a film of water/);
+  assert.match(plain("The Singing Revolution is a commonly used name for the events."),/ an often used name| a commonly used name/);
+  // "Vitamin A" is a name.
+  assert.match(plain("Foods with vitamin A commonly come from animals."),/ vitamin A (?:often|commonly) come/);
+  // Untouched wording stays: "a one-way street", "an hour", "a European".
+  for (const same of ["The town has a one-way street.","The trip takes an hour by train.","She was a European champion."]) assert.equal(plain(same),same);
+});
+
+test("a card never opens on, or refers to, something it left out", () => {
+  const {excerptChoices,excerptHook}=require("../lib/wikipedia-excerpts.ts"), {plainSentences}=require("../lib/plain-english.ts");
+  const cards=(title,extract)=>[2,3,4].flatMap(count=>excerptChoices({title,url:"u",extract},title,count,5,"varied")).map(choice=>choice.lines.map(line=>line.text).join(" "));
+  const maldives=cards("Maldives","The Maldives has a tropical monsoon climate under the Köppen climate classification, which is affected by the large landmass of South Asia to the north. Because the Maldives has the lowest elevation of any country in the world, the temperature is constantly hot and often humid. The presence of this landmass causes differential heating of land and water in the Maldives.");
+  assert.ok(maldives.length);
+  for (const text of maldives) assert.ok(!/this landmass/.test(text)||/large landmass/.test(text),text);
+  for (const text of cards("Japan","Hunter-gatherers arrived in Japan in ancient times. Little evidence of their presence remains, as Japan's acidic soils tend to destroy bones. The last can only be found on the northern islands of Japan.")) assert.doesNotMatch(text,/^(?:Little evidence of their|The last can)/);
+  assert.equal(excerptHook("Mission Extension Vehicle",["The Mission Extension Vehicle is a robotic spacecraft designed to prolong the life of another spacecraft."],"Spacecraft"),"What is the Mission Extension Vehicle?");
+  const plain=text=>plainSentences(text).join(" ");
+  assert.equal(plain("The Archean represents the time period from 4,031 to 2,500 Ma."),"The Archean represents the time period from 4,031 to 2,500 million years ago.");
+  assert.match(plain("The eon lasted from 2.5 Ga to 538.8 Ma ago."),/from 2\.5 billion years ago to 538\.8 million years ago\.$/);
+  assert.match(plain("José Cruz became the left fielder and hit .303 with 28 stolen bases."),/hit \.303 with/);
+  for (const text of cards("Entanglement","Is a valid joint state that isn't separable. States that aren't separable are called entangled states.")) assert.doesNotMatch(text,/^Is a/);
+  assert.doesNotMatch(excerptHook("Spaceplanes",["Spaceplanes are spacecraft that are built in the shape of airplanes.","The first example of such was the North American X-15 spaceplane."],"Spacecraft"),/such$/);
+  assert.equal(plain("The climate became dry around 4 kya."),"The climate became dry around 4 thousand years ago.");
+  assert.equal(plain("About 66 Ma ago India was an island."),"About 66 million years ago India was an island.");
+  assert.equal(plain("The rocks formed 720 Mya in Australia."),"The rocks formed 720 million years ago in Australia.");
+  // A length of time isn't a date, and "Ma" is a name too.
+  assert.doesNotMatch(plain("The ice age lasted 12 Ma in the southern regions."),/years ago/);
+  assert.doesNotMatch(plain("In 1937 Ma Bufang led his army to the north."),/years ago/);
+});
+
+test("a title never ends on a joining word", () => {
+  const {excerptHook}=require("../lib/wikipedia-excerpts.ts");
+  const title=excerptHook("Definition",["Scholars distinguish empires from nation-states.","In an empire, there is a hierarchy where by one group of people has control over other groups of people."],"Empire");
+  assert.doesNotMatch(title,/ (?:where|when|while|why|how|if)$/i);
+});
+
+test("a sentence is only left out when nothing after it needs it", () => {
+  const {excerptChoices,originalSentences}=require("../lib/wikipedia-excerpts.ts");
+  // The first army was disbanded. The second one controls the east.
+  const extract="== Military ==\nLibya's old army was defeated in the First Libyan Civil War and disbanded. The parliament claims that an institution of general significance, the Libyan National Army, represents various administrative responsibilities. Led by Khalifa Haftar, it controls much of eastern Libya. In May 2012, about 35,000 soldiers had joined its ranks.";
+  const all=[...originalSentences(extract.split("\n")[1])];
+  for (const count of [2,3,4]) for (const choice of excerptChoices({title:"Libya",url:"u",extract},"Libya",count,5,"varied")) {
+    const at=[...new Set(choice.lines.flatMap(line=>line.quotes))].map(quote=>all.indexOf(quote));
+    if (at.includes(2)) assert.ok(at.includes(1),choice.lines.map(line=>line.text).join(" "));
+    if (at.includes(3)) assert.ok(at.includes(2),choice.lines.map(line=>line.text).join(" "));
+  }
+  // The same for "the trade", which only the missing sentence explains.
+  const team="The team changed a lot during the winter of 1969. Its management exchanged an institutionally significant outfielder in a trade with Montreal. The owner asked the league to stop the trade before the season.";
+  for (const choice of excerptChoices({title:"Team",url:"u",extract:team},"Team",2,5,"varied")) assert.doesNotMatch(choice.lines.map(line=>line.text).join(" "),/winter of 1969\. The owner/);
 });
 
 test("an edited excerpt keeps its order, evidence and every number from the source", () => {
@@ -1979,6 +2343,13 @@ test("short Wikipedia articles stay factual and disambiguation or reference list
   const {card}=await generateFeedFact(cardArgs("short",{apiKey:""}));
   assert.equal(card.sentenceCount,1);
   assert.equal(geminiCallCount(state),0);
+});
+
+test("court case names stay in one sentence", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "In Brown v. Mississippi, the court ruled that a confession obtained by torture cannot be used as evidence. The court overturned the convictions of three men.";
+  const [best] = excerptChoices({extract, title: "Hughes Court"}, "New Deal Court", 2, 5, "varied");
+  assert.deepEqual(best.lines.map(line => line.text), ["In Brown v. Mississippi, the court ruled that a confession obtained by torture can't be used as evidence.", "The court overturned the convictions of three men."]);
 });
 
 test("a saved key can answer a Wikipedia card or explain it without a connection probe", async () => {
@@ -2109,7 +2480,8 @@ test("a disambiguation page follows only a unique topic match", async () => {
   installNetworkMock();
   const titles = [];
   globalThis.fetch = async input => {
-    const title = new URL(input).searchParams.get("titles");
+    const url = new URL(input), title = url.searchParams.get("titles");
+    if (url.hostname !== "en.wikipedia.org") return jsonResponse({query:{pages:{"-1":{title,missing:""}}}});
     titles.push(title);
     const extract = title === "Boyer-Moore"
       ? "Boyer-Moore may refer to:\nBoyer-Moore majority vote algorithm\nBoyer-Moore string-search algorithm"
@@ -2123,18 +2495,574 @@ test("a disambiguation page follows only a unique topic match", async () => {
   assert.equal(card.title,titles[1]);
 });
 
+/** Articles by website. Anything else is missing. Returns the requests as "host title". */
+function mockSites(articles) {
+  installNetworkMock();
+  const asked = [];
+  globalThis.fetch = async input => {
+    const url = new URL(input), title = url.searchParams.get("titles") ?? url.searchParams.get("gsrsearch");
+    asked.push(`${url.hostname} ${title}`);
+    const found = articles[`${url.hostname} ${title}`];
+    const name = found?.title ?? title;
+    return jsonResponse({query:{...(name !== title ? {redirects:[{from:title,to:name}]} : {}), pages: found
+      ? {"1":{title:name, fullurl:`https://${url.hostname}/wiki/${name.replaceAll(" ","_")}`, extract:found.extract ?? found, ...(found.pageprops ? {pageprops:found.pageprops} : {})}} : {"-1":{title,missing:""}}}});
+  };
+  return asked;
+}
+const restFacts = name => `A ${name.toLowerCase()} wraps itself in kelp before a nap. The kelp stops the current from carrying the animal away. Its thick fur traps air and keeps the cold water away from its skin.`;
+const riverFacts = "River otters build dens in old beaver lodges near the water. They slide down muddy banks to reach the river quickly. Young otters learn to swim when they are about two months old.";
+const noKey = (path, index, extra = {}) => cardArgs("sites", {apiKey:"", topic:{path}, index, ...extra});
+const onlyWikipedia = {settings:{obscurity:5,displayMode:"text",sentenceLength:3,surpriseMe:false,sources:"wikipedia"}};
+
+test("cards without Gemini take turns between Wikipedia and other websites", async () => {
+  const {sourceSite} = require("../lib/card-sources.ts");
+  const asked = mockSites({"en.wikipedia.org Turn otter":riverFacts, "simple.wikipedia.org Turn otter":restFacts("Turn otter")});
+  const names = [];
+  for (let index = 0; index < 2; index++) {
+    const {card} = await generateFeedFact(noKey(["Science","Turn otter"], index));
+    names.push(sourceSite(card.sources[0]).name);
+    assert.equal(card.provenance.provider, "wikipedia");
+  }
+  assert.deepEqual(names, ["Wikipedia", "Simple English Wikipedia"]);
+  assert.deepEqual(asked, ["en.wikipedia.org Turn otter", "simple.wikipedia.org Turn otter"]);
+});
+
+test("the Wikipedia-only setting never contacts another website", async () => {
+  const asked = mockSites({"en.wikipedia.org Alone otter":riverFacts, "simple.wikipedia.org Alone otter":restFacts("Alone otter")});
+  for (let index = 0; index < 4; index++) await generateFeedFact(noKey(["Science","Alone otter"], index, onlyWikipedia));
+  await assert.rejects(generateFeedFact(noKey(["Science","Alone missing otter"], 1, onlyWikipedia)));
+  assert.ok(asked.length && asked.every(item => item.startsWith("en.wikipedia.org ")));
+});
+
+test("another website fills in when Wikipedia has no article", async () => {
+  mockSites({"simple.wikipedia.org Missing otter":restFacts("Missing otter")});
+  assert.match((await generateFeedFact(noKey(["Science","Missing otter"], 0))).card.sources[0].url, /^https:\/\/simple\.wikipedia\.org\//);
+});
+
+test("a website that doesn't answer in time holds up one card, and no other website is asked after it", async t => {
+  const asked = mockSites({"en.wikipedia.org Slow otter":`${riverFacts}\n${restFacts("Slow otter")}\nSlow otters eat fish, crabs and frogs. They crush the shells with their back teeth. One otter can eat a kilogram of food each day.`}), answer = globalThis.fetch;
+  globalThis.fetch = (input, init) => new URL(input).hostname === "en.wikipedia.org" ? answer(input) : new Promise((_, reject) => {
+    asked.push(new URL(input).hostname);
+    init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), {once:true});
+  });
+  // Set in the past, so the rest after a timeout is over before the next test.
+  t.mock.timers.enable({apis:["setTimeout","Date"], now:Date.now() - 120_000});
+  const avoid = [];
+  for (const index of [1, 3]) {
+    let settled = false;
+    const pending = generateFeedFact(noKey(["Geography","Slow otter"], index, {avoid:[...avoid]})).finally(() => { settled = true; });
+    for (let step = 0; step < 200 && !settled; step++) { t.mock.timers.tick(100); await new Promise(resolve => setImmediate(resolve)); }
+    const {card} = await pending;
+    assert.match(card.sources[0].url, /^https:\/\/en\.wikipedia\.org\//);
+    avoid.push(rememberFact(card));
+  }
+  assert.deepEqual(asked.filter(item => !item.startsWith("en.wikipedia.org")), ["en.wikivoyage.org"]);
+});
+
+test("Wikivoyage only covers places, and only through its description of the place", async () => {
+  const guide = `Otterland is a great place to visit.\n\n== Understand ==\n${riverFacts}\n\n=== Climate ===\nWinter brings heavy snow to the northern hills of Otterland. The snow melts in April and fills every river in the country.\n\n== Sleep ==\nThe Grand Hotel was built in 1901 and rents forty rooms by the river. Its owners painted the walls red after the war.`;
+  const {articleFromSite, otherSites} = require("../lib/card-sources.ts");
+  const asked = mockSites({"en.wikivoyage.org Otterland":guide});
+  const {card} = await generateFeedFact(noKey(["Geography","Otterland"], 1));
+  assert.match(card.sources[0].url, /^https:\/\/en\.wikivoyage\.org\//);
+  const {extract} = await articleFromSite("wikivoyage", ["Geography","Otterland"]);
+  assert.match(extract, /^River otters/);
+  assert.match(extract, /^== Climate ==$/m);
+  assert.doesNotMatch(extract, /great place|Grand Hotel/);
+  assert.equal(asked.filter(item => item.startsWith("en.wikivoyage.org")).length, 1);
+  assert.ok(!otherSites(["History","Otterland"], 1).includes("wikivoyage"));
+  assert.deepEqual(otherSites(["Geography","Otterland"], 1, "wikipedia"), []);
+  // Simple English death counts for diseases can be decades old.
+  assert.deepEqual(otherSites(["Science","Biology","Diseases","Malaria"], 1), ["library", "medlineplus"]);
+});
+
+test("a smaller website's broad redirect, list of meanings or careless article is not used", async () => {
+  const {articleFromSite} = require("../lib/card-sources.ts");
+  mockSites({"simple.wikipedia.org Western Europe":{title:"Europe",extract:riverFacts}, "simple.wikipedia.org Hail":{title:"Ice pellets",extract:riverFacts},
+    "simple.wikipedia.org Mole":{extract:riverFacts,pageprops:{disambiguation:""}}, "simple.wikipedia.org Careless":"The king Vijaya was sent off,and he came to the island . Hence most people there claim him.He was the the son of a lion.", "simple.wikipedia.org Marsupials":{title:"Marsupial",extract:riverFacts}, "simple.wikipedia.org Thor (film)":{title:"Thor (movie)",extract:riverFacts}});
+  for (const name of ["Western Europe","Hail","Mole","Careless"]) assert.equal(await articleFromSite("simple", ["Science",name]), undefined, name);
+  assert.equal((await articleFromSite("simple", ["Science","Marsupials"])).title, "Marsupial");
+  assert.equal((await articleFromSite("simple", ["Entertainment","Thor (film)"])).title, "Thor (movie)");
+});
+
+test("health cards use the saved MedlinePlus topics and leave out medical advice", async t => {
+  const {setSavedFileReader} = require("../lib/wikipedia.ts"), {sourceSite, referenceKey} = require("../lib/card-sources.ts"), {moreFromWikipedia} = require("../lib/wikipedia-excerpts.ts");
+  const saved = JSON.parse(readFileSync(new URL("../public/medlineplus.json", import.meta.url), "utf8"));
+  assert.ok(saved.articles.length >= 100);
+  for (const topic of saved.articles) {
+    assert.match(topic.url, /^https:\/\/medlineplus\.gov\/[\w-]+\.html$/);
+    assert.ok(topic.names.includes(referenceKey(topic.title)), topic.title);
+    assert.doesNotMatch(topic.extract, /<|&\w+;/, topic.title);
+  }
+  setSavedFileReader(async name => name === "medlineplus.json" ? JSON.stringify(saved) : undefined);
+  t.after(() => setSavedFileReader(async () => undefined));
+  const asked = mockSites({});
+  const {card} = await generateFeedFact(noKey(["Science","Biology","Diseases","Chagas Disease"], 1));
+  assert.deepEqual(asked, []);
+  assert.deepEqual({...sourceSite(card.sources[0])}, {id:"medlineplus", name:"MedlinePlus", credit:"MedlinePlus, National Library of Medicine", license:"Public domain"});
+  const more = await moreFromWikipedia(card, new AbortController().signal);
+  assert.match(more.citations[0].url, /^https:\/\/medlineplus\.gov\//);
+  assert.notEqual(more.answer, card.body);
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  for (const topic of saved.articles) for (const choice of excerptChoices({title:topic.title,url:topic.url,extract:topic.extract}, topic.title, 3, 5, "varied").slice(0, 5))
+    assert.doesNotMatch(choice.lines.map(line => line.text).join(" "), /\byou (?:should|must|need to)\b|\byour (?:doctor|provider)\b|^(?:Ask|Call|Talk to|Avoid|Wash)\b/, topic.title);
+});
+
+test("saved VOA and NASA articles are clean, match their topics and come up in turn", async t => {
+  const {setSavedFileReader} = require("../lib/wikipedia.ts"), {sourceSite, articleFromSite, originalArticle, otherSites} = require("../lib/card-sources.ts"), {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const folder = new URL("../public/", import.meta.url), read = name => readFileSync(new URL(name, folder), "utf8");
+  const library = JSON.parse(read("library/index.json"));
+  assert.ok(library.length >= 200);
+  assert.deepEqual(readdirSync(new URL("library/", folder)).sort(), ["index.json", ...library.map(item => item.id + ".txt")].sort());
+  let empty = 0;
+  for (const {id, url, topics} of library) {
+    const text = read(`library/${id}.txt`);
+    assert.match(url, /^https:\/\/(?:learningenglish\.voanews\.com\/a\/|science\.nasa\.gov\/)/);
+    assert.ok(topics.length && text.length > 1000, id);
+    assert.doesNotMatch(text, /<|&\w+;|\bVOA\b|Learning English|Associated Press|Reuters|\bAFP\b|No media source|I['’]m [A-Z]/, id);
+    if (!excerptChoices({title:topics[0],url,extract:text}, topics[0], 3, 5, "varied").some(choice => choice.score >= 2)) empty++;
+  }
+  assert.ok(empty <= library.length * .1, `${empty} articles have no good passage`);
+  const loaded = [];
+  setSavedFileReader(async name => (loaded.push(name), read(name)));
+  t.after(() => setSavedFileReader(async () => undefined));
+  // A movie or a book with the same name is a different topic.
+  assert.equal(await articleFromSite("library", ["Entertainment","Movies","By Genre","Drama","Courtroom Drama","Philadelphia"]), undefined);
+  assert.match((await articleFromSite("library", ["Science","Space","Solar System","Mercury"])).url, /^https:\/\/science\.nasa\.gov\/mercury\//);
+  // A card downloads the list and one article, never the whole library.
+  assert.equal(loaded.length, 2);
+  const lincoln = await Promise.all([1, 3, 5].map(index => articleFromSite("library", ["Abraham Lincoln"], undefined, index)));
+  assert.equal(new Set(lincoln.map(article => article.url)).size, 3);
+  assert.deepEqual(otherSites(["Science","Space","Moon"], 1, "wikipedia"), []);
+  const asked = mockSites({});
+  const {card} = await generateFeedFact(noKey(["Science","Space","Solar System","Mars"], 1));
+  assert.deepEqual(asked, []);
+  assert.deepEqual({...sourceSite(card.sources[0])}, {id:"library", name:"NASA Science", credit:"NASA Science", license:"Public domain"});
+  assert.equal(sourceSite({url:"https://learningenglish.voanews.com/a/x/1.html"}).name, "VOA Learning English");
+  assert.equal((await originalArticle(card.sources[0])).url, "https://science.nasa.gov/mars/facts/");
+  // One address can start with another: "Learn more" on Pluto must not open the page on all dwarf planets.
+  for (const {url} of library) assert.equal((await originalArticle({title:"",url:url + "#:~:text=A%20sentence"})).url, url);
+});
+
+test("a number that lost its raised digits never reaches a card", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const read = extract => excerptChoices({title:"Neutron star",url:"https://en.wikipedia.org/wiki/Neutron_star",extract}, "Neutron star", 1, 5, "varied").map(choice => choice.lines[0].text).join(" ");
+  const field = "The magnetic field of a neutron star is between 108 and 1015 times stronger than that of Earth.";
+  const crab = "In 1054, astronomers in China saw the explosion that formed the neutron star in the Crab Nebula.";
+  const text = read(`${field}\n${crab}\nA neutron star has a mass of about 2.8×1030 kilograms.`);
+  assert.doesNotMatch(text, /1015|1030/);
+  assert.match(text, /In 1054/);
+  // Without a power anywhere in the article, 108 is just a number.
+  assert.match(read("The temple of the neutron star has 108 bells and draws many visitors each winter."), /108 bells/);
+});
+
+test("formal wording becomes everyday English without changing the claim", () => {
+  const {plainSentences} = require("../lib/plain-english.ts"), plain = text => plainSentences(text).join(" ");
+  assert.equal(plain("The harbour was enlarged in the late 19th century."), "The harbour was enlarged in the late 1800s.");
+  // What a record is measured by, and when a claim holds, stays in the sentence.
+  assert.match(plain("It is the largest lake in the country (by volume)."), /by volume/);
+  assert.match(plain("The road is open to cars (when dry) and to walkers."), /when dry/);
+  // An item in a list isn't the result of the ones before it.
+  assert.equal(plainSentences("Gradual changes include sea level change, oceanic anoxic events, increasing aridity, and a shift in ocean circulation driven by climate change.").length, 1);
+  // An event happens and a ceremony takes place, but trees and ores don't "happen".
+  assert.equal(plain("The first earthquake occurred in 1906 near the coast."), "The first earthquake happened in 1906 near the coast.");
+  assert.equal(plain("If this occurs, a foul is called and the player sits down."), "If this happens, a foul is called and the player sits down.");
+  assert.match(plain("The surrender ceremony occurred in Nanjing in September 1945."), /ceremony took place in Nanjing/);
+  for (const thing of ["Still, some broadleaf trees also occur, including birch and aspen.", "Some of the largest copper deposits in the world occur."]) assert.doesNotMatch(plain(thing), /happen/, thing);
+  // "The 1900s" could mean ten years, and a century before Christ counts backwards.
+  assert.match(plain("Many roads were paved in the 20th century."), /the 20th century/);
+  assert.match(plain("The temple was built in the 15th century BC."), /the 15th century BC/);
+  assert.match(plain("Farmers were required to give up a third of the harvest."), /^Farmers had to give up/);
+  assert.match(plain("The rebels sought to capture the capital before winter."), /^The rebels tried to capture/);
+  assert.match(plain("The first camp was destroyed by a subsequent flood."), /\ba later flood\b/i);
+});
+
+test("an old forecast or an opening that needs the line before it is left out", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const read = extract => excerptChoices({title:"Harbor Bridge",url:"https://en.wikipedia.org/wiki/Harbor_Bridge",extract}, "Harbor Bridge", 3, 5, "varied").map(choice => choice.lines.map(line => line.text));
+  const steady = "Harbor Bridge carries trains and buses across the bay. Workers finished its steel arch in 1932 after eight years.";
+  assert.ok(read(steady).length);
+  assert.ok(read(`Traffic on Harbor Bridge is expected to double by 2019. ${steady}`).flat().every(text => !/2019/.test(text)));
+  assert.ok(read(`A ferry once crossed here every hour. President Harding used it often when he visited the bay. ${steady}`).every(lines => !/^President Harding used it/.test(lines[0])));
+});
+
+test("a heading that fits any article gives way to a line from the passage", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const article = "The Caucasus Mountains rise between two seas. Avalanches are common in the Caucasus Mountains.";
+  assert.equal(excerptHook("Climate", ["The average winter snow cover ranges from 10 to 30 centimeters.", "Avalanches are common from November to April."], "Caucasus Mountains", article), "Avalanches are common from November to April");
+  assert.equal(excerptHook("Moons", ["Mars has two small moons, Phobos and Deimos, that may be captured asteroids.", "They are potato-shaped because they have too little mass."], "Mars", "Mars is a planet."), "Mars has two small moons");
+  assert.equal(excerptHook("Family", ["Tyler lived quietly in Virginia.", "He was the first president to get married while in office."], "John Tyler", "John Tyler was a president."), "Tyler was the first president to get married while in office");
+  // A whole short claim beats a phrase cut out of one.
+  assert.equal(excerptHook("Shoreline protection", ["Coral reefs protect shorelines by absorbing wave energy.", "Coral reefs can reduce wave energy by 97%."], "Coral reef", "Coral reefs grow in warm water. Coral reefs shelter fish."), "Coral reefs can reduce wave energy by 97%");
+  const mars = (heading, lines) => excerptHook(heading, lines, "Mars", "Mars is the fourth planet from the Sun.");
+  assert.equal(mars("Climate", ["Mars has the largest dust storms in the Solar System, reaching speeds of over 160 kilometers per hour.", "These can vary from a storm over a small area, to gigantic storms that cover the entire planet."]), "Mars has the largest dust storms in the Solar System");
+  assert.equal(mars("Physical characteristics", ["Mars is less dense than Earth, having about 15% of Earth's volume and 11% of Earth's mass.", "That leads to about 38% of Earth's surface gravity."]), "Mars is less dense than Earth");
+  assert.equal(mars("Surface features", ["Streaks are common across Mars and new ones appear often on steep slopes of craters, troughs, and valleys.", "They can start in a tiny area, then spread out for hundreds of metres."]), "Streaks are common across Mars");
+  // A condition or an exception changes the claim, so a title can't leave it out.
+  for (const end of ["providing it has been boiled first", "pending approval from a doctor", "but only if it has been boiled", "but not from a river", "which is only true after boiling", "with the exception of river water", "excluding river water", "and it must be boiled first", "including at home, unless a notice says otherwise"])
+    for (const heading of ["Safety", "Introduction"]) assert.notEqual(excerptHook(heading, [`Water is safe to drink, ${end}.`], "Drinking water", "Drinking water is a subject."), "Water is safe to drink", end);
+  assert.notEqual(excerptHook("Forts", ["Grant attacked two forts.", "The first, Fort Henry, fell easily."], "Battle of Shiloh", "The Battle of Shiloh was fought in 1862."), "The first, Fort Henry, fell easily");
+  // A limit is part of the fact, so a title keeps it or does without the number.
+  for (const [line, wrong] of [["The ruins contain no more than 20 stone columns.", /^(?:more than )?20 stone/i], ["The ruins contain up to 20 stone columns.", /^20 stone/], ["Most ruins have 10 to 20 stone columns.", /^20 stone/], ["The ruins never had 20 stone columns.", /^20 stone/], ["Mammoths lived on the island until about 4,000 years ago.", /until$/], ["Mammoths didn't live on the island 4,000 years ago.", /island$/]])
+    assert.doesNotMatch(excerptHook("Description", [line], "Old Ruins", "Old Ruins is a site."), wrong, line);
+  assert.match(excerptHook("Description", ["The ruins contain more than 20 stone columns."], "Old Ruins", "Old Ruins is a site."), /more than 20 stone columns$/i);
+  // A list may lose its end, but "made up of" needs every part.
+  assert.doesNotMatch(excerptHook("Military", ["The Tatmadaw is made up of the Army, the Navy and the Air Force."], "Myanmar", "Myanmar is a country in Asia."), /made up of the Army$/);
+});
+
+test("claims that go out of date stay off the cards", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "The biggest volcano in the world is Mauna Loa in Hawaii. The most recent time this volcano erupted was in 1984. Its slopes rise more than four kilometres above the sea.";
+  assert.ok(excerptChoices({title:"Volcano",url:"https://simple.wikipedia.org/wiki/Volcano",extract}, "Volcano", 3, 5, "varied").every(choice => !choice.lines.some(line => /1984/.test(line.text))));
+});
+
+test("a split sentence never points \"this\" at the wrong half", () => {
+  const {plainSentences} = require("../lib/plain-english.ts"), {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  assert.equal(plainSentences("Also questioned was the film's setting of New Orleans, which had been heavily damaged by Hurricane Katrina in 2005, resulting in the expulsion of a large number of residents.").length, 1);
+  assert.equal(plainSentences("The storm destroyed most of the houses along the southern coast in 2005, resulting in the expulsion of a large number of residents.").length, 2);
+  const cast = "Michael-Leon Wooley as Louis, a friendly alligator whose dream is to play his trumpet in a jazz band. His name comes from the famous jazz trumpeter Louis Armstrong. The studio recorded his lines in three days.";
+  assert.ok(excerptChoices({title:"The Princess and the Frog",url:"https://en.wikipedia.org/wiki/F",extract:cast}, "The Princess and the Frog", 3, 5, "varied").every(choice => !/^Michael/.test(choice.lines[0].text)));
+});
+
+test("titles name what happened instead of announcing the topic", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title = "Bhutan", section = "Introduction") => excerptHook(section, sentences, title, sentences.join(" "));
+  assert.equal(hook(["Lingering issues with Britain remained.","That led to the War of 1812, which was fought to a draw."]), "What led to the War of 1812");
+  assert.equal(hook(["To deal with the famine, the government of Mysore started relief kitchens."]), "Dealing with the famine");
+  assert.equal(hook(["The song did well.","In Germany she kept a home.","Hamasaki continued to release singles in Germany until 2005."]), "Hamasaki continued to release singles in Germany");
+  assert.equal(hook(["Because of various armed conflicts, France ceded nearly all of its colonies in North America in 1763."]), "France ceded nearly all of its colonies in North America");
+  assert.equal(hook(["What Overbeck saw worried him.","Overbeck travelled to Turin and brought Nietzsche to a psychiatric clinic in Basel."]), "Overbeck travelled to Turin");
+  assert.equal(hook(["Thompson was the fourth prime minister of Canada, serving from 1892 until his death in 1894."]), "The fourth prime minister of Canada");
+  assert.equal(hook(["The team Alinghi trains there.","They were the first European team to win the America's Cup in 2003."]), "The first European team to win the America's Cup");
+  assert.equal(hook(["Laundry Service came out in 2001 and sold well."], "Shakira", "2001–2004: Laundry Service and English transition"), "Laundry Service came out in 2001");
+  assert.equal(hook(["Around 11.6 million people live in Belgium.","It's a founding member of the European Union and is home to its headquarters."], "Belgium"), "Around 11.6 million people live in Belgium");
+  // Majer was the follower, not Schopenhauer.
+  assert.doesNotMatch(hook(["Schopenhauer read the translation by Friedrich Majer in 1814.","Majer was a follower of Herder and an early Indologist."], "Arthur Schopenhauer"), /^(?!Majer was ).*follower/);
+  assert.doesNotMatch(hook(["Newborn babies sleep about 18 hours per day.","At 1 year, a baby sleeps for about 14 hours."], "Sleep"), /^A baby sleeps$/);
+  assert.equal(hook(["A caldera is a basin-like feature formed by collapse of land."], "Volcano", "Caldera"), "What is a caldera?");
+  assert.equal(hook(["Lakes on Titan look like those on Earth."], "Lake", "Distribution"), "Lake: Distribution");
+  // A headline may not drop a condition, a doubt or whose view it is, or leave the reader asking "of what?"
+  for (const [sentence, wrong] of [["Avalanches are common in the northern valleys during the first warm weeks of the new year.", /Avalanches are common/], ["The monks built the stone bridge in 1350, which some historians consider unlikely.", /monks/],
+    ["From his accounts, the empire was a prosperous period in every way.", /prosperous/], ["The district is the smallest yet the most populous of the four.", /smallest|most populous/], ["Its aggregate economy is one of the fastest growing in the world.", /fastest/]])
+    assert.doesNotMatch(hook(["It was a long year.", sentence]), wrong, sentence);
+});
+
+test("a full claim from the passage replaces a title that says too little", () => {
+  const {excerptHook, hasClearTitle} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title, section = "Introduction") => excerptHook(section, sentences, title, sentences.join(" "));
+  assert.equal(hook(["The end came slowly.", "Chicken is the most widely-eaten meat in Morocco."], "Morocco", "The cuisine of Morocco"), "Chicken is the most widely-eaten meat in Morocco");
+  assert.equal(hook(["Stephen Grover Cleveland was an American politician.", "He vetoed several bills in his second term."], "Grover Cleveland"), "Cleveland vetoed several bills in his second term");
+  assert.equal(hook(["Antiquarians studied history with care.", "They usually were wealthy people."], "History of archaeology", "Antiquarians"), "Antiquarians usually were wealthy people");
+  assert.doesNotMatch(hook(["Exploration has long shaped trade."], "Exploration"), /’s long/);
+  // A place keeps its second half, and nothing the claim depends on may go.
+  for (const [sentence, wrong] of [
+    ["Carol Bair and her husband visited the park from York, Pennsylvania.", /from York$/], ["Yiddish can be heard mainly in Buenos Aires, Argentina and São Paulo, Brazil.", /mainly in Buenos Aires$/],
+    ["Water is safe to drink, providing it has been boiled first.", /drink$/], ["Matters were confirmed by the court only when the king agreed.", /confirmed/],
+    ["He was the first president to do so.", /do so$/], ["Everyone there had an itchy rash all over.", /all$/],
+  ]) assert.doesNotMatch(hook(["It was a long year.", sentence], "Bhutan"), wrong, sentence);
+  assert.doesNotMatch(hook(["This is a drink.", "Beer is sold in 0.2-litre, 0.3-litre and 0.5-litre measures."], "Austria", "Cuisine"), /litre$/);
+  // A later reversal, a tradition and a made-up setting may not turn into a plain fact.
+  for (const [sentence, wrong] of [
+    ["The senator was convicted of fraud and was later cleared of all charges.", /^The senator was convicted of fraud$/], ["The statue was built by the Romans, as local tradition has it.", /by the Romans$/],
+    ["The team won every match, including two that were later annulled.", /every match$/], ["The bridge was closed to traffic during heavy storms.", /to traffic$/],
+    ["In theory, the engine produces unlimited power.", /^(?:When )?the engine produces/i], ["In the novel, the king murdered a rival from the north.", /^(?:When )?the king murdered/i],
+  ]) assert.doesNotMatch(hook(["Little is said of the senator, the statue, the team, the bridge, the engine or the king.", sentence], "Bhutan"), wrong, sentence);
+  // Brackets that hold a condition count too. A short name in brackets may go.
+  assert.equal(hook(["It has many uses.", "Water (only when boiled) is safe to drink."], "Water", "Properties"), "Water: Properties");
+  assert.doesNotMatch(hook(["The lake lies in the north.", "It is the largest lake in the country (by volume)."], "Lake Tana"), /in the country$/);
+  assert.equal(hook(["The end came slowly.", "Tuberculosis (TB) kills more people than any other infection."], "Medicine", "Illness"), "Tuberculosis kills more people than any other infection");
+  assert.doesNotMatch(hook(["Writing for Rolling Stone, Peter Travers praised the cast.", "That gave it 3 stars."], "Wind River (film)"), /Writing for/);
+  // A short phrase gives way to a whole sentence, named in full, and to a question when the passage opens with a definition.
+  assert.equal(hook(["There was a first exile.", "From Lyon, Anselm wrote to Urban and asked to resign."], "Anselm of Canterbury", "First exile"), "From Lyon, Anselm wrote to Urban and asked to resign");
+  assert.equal(hook(["Corn flakes were invented in 1894 when John Harvey Kellogg left some dough out.", "He then rolled it into thin flakes."], "Serendipity", "Inventions"), "Corn flakes were invented in 1894");
+  assert.equal(hook(["One kind is Trappist beer.", "There are only 14 breweries that are allowed to brew Trappist beer."], "Belgium", "Cuisine"), "Only 14 breweries are allowed to brew Trappist beer");
+  assert.equal(hook(["Lag strategy refers to adding capacity only after the organization is running at full capacity, which happens because demand for its goods keeps rising."], "Capacity planning", "Strategies"), "What is lag strategy?");
+  const film = "A Quiet Place is a 2018 American horror film directed by John Krasinski. ", filmHook = (sentences, section = "Filming") => excerptHook(section, sentences, "A Quiet Place", film + sentences.join(" "));
+  assert.equal(filmHook(["The film was shot in 36 days.", "It took place in two counties."]), "A Quiet Place was shot in 36 days");
+  assert.doesNotMatch(filmHook(["Krasinski made a second film later on.", "The film was shot in 36 days."]), /A Quiet Place was/);
+  assert.equal(excerptHook("Introduction", ["Grover Cleveland was an American politician."], "Grover Cleveland", "Grover Cleveland (March 18, 1837 – June 24, 1908) was an American politician. He was the 22nd president. He served two terms."), "Who was Grover Cleveland?");
+  assert.doesNotMatch(excerptHook("Film", ["Wolf Totem is a 2015 Chinese-language film based on the novel."], "Wolf Totem", "Wolf Totem is a novel. He wrote it while he was away. He said that he liked it. He won."), /^Who/);
+  // Leaving out part of a list, a year or the end of a sentence may not change what is claimed.
+  for (const [sentence, wrong, title] of [
+    ["Transportation is by road, air, rail and water.", /by road$/, "Philippines"], ["Burr was re-elected with 55% of the vote in 2010.", /vote$/, "2016 United States Senate elections"],
+    ["The book was written after Munsch lost two children.", /written$/, "Love You Forever"], ["The film Blood Road was mainly shot and produced in Laos.", /shot$/, "Laos"],
+    ["Kabir was born in 1398, in Varanasi.", /born$/, "Kabir"], ["Lord Curzon ultimately decided that it didn't.", /didn['’]t$/, "Mandate for Palestine"],
+    ["Mineral exploration includes the use of geologic, geophysical, and geochemical tools.", /geologic$/, "Exploration"],
+  ]) assert.doesNotMatch(hook(["Little is known.", sentence], title, "Overview"), wrong, sentence);
+  assert.doesNotMatch(hook(["WALL-E watches a film.", "On what is presumed to be an old Betamax tape."], "Betamax"), /^On what/);
+  // The card maker can tell a real title from the topic's name, a bare heading or half a phrase.
+  for (const weak of ["Exploration", "Exploration: Modes", "Ideal conditions", "The start of the story", "The climate of Peru", "Over 3,000 species of fungi", "The highest mountain on Earth", "The first nation in the world to ban tobacco"]) assert.equal(hasClearTitle(weak, "Exploration", "Modes"), false, weak);
+  for (const clear of ["What is tephra?", "Esen later unified the Mongol tribes", "Mount Everest is the highest mountain on Earth", "Camels survive in hot deserts by storing water", "Scholars typically distinguish empires from nation-states"]) assert.equal(hasClearTitle(clear, "Exploration", "Modes"), true, clear);
+});
+
+test("a phrase gives way to a full claim, and the claim keeps every word it needs", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (title, heading, ...lines) => excerptHook(heading, lines, title, lines.join(" "));
+  assert.equal(hook("Maldives", "Introduction", "The Maldives is the smallest country in Asia by land.", "Its land area is only 298 square kilometres."), "The Maldives is the smallest country in Asia by land");
+  // "It" doesn't stand for Bhutan here.
+  assert.equal(hook("Bhutan", "Culture", "Bhutan was the first nation in the world to ban tobacco.", "It was illegal to smoke in public."), "Bhutan was the first nation in the world to ban tobacco");
+  assert.doesNotMatch(hook("Porto", "Bridges", "The bridge crosses the river at Porto.", "It took nine years to build the arches."), /Porto took/);
+  // It was not the first Hollywood film to be written.
+  assert.doesNotMatch(hook("Platoon (movie)", "Introduction", "Platoon was the first Hollywood movie to be written and directed by a veteran of the Vietnam War."), /to be written$/);
+  // Half of a comparison, of a reason or of a pair of verbs.
+  assert.doesNotMatch(hook("Eastern Europe", "Economy", "Eastern Europe accounted for 12.3 percent of European production in 1950 but 14.4 in 1970."), /14\.4$/);
+  assert.doesNotMatch(hook("Archean", "Geology", "The slowing of plate tectonics was probably because of an increase in the viscosity of the mantle due to outgassing of its water.", "It cooled."), /probably$/);
+  assert.doesNotMatch(hook("Blood Road", "Production", "The 2017 documentary feature film Blood Road was mainly shot and produced in Laos with assistance from the government.", "It won an award."), /shot$/);
+  assert.doesNotMatch(hook("Wind", "Introduction", "Warm air rises.", "Higher-pressure air from surrounding areas pushes in to take the place of the warm, rising air."), /the warm$/);
+  assert.doesNotMatch(hook("Phobos", "Future", "It could crash into Mars.", "Or the planet's gravity might break Phobos apart, creating a thin ring around Mars."), /^Or /);
+  assert.doesNotMatch(hook("Laos", "Cinema", "A commercial feature-length film was Sabaidee Luang Prabang, made in 2008.", "The 2017 documentary feature film Blood Road was mainly shot and produced in Laos with assistance from the government."), /shot$/);
+  assert.doesNotMatch(hook("Eocene", "Introduction", "The Eocene is not only known for containing the warmest period during the Cenozoic.", "It also marked the decline into an icehouse climate."), /not only/);
+  assert.doesNotMatch(hook("Hanoi", "Food", "More than 1,000 stores in Hanoi were found to be selling both meats.", "Residents welcomed the decision online."), /both meats/);
+  assert.doesNotMatch(hook("Polynesia", "History", "The islands developed into several kingdoms.", "Some, like the Tu'i Tonga Empire, came to dominate nearby island groups."), /^Some,/);
+  assert.match(hook("DNA", "Damage", "A double strand break is the most serious kind of damage.", "High energy waves like x-rays can cut one or both strands of DNA."), /strands of DNA$|kind of damage$/);
+});
+
+test("one short fact becomes a question it answers, and lost claims are found again", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (title, heading, ...lines) => excerptHook(heading, lines, title, lines.join(" "));
+  assert.equal(hook("Waterfall", "Introduction", "The highest waterfall in the world is Angel Falls in Venezuela."), "What is the highest waterfall in the world?");
+  assert.equal(hook("Tableland", "Introduction", "A homologous landform under the sea is called either a tablemount or guyot."), "What is a homologous landform under the sea called?");
+  assert.equal(hook("Grover Cleveland", "Death", "Cleveland died in June 1908, from a heart attack in Princeton, New Jersey, aged 71."), "How did Cleveland die?");
+  assert.equal(hook("Samuel Pierce", "Early life", "Pierce was born and grew up in Glen Cove, New York."), "Where did Pierce grow up?");
+  // A question may not swallow half of a sentence.
+  assert.doesNotMatch(hook("Civilization", "Future", "Spengler believed a civilization's coherence is based on a single primary cultural symbol."), /^What is Spengler/);
+  // "US" is a country here, not "us".
+  assert.equal(hook("Wolf Totem", "Marketing", "It was a long year.", "Penguin Books paid US$100,000 for the worldwide English rights, setting a record for a Chinese book."), "Penguin Books paid US$100,000 for the worldwide English rights");
+  assert.match(hook("1887 Yellow River flood", "History", "It was a long year.", "Because of the low-lying plains near the area, the flood spread very quickly throughout Northern China, covering about 50,000 square miles, swamping settlements and commercial centers."), /^The flood spread very quickly throughout Northern China$/);
+  assert.equal(hook("Franklin D. Roosevelt", "Early life", "Franklin Roosevelt was born on a large estate in New York, about 140 kilometers outside New York City.", "He was the only child of wealthy parents.", "His mother and father made sure he had an excellent education."), "Roosevelt was the only child of wealthy parents");
+  assert.equal(hook("Eclipse", "Partial Solar Eclipse", "A partial solar eclipse happens when the Moon passes between the Sun and Earth but the Sun, Moon, and Earth aren't perfectly lined up.", "Only a part of the Sun will appear to be covered, giving it a crescent shape."), "When does a partial solar eclipse happen?");
+  assert.doesNotMatch(hook("Freaks and Geeks", "Critical reception", "At Metacritic, Freaks and Geeks has a score of 88 out of 100, based on 26 reviews, indicating \"universal acclaim\".", "On Rotten Tomatoes, the show has a score of 100% with an average rating of 9.7 out of 10, based on 34 reviews."), /^On Rotten Tomatoes based/);
+  assert.equal(hook("Juneteenth", "Introduction", "Today is Juneteenth in the United States.", "The holiday is over 150 years old."), "Today is Juneteenth in the United States");
+  assert.doesNotMatch(hook("Compromise of 1850", "Debate", "Clay was sure that a compromise between North and South was possible.", "Near the end of January in 1850, Clay completed work on his plan."), /^Near the end/);
+  // "The fall of Troy" and "The first vice president" name something and stop there.
+  const {hasClearTitle} = require("../lib/wikipedia-excerpts.ts");
+  for (const phrase of ["The fall of Constantinople", "The first vice president", "The last Mongol khagan", "A national talent contest"]) assert.equal(hasClearTitle(phrase, "Byzantine Empire", "Introduction"), false, phrase);
+  // Without its first words this would say something else.
+  assert.doesNotMatch(hook("Mechanics", "Limits", "Little changed.", "For atomic and subatomic particles, Newton's laws were superseded by quantum theory."), /^Newton's laws were superseded/);
+  assert.doesNotMatch(hook("Cucuteni culture", "History", "It lasted long.", "During this period, the population immigrated into and settled along the banks of the upper and middle regions of the Right Bank of the Dnieper River."), /immigrated into$/);
+  assert.doesNotMatch(hook("Aeschylus", "Life", "Little is known.", "Aeschylus was one of many Greeks who were initiated into the Eleusinian Mysteries, an ancient cult of Demeter based in his hometown of Eleusis."), /many Greeks$/);
+});
+
+test("\"viewed as a result of\" keeps its meaning in plain English", () => {
+  const {plainSentences} = require("../lib/plain-english.ts");
+  assert.match(plainSentences("Migration can be viewed as a result of risk aversion.").join(" "), /viewed as a result of risk aversion/);
+  assert.match(plainSentences("The town shrank as a result of the flood.").join(" "), /shrank because of the flood/);
+});
+
+test("a passage with a clear title goes ahead of a close one without", async () => {
+  const {hasClearTitle, excerptChoices, excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const articleText = "Little is written here.\n\n== Modes ==\nExploration usually follows a sequence, in which four stages can be identified by careful observers unless the subject is disturbed. The first phase is search, in which the subject moves around to contact relevant stimuli, to which the subject then pays attention for a while. Attention is then paid to many small details of the place."
+    + "\n\n== Results ==\nDutch crews mapped the coast of the island in 1644. They named several bays after their ships.";
+  installNetworkMock({articleText});
+  const {card: first} = await generateFeedFact(cardArgs("clear-title", {apiKey: ""}));
+  assert.equal(first.evidence[0].section, "Results");
+  assert.ok(hasClearTitle(first.hook, first.sources[0].title, "Results"), first.hook);
+  // The passage that was passed over ranks first by itself, and it still gets its turn.
+  const [best] = excerptChoices({title: "Exploration", url: "u", canonicalUrl: "u", extract: articleText}, "Exploration", 3, 5, "varied");
+  assert.equal(best.section, "Modes");
+  assert.equal(hasClearTitle(excerptHook(best.section, best.lines.map(line => line.text), "Exploration", articleText), "Exploration", "Modes"), false);
+  const {card: second} = await generateFeedFact(cardArgs("clear-title", {apiKey: "", avoid: [rememberFact(first)]}));
+  assert.equal(second.evidence[0].section, "Modes");
+});
+
+test("relevance scores follow how well the article and passage match the topic", () => {
+  const {relevanceTo, sourceRelevance} = require("../lib/relevance.ts");
+  const score = (path, title, section, sentences, extract) => relevanceTo(path, {title, extract})(section, sentences);
+  const space = ["Space", "Saturn"];
+  const best = score(space, "Saturn", "Rings", ["Saturn has bright rings.", "They are mostly ice."]);
+  const silent = score(space, "Saturn", "Moons", ["Titan has a thick atmosphere.", "Methane falls there as rain."]);
+  const near = score(space, "Moons of Saturn", "Titan", ["Titan is the largest moon of Saturn."]);
+  const far = score(space, "Jupiter", "Rings", ["Its rings are thin and dark."]);
+  assert.equal(best, 100);
+  assert.ok(best > silent && silent > 70 && near > 80 && near < best && far < 10, JSON.stringify({best, silent, near, far}));
+  // Another name for the same thing counts, and so does another form of the word. A word that only looks alike doesn't.
+  assert.ok(score(["Heart Attack"], "Myocardial infarction", "Introduction", ["A heart attack damages the muscle."], "A myocardial infarction (MI), commonly known as a heart attack, damages the heart muscle.") >= 85);
+  assert.ok(score(["Homo Sapiens"], "Human", "Diet", ["Humans eat many foods."], "Humans (Homo sapiens) are the most common primates.") >= 50);
+  assert.ok(score(["Volcanoes"], "Volcano", "Introduction", ["A volcanic eruption can last years."]) >= 95);
+  assert.ok(score(["Planet"], "Plant", "Introduction", ["A plant needs light."]) < 10);
+  // For a part of a bigger subject, the passage has to be about that part.
+  const economy = ["Geography", "Europe", "Belgium", "Economy"];
+  assert.ok(score(economy, "Belgium", "Economy", ["Belgium has an open economy."]) > score(economy, "Belgium", "Cuisine", ["Belgium is known for its waffles."]) + 25);
+  const title = ["Sports", "Houston Astros", "2017 Championship"];
+  assert.ok(score(title, "Houston Astros", "2015–2019: Return to success", ["The team won 101 games."]) > score(title, "Houston Astros", "2010–2014: Last years in the NL", ["The team lost 111 games."]));
+  const korea = ["World History", "East Asia", "Ancient Korea"];
+  assert.ok(score(korea, "History of Korea", "Goguryeo", ["Korea had three kingdoms."]) > score(korea, "History of Korea", "Division", ["Soviet forces entered Korea in 1945."]) + 20);
+  // A saved score is kept. A card from before scores existed gets one from the quotations it kept.
+  const card = {topicPath: space, body: "Rings.", evidence: [{sentence: 0, sourceIndex: 0, section: "Rings", quote: "Saturn has bright rings."}]};
+  assert.equal(sourceRelevance(card, {title: "Saturn", url: "u", relevance: 41}, 0), 41);
+  assert.equal(sourceRelevance(card, {title: "Saturn", url: "u"}, 0), 100);
+  assert.ok(sourceRelevance(card, {title: "Jupiter", url: "u", extract: "[Section: Rings]\nIts rings are dark."}) < 10);
+});
+
+test("general labels are read for what they mean", () => {
+  const {relevanceTo} = require("../lib/relevance.ts"), {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const score = (path, title, section, sentences, extract = "") => relevanceTo(path, {title, extract})(section, sentences);
+  const war = label => ["History", "War History", "Europe", "Greek Civil War", label];
+  const peace = ["Both sides signed a treaty in Athens.", "The armistice held."], fight = ["The army captured the town after a siege.", "The battle lasted a week."];
+  assert.ok(score(war("Treaties and Outcomes"), "Greek Civil War", "Introduction", peace) > score(war("Treaties and Outcomes"), "Greek Civil War", "Introduction", fight) + 25);
+  assert.ok(score(war("Major Battles and Campaigns"), "Greek Civil War", "Introduction", fight) > score(war("Major Battles and Campaigns"), "Greek Civil War", "Introduction", peace) + 25);
+  // "Modern Era" is this century, and "Founding Years" are the first ones the article dates.
+  const team = label => ["Entertainment", "Sports", "NFL", "Denver Broncos", label], history = "== 1960–1971: First seasons ==\nText.\n\n== 2011–2015: Two finals ==\nText.";
+  const years = (label, section) => score(team(label), "Denver Broncos", section, ["The team won ten games."], history);
+  assert.ok(years("Modern Era", "2011–2015: Two finals") > years("Modern Era", "1960–1971: First seasons") + 25);
+  assert.ok(years("Founding Years", "1960–1971: First seasons") > years("Founding Years", "2011–2015: Two finals") + 25);
+  // The 75th World Health Assembly met in 2022.
+  const session = number => score(["Health", "World Health Assembly Sessions", "WHA " + number], "World Health Assembly", "2022: Seventy-fifth WHA", ["Delegates met in Geneva in May 2022."]);
+  assert.ok(session(75) >= 90 && session(41) < 60, `${session(75)} ${session(41)}`);
+  // Passages about older times come first for "Ancient Korea", and a year from the last thousand years counts against one.
+  const korea = ["World History", "East Asia", "Ancient Korea"], extract = "== Division ==\nSoviet troops entered Korea in August 1945. American troops landed in the south a month later. The two armies met along the 38th parallel."
+    + "\n\n== Silla ==\nThe kingdom of Silla grew from a small town in the first century BC. Its rulers wore tall gold crowns. Bronze Age graves nearby hold swords and mirrors.";
+  assert.equal(excerptChoices({title: "History of Korea", url: "u", canonicalUrl: "u", extract}, korea.at(-1), 3, 5, "varied", [], korea)[0].section, "Silla");
+  // "Classical Mechanics" has nothing to do with the ancient world.
+  assert.ok(score(["Science", "Physics", "Classical Mechanics"], "Classical mechanics", "History", ["Classical mechanics was reformulated in 1833."]) >= 90);
+});
+
+test("a title that is only a phrase is the last resort, after the other websites", async () => {
+  const phrase = "Despite the cold, it is often seen with other animals near the harbor. This has been true since the days of Carl Linnaeus.";
+  mockSites({"en.wikipedia.org Phrase otter":phrase, "simple.wikipedia.org Phrase otter":restFacts("Phrase otter")});
+  const {card: first} = await generateFeedFact(noKey(["Science","Phrase otter"], 0));
+  assert.match(first.sources[0].url, /^https:\/\/simple\./, first.hook);
+  // The setting still decides which websites may be asked.
+  const asked = mockSites({"en.wikipedia.org Lone phrase otter":phrase, "simple.wikipedia.org Lone phrase otter":restFacts("Lone phrase otter")});
+  const {card: only} = await generateFeedFact(noKey(["Science","Lone phrase otter"], 0, onlyWikipedia));
+  assert.match(only.sources[0].url, /^https:\/\/en\./);
+  assert.ok(asked.every(item => item.startsWith("en.wikipedia.org ")));
+});
+
+test("a passage on the topic goes ahead of a livelier one that isn't", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "The Houston Astros are a baseball team.\n\n== 1965–1970: The Great Indoors ==\nThe team moved into the first domed stadium in the world in 1965. Players lost the ball against the bright glass roof during day games. Workers painted the panels, and then all of the grass died."
+    + "\n\n== 2015–2019: First title ==\nThe team won 101 games during the regular season. George Springer hit five home runs in the final series. The city held a parade a few days later.";
+  const path = ["Entertainment", "Sports", "Baseball", "Major League Baseball", "Houston Astros", "2017 Championship"];
+  const [best] = excerptChoices({title: "Houston Astros", url: "u", canonicalUrl: "u", extract}, path.at(-1), 3, 5, "varied", [], path);
+  assert.match(best.section, /^2015–2019/);
+});
+
+test("an amount in an ancient topic is not read as a modern year", () => {
+  const {relevanceTo} = require("../lib/relevance.ts");
+  const score = relevanceTo(["History", "World History", "East Asia", "Ancient Korea"], {title: "History of Korea", extract: "Korea has a long history."});
+  const plain = score("Ancient kingdoms", ["Ancient Korea had an army of many soldiers."]);
+  for (const text of ["Ancient Korea had an army of 1200 soldiers.", "Ancient Korea had an army of 1200 to 1500 soldiers.", "Ancient Korea sent 1200 armed soldiers.", "Ancient Korea lay 1200 meters above the sea.", "Ancient Korea used bronze from about 1200–1150 BC.", "Ancient Korea used bronze between 1200 and 1100 BC."])
+    assert.equal(score("Ancient kingdoms", [text]), plain, text);
+  for (const text of ["In 1945 soldiers entered ancient Korea.", "Ancient Korea was studied in 1945.", "The 1592 invasions reached ancient Korea.", "Ancient Korea was mapped in August 1945 by soldiers.", "Ancient Korea was mapped in 1910 as troops arrived.", "Scholars described ancient Korea (1145)."])
+    assert.ok(score("Ancient kingdoms", [text]) <= plain - 60, text);
+});
+
+test("an undated passage in an ancient topic takes the age of its section", () => {
+  const {relevanceTo} = require("../lib/relevance.ts");
+  const extract = "Japan has a long history.\n\n== Early kingdoms ==\nKingdoms formed in the third century.\n\n== Rise of the military ==\nJapan fought China in 1894. Japan next clashed with Russia.\n\n== Trade ==\nTraders came in ancient times and again in 1543.";
+  const score = relevanceTo(["History", "World History", "East Asia", "Ancient Japan"], {title: "History of Japan", extract});
+  assert.ok(score("Rise of the military", ["Japan next clashed with Russia."]) <= score("Trade", ["Japan traded with its neighbors."]) - 20);
+});
+
+test("a passage on sexual violence waits until nothing else is left", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "== Occupation ==\nSoldiers raped hundreds of women after the city fell in 1937. The army captured the port a week later. Thousands of families fled up the river in small boats.\n\n== Supplies ==\nTrucks carried rice over the mountains.";
+  const path = ["History", "War History", "Asia", "River War", "Major Battles and Campaigns"], choices = excerptChoices({title: "River War", url: "u", canonicalUrl: "u", extract}, path.at(-1), 3, 5, "varied", [], path);
+  const first = choices.findIndex(choice => choice.lines.some(line => /raped/.test(line.text)));
+  assert.ok(first > 0 && choices.slice(first).every(choice => choice.lines.some(line => /raped/.test(line.text))), choices.map(choice => choice.lines[0].text).join(" | "));
+});
+
+test("passages of one sentence wait until fuller ones are used", () => {
+  const {excerptChoices} = require("../lib/wikipedia-excerpts.ts");
+  const extract = "== Rivers ==\nThe Yukon River crosses the whole of Alaska from east to west.\n\n== Ports ==\nThe harbor at Nome handles most of the freight for the western coast. Barges carry fuel and food up the rivers each summer. Ice closes the harbor for about half of every year.";
+  const choices = excerptChoices({title: "Alaska", url: "u", canonicalUrl: "u", extract}, "Alaska", 3, 5, "varied");
+  assert.equal(choices[0].section, "Ports");
+  const firstShort = choices.findIndex(choice => choice.lines.length === 1);
+  assert.ok(firstShort > 0 && choices.slice(firstShort).every(choice => choice.lines.length === 1));
+});
+
+test("every title says something about its own passage", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (sentences, title = "Paraguay", section = "Introduction", article = "") => excerptHook(section, sentences, title, article || sentences.join(" "));
+  assert.equal(hook(["Most people there speak both.", "Paraguay has two official languages: Spanish and Guarani."]), "Paraguay’s two official languages");
+  assert.equal(hook(["Work was hard to find.", "Kawabata moved to Kamakura in 1934."], "Yasunari Kawabata", "Career"), "Kawabata moved to Kamakura in 1934");
+  assert.equal(hook(["Trade slowed for years.", "It ended with the fall of Constantinople."], "Silk Road"), "Trade slowed for years");
+  assert.equal(hook(["Food was scarce that winter.", "Its arms carry 10 hooked claws and it hunts at night."], "Colossal squid"), "10 hooked claws");
+  assert.equal(hook(["Few visitors came, but those who did were told of Edwin Hubble."], "Cosmology"), "Cosmology and Edwin Hubble");
+  assert.equal(hook(["Little is known, though records from 1959 describe it well."], "Cuba"), "Cuba in 1959");
+  // The article says how to write the name: "neutron stars", "the Danube".
+  const stars = "A neutron star is dense. Some neutron stars spin. Most neutron stars are small, and neutron stars are hot.";
+  assert.equal(hook(["Much is unknown."], "Neutron star", "Causes", stars), "What causes neutron stars");
+  // Blunt's article gives her first name, "The" only starts a sentence, and "U.S." is not the end of one.
+  assert.match(hook(["Critics liked it and praised Blunt for her role."], "A Quiet Place", "Reviews", "The film stars Emily Blunt. Critics liked it and praised Blunt for her role."), /Emily Blunt/);
+  for (const [sentences, title, section] of [[["Little is said here."], "Bhutan", "History"], [["Little is said here."], "Lake", "Legacy"], [["Things changed.", "They stayed that way."], "Rhinoceros", "Description"],
+    [["Mr. Boon was born in Ohio.", "He was quiet."], "Boon", "Early life"], [["People liked it."], "Heidi", "Reception"]])
+    assert.doesNotMatch(hook(sentences, title, section), /nutshell|quick look|Getting to know|short version|closer look|the story behind|lasting mark|story began|how people reacted/i);
+});
+
+test("a phrase title becomes a statement or a question, but only when no passage has a better one", () => {
+  const {excerptHook} = require("../lib/wikipedia-excerpts.ts");
+  const hook = (title, section, sentence, final) => excerptHook(section, [sentence], title, sentence, final);
+  for (const [title, section, sentence, expected] of [
+    ["The Glass Menagerie", "Plot", "Tom works at a shoe warehouse to support his family but is frustrated by his job.", "Tom works at a shoe warehouse to support his family"],
+    ["Heidi", "Plot", "Heidi loves her grandfather and the beauty and fresh air of the mountains, and she soon forgets the city.", "Heidi loves her grandfather and the beauty and fresh air of the mountains"],
+    ["Wolf Totem", "Reception", "Some found it hard to follow.", "What did critics say about Wolf Totem?"]
+  ]) {
+    assert.equal(hook(title, section, sentence, true), expected);
+    assert.notEqual(hook(title, section, sentence, false), expected, "the picker should look for a better passage first");
+  }
+  // A title keeps the condition that makes it true.
+  for (const [title, sentence, missing] of [
+    ["Mercury (element)", "Mercury becomes a superconductor when cooled below 4.2 kelvin.", /superconductor$/],
+    ["Shark", "Sharks attack people in places where the water is murky.", /in places$/],
+    ["Voting", "A citizen may vote before the age of 18 in several states.", /may vote$/],
+    ["Glass", "Glass conducts electricity once it is heated above its softening point.", /electricity$/]
+  ]) assert.doesNotMatch(hook(title, "Properties", sentence, true), missing);
+  // A title never stops halfway through its sentence.
+  for (const [title, section, sentence] of [
+    ["Denisovan", "Anatomy", "The two existing Denisovan mandibles show that, like Neanderthals, the Denisovans had no chin."],
+    ["Sponge", "Taxonomy", "Studies have now shown that the Homoscleromorpha, a group thought to belong to the Demospongiae, is separate from it."],
+    ["Rain", "Pattern", "The amount of yearly rainfall increases from west to east, and the coast is wet."],
+    ["Micro black hole", "Mass", "A black hole would need a mass less than the Moon to evaporate at all."]
+  ]) assert.doesNotMatch(hook(title, section, sentence, true), /like Neanderthals$|Demospongiae$|from west$|than the Moon$/);
+});
+
+test("edited sentences keep their sense and their commas", () => {
+  const {plainSentences} = require("../lib/plain-english.ts");
+  for (const [quote, expected] of [
+    ["1810: The University of Berlin was founded.", "In 1810, the University of Berlin was founded."],
+    ["268: Failed usurpation of Aureolus in the West.", "268: Failed usurpation of Aureolus in the West."],
+    ["An annual ritual battle, called the Chiaraje is still fought in Peru.", "An annual ritual battle, called the Chiaraje, is still fought in Peru."],
+    ["The player committing the foul gets ejected, (sitting out of the game for two minutes).", "The player committing the foul gets ejected."],
+    ["Turkmenistan has long served as a thoroughfare for Central Asian empires.", "Turkmenistan has long been a thoroughfare for Central Asian empires."],
+    ["The organisms must have the ability to maintain a steady temperature.", "The organisms must be able to maintain a steady temperature."],
+    ["This work eventually went on to become one of the most famous poems in Dutch.", "This work eventually became one of the most famous poems in Dutch."],
+    ["Vondel dedicated himself almost exclusively to his dramatic work.", "Vondel dedicated himself almost entirely to his dramatic work."],
+    ["Notable additional properties include the optical behavior of materials.", "Notable additional properties include the optical behavior of materials."],
+    ["A virus rarely kills all the individuals in a species.", "A virus rarely kills all the individuals in a species."],
+    ["Many individuals with asthma carry an inhaler.", "Many people with asthma carry an inhaler."]
+  ]) assert.equal(plainSentences(quote).join(" "), expected);
+  // "Hesitant to make a commitment" is not a sentence.
+  assert.match(plainSentences("Although hesitant to make a long-term commitment, McClintock accepted the invitation and became a permanent member of the staff in 1943.").join(" "), /^Although hesitant/);
+});
+
+test("a card saves the words that open its article at each sentence", async () => {
+  mockSites({"en.wikipedia.org Linked otter":restFacts("Linked otter")});
+  const {card} = await generateFeedFact(noKey(["Science","Linked otter"], 0));
+  assert.ok(card.evidence.length && card.evidence.every(item => item.link));
+  assert.ok(card.sources[0].url.endsWith("#:~:text=" + card.evidence[0].link) || card.sources[0].url.endsWith(":~:text=" + card.evidence[0].link), card.sources[0].url);
+});
+
 test("Wikipedia cooldown skips redundant searches and allows cached articles through", async () => {
   const {resolveWikipediaArticle} = require("../lib/wikipedia.ts");
-  installNetworkMock();
+  const hosts = [];
+  mockSites({"en.wikipedia.org Shared Article":restFacts("Shared Article"), "simple.wikipedia.org Busy otter":restFacts("Busy otter")});
   await resolveWikipediaArticle("Shared Article");
-  let requests = 0;
-  globalThis.fetch = async () => {
-    requests++;
+  const answer = globalThis.fetch;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    hosts.push(url.hostname);
+    if (url.searchParams.get("titles") === "Busy otter" && url.hostname === "simple.wikipedia.org") return answer(input);
     return new Response("", {status:429, headers:{"Retry-After":"30"}});
   };
   const args = cardArgs("busy",{apiKey:""});
+  // Another website can still answer while Wikipedia is busy.
+  assert.match((await generateFeedFact(noKey(["Science","Busy otter"], 0))).card.sources[0].url, /^https:\/\/simple\.wikipedia\.org\//);
+  assert.deepEqual(hosts.splice(0), ["en.wikipedia.org", "simple.wikipedia.org"]);
   for (let i = 0; i < 2; i++) await assert.rejects(generateFeedFact(args), {name: "WikipediaBusyError", message: /Wikipedia is busy. Try again in (29|30) seconds/});
   const {card} = await generateFeedFact({...args, topic:{path:["Shared Article"]}});
   assert.deepEqual(card.topicPath, ["Shared Article"]);
-  assert.equal(requests, 1);
+  // Each website is asked once, and its own pause is respected after that.
+  assert.deepEqual(hosts, ["simple.wikipedia.org"]);
 });

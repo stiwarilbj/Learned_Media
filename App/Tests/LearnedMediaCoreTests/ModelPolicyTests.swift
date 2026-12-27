@@ -2,10 +2,20 @@ import XCTest
 @testable import LearnedMediaCore
 
 final class ModelPolicyTests: XCTestCase {
-    func testPrimaryModelOrderAndMinimumForConnection() {
-        XCTAssertEqual(GeminiModelPolicy.primaryModels, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
-        XCTAssertEqual(Array(GeminiModelPolicy.allowedModels.prefix(2)), GeminiModelPolicy.primaryModels)
-        XCTAssertEqual(GeminiModelPolicy.requiredWorkingModels, 1)
+    func testDefaultIsFlashAndEachModelGetsASupportedThinkingLevel() {
+        XCTAssertEqual(GeminiModelPolicy.allowedModels, ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+        XCTAssertEqual(GeminiModelPolicy.allowedModels.map(GeminiModelPolicy.thinkingLevel(for:)), ["MINIMAL", "LOW", "MINIMAL", "MINIMAL"])
+    }
+
+    func testADailyLimitOnOneModelLeavesTheOthersInUse() {
+        func scope(_ ids: String...) -> String? {
+            GeminiQuota.scope(status: 429, payload: ids.map { #"{"quotaId": "\#($0)"}"# }.joined(separator: ","))
+        }
+        XCTAssertEqual(scope("GenerateRequestsPerDayPerProjectPerModel-FreeTier"), "model")
+        XCTAssertEqual(scope("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "GenerateRequestsPerDayPerProject"), "project")
+        XCTAssertEqual(GeminiQuota.scope(status: 429, payload: "Daily project quota exceeded."), "project")
+        XCTAssertEqual(GeminiQuota.scope(status: 429, payload: "Slow down."), "unknown")
+        XCTAssertNil(GeminiQuota.scope(status: 503, payload: "Daily project quota exceeded."))
     }
 
     func testGoogleAccessClassificationSeparatesKeyProjectAndModelFailures() {
@@ -20,25 +30,8 @@ final class ModelPolicyTests: XCTestCase {
         XCTAssertNil(GeminiAccessIssue.classify(status: 503, reasons: [], message: "The service is unavailable."))
     }
 
-    func testRecoveryRetriesEachPrimaryThreeTimesBeforeOtherModelsAndRepeats() {
-        let rounds = GeminiModelPolicy.attemptRounds(models: GeminiModelPolicy.allowedModels)
-        let recovery = GeminiModelPolicy.primaryModels + GeminiModelPolicy.primaryModels + GeminiModelPolicy.primaryModels + Array(GeminiModelPolicy.allowedModels.dropFirst(2))
-        XCTAssertEqual(rounds, [GeminiModelPolicy.allowedModels, recovery, recovery])
-        XCTAssertEqual(rounds.flatMap { $0 }.count, GeminiModelPolicy.allowedModels.count + recovery.count * 2)
-        for primary in GeminiModelPolicy.primaryModels {
-            XCTAssertEqual(rounds[1].filter { $0 == primary }.count, 3)
-            XCTAssertEqual(rounds[2].filter { $0 == primary }.count, 3)
-        }
-    }
-
-    func testOptionalSearchUsesOnlyOnePassAndUnavailableModelsStayExcluded() {
-        XCTAssertEqual(GeminiModelPolicy.attemptRounds(models: GeminiModelPolicy.primaryModels, recover: false), [GeminiModelPolicy.primaryModels])
-        let models = [GeminiModelPolicy.primaryModels[1], "gemini-2.5-flash"]
-        XCTAssertEqual(GeminiModelPolicy.attemptRounds(models: models)[1], [models[0], models[0], models[0], models[1]])
-    }
-
     func testEligibleModelsRequireStructuredTextGeneration() {
-        XCTAssertTrue(GeminiModelPolicy.isEligible(id: "models/gemini-2.5-flash", methods: ["generateContent"]))
+        XCTAssertTrue(GeminiModelPolicy.isEligible(id: "models/gemini-3.6-flash", methods: ["generateContent"]))
         XCTAssertTrue(GeminiModelPolicy.isEligible(id: "gemini-3.5-flash-lite", methods: ["generateContent"]))
         XCTAssertFalse(GeminiModelPolicy.isEligible(id: "gemini-2.5-image", methods: ["generateContent"]))
         XCTAssertFalse(GeminiModelPolicy.isEligible(id: "gemini-2.5-pro", methods: ["generateContent"]))
@@ -57,7 +50,7 @@ final class ModelPolicyTests: XCTestCase {
             "gemini-3.8-flash",
             "gemini-3.1-flash-lite"
         ])
-        XCTAssertEqual(sorted, ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"])
+        XCTAssertEqual(sorted, ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
         XCTAssertEqual(GeminiModelPolicy.sort(GeminiModelPolicy.allowedModels), GeminiModelPolicy.allowedModels)
     }
 

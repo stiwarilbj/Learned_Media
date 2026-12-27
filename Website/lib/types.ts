@@ -46,11 +46,16 @@ export type TopicNode = {
   custom?: boolean;
 };
 
+/** "all" adds other free websites to Wikipedia. */
+export type CardSources = "all" | "wikipedia";
+
 export type FeedSettings = {
   obscurity: number;
   displayMode: DisplayMode;
   sentenceLength: SentenceLength;
   surpriseMe: boolean;
+  /** Where cards made without Gemini come from. Workspaces saved before this choice use every website. */
+  sources?: CardSources;
 };
 
 /** A completed generation request, retained so readers can repeat its inputs. */
@@ -75,6 +80,10 @@ export type WikipediaSource = {
   /** The stable article URL, without the evidence text fragment used by the UI link. */
   canonicalUrl?: string;
   extract?: string;
+  /** How closely the passage used from this source matches the card's topic, from 0 to 100. */
+  relevance?: number;
+  /** The search words that open the article at the passage saved in the extract. */
+  link?: string;
 };
 
 export type ImageAttribution = {
@@ -161,7 +170,7 @@ export type FactCard = {
   sentences?: string[];
   sentenceCount?: SentenceLength;
   claim?: string;
-  evidence?: Array<{ sentence: number; sourceIndex: number; quote: string; section?: string }>;
+  evidence?: Array<{ sentence: number; sourceIndex: number; quote: string; section?: string; /** The search words that open the article at this quotation. */ link?: string }>;
   topicPath: string[];
   sources: WikipediaSource[];
   image?: ImageAttribution;

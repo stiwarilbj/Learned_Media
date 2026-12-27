@@ -79,15 +79,15 @@ export function SetupWorkspace({ topics, query, catalogRevision, searchIndex, on
         </aside>
 
         <section className="setup-start-panel surface-panel">
-          <div className="start-panel-copy"><span className="eyebrow">Your next feed</span><h1>Ready for a surprise?</h1><p>{hasSelection ? `${selectedCount} topic${selectedCount === 1 ? "" : "s"} in your mix, sourced from Wikipedia and shaped by your curiosity` : "Choose at least one topic from the checklist to begin"}</p></div>
+          <div className="start-panel-copy"><span className="eyebrow">Your next feed</span><h1>Ready for a surprise?</h1><p>{hasSelection ? `${selectedCount} topic${selectedCount === 1 ? "" : "s"} in your mix, drawn from real articles and shaped by your curiosity` : "Choose at least one topic from the checklist to begin"}</p></div>
           <div className="start-orbit"><Icon name="sparkles" size={24} /><span>Every card has a source</span></div>
           <button type="button" className="start-button" onClick={onStart} disabled={!hasSelection}><span>{!hasSelection ? "Choose a topic first" : "Start learning"}</span><Icon name="arrow" size={21} /></button>
 
           {!hasGeminiKey && <div className="setup-key-callout">
             <div className="setup-key-callout-icon"><Icon name="key" size={16} /></div>
-            <strong>No API key needed</strong>
-            <span>Start with Wikipedia. Add a Gemini API key for tailored facts, Q&amp;A, and deeper explanations.</span>
-            <button type="button" className="text-button" onClick={onOpenSettings}>Open Settings <Icon name="arrow" size={14} /></button>
+            <strong>No API key needed to start</strong>
+            <span>Add a free Gemini key for <b>far better results</b>: sharper facts, Q&amp;A, and deeper explanations.</span>
+            <button type="button" className="text-button" onClick={onOpenSettings}>Add a key <Icon name="arrow" size={14} /></button>
           </div>}
 
           <details className="setup-customize">
