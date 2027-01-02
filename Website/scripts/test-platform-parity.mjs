@@ -596,6 +596,11 @@ test('both apps offer the same choice of sources and name the website a card cam
  const {validateSnapshot}=require('../lib/snapshot-validation.ts'),snapshot=sources=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),cards:[],settings:{obscurity:5,displayMode:'text',sentenceLength:3,...(sources?{sources}:{})}});
  for(const sources of [undefined,'all','wikipedia','gemini'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));
  assert.equal(validateSnapshot(snapshot('anything'),'state','read'),false);
+ // The Mac app saves through its Swift validator, which rejects the whole workspace for an unknown choice.
+ const validator=readFileSync(new URL('../../App/Sources/LearnedMediaCore/SnapshotValidation.swift',import.meta.url),'utf8');
+ const accepted=JSON.parse(validator.match(/optional\(settings\["sources"\], \{ (\[[^\]]+\])\.contains/)[1]);
+ const offered=[...view.matchAll(/\{ value: "(\w+)", label: /g)].map(match=>match[1]);
+ assert.deepEqual(offered,['all','wikipedia','gemini']);assert.deepEqual(accepted,offered);
 });
 test('a second click on a reference closes it, and both apps close it from anywhere else',()=>{
  const sourceSpotlightStates=new Map(),state={workspaceId:'w',revealGradually:false},card={id:'a'};
