@@ -1769,7 +1769,7 @@ input:focus-visible { outline: 2px solid rgba(76, 143, 247, .38); outline-offset
 .theme-dark .topic-tree::-webkit-scrollbar-track { background: var(--surface); }
 .theme-dark .topic-tree::-webkit-scrollbar-thumb { background-color: var(--border-strong); }
 .theme-dark input::placeholder { color: var(--muted-soft); }
-.theme-dark .custom-topic-form > input { border-color: var(--border-strong); background: var(--surface); }
+.theme-dark .custom-topic-form > input { border: 2px solid var(--border-strong); background: var(--surface); }
 
 /* Dark theme: lighter purple, red, green and orange text. */
 .theme-dark .topic-detour-status { border-color: var(--border-strong); background: var(--lilac); }
