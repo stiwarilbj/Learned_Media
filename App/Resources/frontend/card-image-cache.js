@@ -322,7 +322,7 @@ class DecodedCardImageCache {
     }
 }
 exports.DecodedCardImageCache = DecodedCardImageCache;
-/** Draw with the same centered `object-fit: cover` framing used by the old img. */
+/** Fill the canvas like `object-fit: cover`. */
 function drawCover(canvas, image) {
     const bounds = canvas.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0)
@@ -343,7 +343,8 @@ function drawCover(canvas, image) {
     }
     else {
         sh = image.width / targetRatio;
-        sy = (image.height - sh) / 2;
+        // Most tall pictures are portraits, so show more of the top, where the face is.
+        sy = (image.height - sh) * (image.height > image.width ? .2 : .5);
     }
     const context = canvas.getContext("2d");
     if (!context)

@@ -195,20 +195,19 @@ async function runWithSlowCards({ slow, count = 4, patienceMs = 10, show = () =>
 }
 const after = (ms, value) => () => new Promise(resolve => setTimeout(resolve, ms, value));
 
-test("a run with a model opens with a quick card", async () => {
-  assert.deepEqual((await runWithSlowCards({ slow: {}, count: 3 })).log, ["quick A", "show A", "write B", "show B*", "write C", "show C*"]);
-  assert.deepEqual((await runWithSlowCards({ slow: {}, count: 1 })).log, ["write A", "show A*"], "a single card is worth the wait");
+test("the model writes every card it can finish in time, from the first one", async () => {
+  assert.deepEqual((await runWithSlowCards({ slow: {}, count: 3 })).log, ["write A", "show A*", "write B", "show B*", "write C", "show C*"]);
 });
 
 test("a slow card lets the next topic go first, then takes its turn", async () => {
   const { shown, log } = await runWithSlowCards({ slow: { B: after(30, "B*") }, patienceMs: 20 });
   assert.equal(shown, 4);
-  assert.deepEqual(log, ["quick A", "show A", "write B", "quick C", "show C", "show B*", "write D", "show D*"]);
+  assert.deepEqual(log, ["write A", "show A*", "write B", "quick C", "show C", "show B*", "write D", "show D*"]);
 });
 
 test("the last turn waits for a slow card, so its answer is never wasted", async () => {
   const { log } = await runWithSlowCards({ slow: { B: after(40, "B*") }, count: 2, patienceMs: 1 });
-  assert.deepEqual(log, ["quick A", "show A", "write B", "show B*"]);
+  assert.deepEqual(log, ["write A", "show A*", "write B", "show B*"]);
 });
 
 test("a slow card that repeats a quick one is dropped without giving up its topic", async () => {

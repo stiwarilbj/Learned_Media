@@ -305,6 +305,21 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
     learnMenuItemsRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']")?.focus();
   }, [learnMenuOpen]);
 
+  const spotlightOpen = Boolean(spotlight);
+  useEffect(() => {
+    if (!spotlightOpen) return;
+    // Wait for the click itself. Closing on press would move the button being pressed.
+    const closeOutside = (event: MouseEvent) => {
+      const target = event.target as Element;
+      if (articleRef.current?.contains(target) && target.closest(".source-spotlight-panel, [data-source-spotlight-trigger]")) return;
+      // Dragging to select a quotation can end outside the panel.
+      if (window.getSelection()?.toString()) return;
+      setSourceSpotlightState(workspaceId, card.id, undefined);
+    };
+    document.addEventListener("click", closeOutside);
+    return () => document.removeEventListener("click", closeOutside);
+  }, [card.id, spotlightOpen, workspaceId]);
+
   useEffect(() => {
     if (!glossaryOpen || !focusGlossaryHeadingOnOpenRef.current) return;
     focusGlossaryHeadingOnOpenRef.current = false;
@@ -522,11 +537,16 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
     onAskQuestion(card.id, clean, detailed, selectedStructure, questionStructureRevision, questionInstructionPreference, questionInstructionRevision);
   }
 
-  function openSpotlight(sentenceIndex: number, triggerId: string) {
+  /** Open a sentence's references, or close them if they are already open. */
+  function toggleSpotlight(sentenceIndex: number, triggerId: string) {
     if (graduallyRevealing && sentenceIndex >= visibleSentenceCount) {
       revealCardThroughSentence(workspaceId, card.id, revealModel, sentenceIndex);
     }
     const current = getSourceSpotlightState(workspaceId, card.id);
+    if (current?.sentenceIndex === sentenceIndex) {
+      closeSpotlight();
+      return;
+    }
     setSourceSpotlightState(workspaceId, card.id, {
       sentenceIndex,
       triggerId,
@@ -563,7 +583,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
     return (
       <span className="source-spotlight-panel" id={id} role="region" aria-label="Source spotlight" hidden={!isOpen} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeSpotlight(); } }}>
         {isOpen && <>
-          <span className="source-spotlight-heading"><strong>Source spotlight</strong><button type="button" className="source-spotlight-close" onClick={closeSpotlight} aria-label="Close source spotlight">Close</button></span>
+          <span className="source-spotlight-heading"><strong>Source spotlight</strong><button type="button" className="source-spotlight-close" onClick={closeSpotlight} aria-label="Close source spotlight">Close <Icon name="x" size={12} /></button></span>
           {groups.map((group) => (
             <span className="source-spotlight-group" key={group.sourceIndex}>
               <span className="source-spotlight-source"><strong>{group.source.title}</strong><a href={sourceLink(group.source, group.evidence[0])} target="_blank" rel="noreferrer" title={`Open this sentence on ${sourceSite(group.source).name}`} aria-label={`Open this sentence in ${group.source.title} on ${sourceSite(group.source).name}`}><Icon name="external" size={12} /></a><RelevanceScore card={card} source={group.source} sourceIndex={group.sourceIndex} /></span>
@@ -642,10 +662,6 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
       )}
       <div className="fact-content">
         <div className="fact-meta">
-          <div className="fact-location-row">
-            <div className="fact-breadcrumbs">{card.topicPath.map((topic) => <span key={topic}>{topic}</span>)}</div>
-            {cardLocations.length > 0 && <button type="button" ref={locationTriggerRef} className="card-location-trigger" aria-expanded={locationPanelOpen} aria-controls={`card-location-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`} onClick={() => locationPanelOpen ? closeLocationMap() : openLocationMap()}>See the location</button>}
-          </div>
           <div className="difficulty-picker" ref={difficultyPickerRef} onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDifficultyMenuOpen(false);
           }}>
@@ -667,6 +683,10 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               ] as const).map(([mode, label]) => <button type="button" key={label} role="menuitemradio" aria-checked={explanationMode === mode} className={explanationMode === mode ? "selected" : ""} onClick={() => chooseExplanation(mode)}>{label}</button>)}
             </div>}
           </div>
+          <div className="fact-location-row">
+            <div className="fact-breadcrumbs">{card.topicPath.map((topic) => <span key={topic}>{topic}</span>)}</div>
+            {cardLocations.length > 0 && <button type="button" ref={locationTriggerRef} className="card-location-trigger" aria-expanded={locationPanelOpen} aria-controls={`card-location-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`} onClick={() => locationPanelOpen ? closeLocationMap() : openLocationMap()}>See the location</button>}
+          </div>
         </div>
         <p className="fact-hook">{card.hook}</p>
         <h3 ref={locationTitleRef} tabIndex={-1}>{card.title}</h3>
@@ -678,13 +698,13 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
             const panelId = `source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-${sentenceIndex}`;
             return <Fragment key={sentenceIndex}>
               {sentenceIndex > 0 && " "}<span className="fact-sentence">{sentence}</span>
-              {groups.length > 0 && <button type="button" className="source-citation-marker" ref={(element) => { if (element) triggerRefs.current.set(markerId, element); else triggerRefs.current.delete(markerId); }} data-source-spotlight-trigger="true" aria-label={`Open sources for sentence ${sentenceIndex + 1}`} aria-expanded={activeSentence === sentenceIndex} aria-controls={panelId} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => openSpotlight(sentenceIndex, markerId)}>{sentenceIndex + 1}</button>}
+              {groups.length > 0 && <button type="button" className="source-citation-marker" ref={(element) => { if (element) triggerRefs.current.set(markerId, element); else triggerRefs.current.delete(markerId); }} data-source-spotlight-trigger="true" aria-label={`Open sources for sentence ${sentenceIndex + 1}`} aria-expanded={activeSentence === sentenceIndex} aria-controls={panelId} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => toggleSpotlight(sentenceIndex, markerId)}>{sentenceIndex + 1}</button>}
               {groups.length > 0 && spotlightPanel(sentenceIndex, groups, panelId)}
             </Fragment>;
           }) : <>
             {visibleSentenceCount > 0 ? card.body : null}
             {visibleSentenceCount > 0 && bodyGroups[0]?.length > 0 && <>
-              {" "}<button type="button" className="source-citation-marker" ref={(element) => { if (element) triggerRefs.current.set("whole-body", element); else triggerRefs.current.delete("whole-body"); }} data-source-spotlight-trigger="true" aria-label="Open saved sources for this fact" aria-expanded={activeSentence === 0} aria-controls={`source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-whole`} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => openSpotlight(0, "whole-body")}>1</button>
+              {" "}<button type="button" className="source-citation-marker" ref={(element) => { if (element) triggerRefs.current.set("whole-body", element); else triggerRefs.current.delete("whole-body"); }} data-source-spotlight-trigger="true" aria-label="Open saved sources for this fact" aria-expanded={activeSentence === 0} aria-controls={`source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-whole`} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => toggleSpotlight(0, "whole-body")}>1</button>
               {spotlightPanel(0, bodyGroups[0], `source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-whole`)}
             </>}
           </>}
@@ -778,7 +798,7 @@ export const FactCard = memo(function FactCard({ card, workspaceId, displayMode,
               const markerId = spotlightModel.mapped ? `source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-${sentenceIndex}` : `source-spotlight-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}-whole`;
               const active = hasEvidence && spotlight?.sentenceIndex === sentenceIndex;
               return <span className="source-link-controls" key={sourceIndex}>
-              {hasEvidence ? <button type="button" className="source-spotlight-link" ref={(element) => { if (element) triggerRefs.current.set(triggerId, element); else triggerRefs.current.delete(triggerId); }} data-source-spotlight-trigger="true" aria-expanded={active} aria-controls={markerId} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => openSpotlight(sentenceIndex, triggerId)}>{source.title}</button> : <span>{source.title}</span>}
+              {hasEvidence ? <button type="button" className="source-spotlight-link" ref={(element) => { if (element) triggerRefs.current.set(triggerId, element); else triggerRefs.current.delete(triggerId); }} data-source-spotlight-trigger="true" aria-expanded={active} aria-controls={markerId} onKeyDown={(event) => { if (event.key === "Escape" && spotlight) { event.preventDefault(); closeSpotlight(); } }} onClick={() => toggleSpotlight(sentenceIndex, triggerId)}>{source.title}</button> : <span>{source.title}</span>}
                 <a className="source-external-link" href={sourceLink(source, bodyGroups[sentenceIndex]?.find((group) => group.sourceIndex === sourceIndex)?.evidence[0])} target="_blank" rel="noreferrer" title={`Open this fact on ${sourceSite(source).name}`} aria-label={`Open this fact in ${source.title} on ${sourceSite(source).name}`}><Icon name="external" size={12} /></a>
                 {hasEvidence && <RelevanceScore card={card} source={source} sourceIndex={sourceIndex} />}
               </span>;

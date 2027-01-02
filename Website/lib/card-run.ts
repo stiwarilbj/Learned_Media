@@ -27,8 +27,7 @@ async function settlesWithin(result: Promise<unknown>, ms: number, signal: Abort
  * Write one card, show it, then start the next. A slow or failed card never
  * holds back one that is ready.
  *
- * The first card is a quick one, so there is something to read right away. When a
- * later card needs longer than `patienceMs`, a quick card about the next topic goes
+ * When a card needs longer than `patienceMs`, a quick card about the next topic goes
  * first. The slow card then takes the next turn, so its request is not wasted.
  *
  * Topics repeat only after every other one had a turn. A topic that fails is
@@ -93,7 +92,7 @@ export async function runCardsOneByOne<Topic extends { path: readonly string[] }
         if (misses) throw lastError;
         break;
       }
-      current = start(choice, patienceMs !== undefined && !shown && count > 1);
+      current = start(choice, false);
     }
     // The last turn waits for the slow card, so none is left behind.
     if (!current.patient && shown < count - 1 && !await settlesWithin(current.result, patienceMs!, signal)) {

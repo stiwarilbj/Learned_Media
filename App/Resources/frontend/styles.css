@@ -1433,7 +1433,8 @@ body { background: var(--page-gradient); }
 .source-spotlight-panel[hidden] { display: none !important; }
 .source-spotlight-heading, .source-spotlight-source { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .source-spotlight-heading { margin-bottom: 9px; color: var(--ink-strong); font-size: 11px; }
-.source-spotlight-close { border: 0; border-radius: 6px; background: transparent; color: var(--muted); padding: 3px 6px; font: inherit; font-size: 10px; cursor: pointer; }
+.source-spotlight-close { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--ink); padding: 0 11px; font: inherit; font-weight: 700; cursor: pointer; }
+.source-spotlight-close:hover { border-color: var(--primary); color: var(--primary); }
 .source-spotlight-group { display: block; padding-top: 9px; border-top: 1px solid var(--border); }
 .source-spotlight-group + .source-spotlight-group { margin-top: 9px; }
 .source-spotlight-source { color: var(--ink-strong); font-size: 11px; }

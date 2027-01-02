@@ -393,7 +393,7 @@ for(const order of [['learn','question'],['question','learn']])test('native lear
  const card={id:'card',body:'Original fact',questionDetailed:true,questionHistory:[]},requests=new Map(),cache=new Map();
  const state={workspaceId:'workspace',keyEditEpoch:0,key:'fixture',cards:[card],errorByCard:{}};
  const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);
- const context={state,generationToken:0,geminiReady:()=>true,Map,Boolean,window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructures:new Map(),questionStructureRevisions:new Map(),questionInstructionPreferences:new Map(),questionInstructionRevisions:new Map(),questionDrafts:new Map(),questionDraftKey:c=>state.workspaceId+'\0'+c.id,answerOptionsOpenKey:'',cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:(_key,x)=>JSON.stringify(x),learningResponseCache:cache,render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(action,payload){assert.equal(action,'learn');return new Promise(resolve=>requests.set(payload.action,resolve));}};
+ const context={state,generationToken:0,geminiReady:()=>true,geminiWritesCards:()=>true,Map,Boolean,window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructures:new Map(),questionStructureRevisions:new Map(),questionInstructionPreferences:new Map(),questionInstructionRevisions:new Map(),questionDrafts:new Map(),questionDraftKey:c=>state.workspaceId+'\0'+c.id,answerOptionsOpenKey:'',cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:(_key,x)=>JSON.stringify(x),learningResponseCache:cache,render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(action,payload){assert.equal(action,'learn');return new Promise(resolve=>requests.set(payload.action,resolve));}};
  runInNewContext(native.slice(native.indexOf('  const learningTasks=new Map();'),native.indexOf('  function toggleCard('))+';api={runCardLearning};',context);
  const jobs={learn:context.api.runCardLearning(card,'learn'),question:context.api.runCardLearning(card,'question','Why?')};
  card.questionDetailed=false;
@@ -589,13 +589,24 @@ test('the Mac app never sends a request that is already canceled',async()=>{
 });
 test('both apps offer the same choice of sources and name the website a card came from',()=>{
  const view=readFileSync(new URL('../components/learned-media/SettingsView.tsx',import.meta.url),'utf8'),swift=readFileSync(new URL('../../App/Sources/LearnedMediaApp/main.swift',import.meta.url),'utf8');
- for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);
+ for(const copy of ['Where facts come from','Wikipedia and other websites','Only Wikipedia','Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source.','Gemini, with Wikipedia as backup','Gemini writes each card from a Wikipedia article. If Gemini is slow or unavailable, the card comes straight from Wikipedia.','Connect a Gemini API key below to use this. Until then, cards come straight from Wikipedia.'])for(const source of [view,native])assert.ok(source.includes(copy),copy);
  const {sourceSite}=nativeCardWriter();
  for(const [url,name] of [['https://en.wikipedia.org/wiki/A','Wikipedia'],['https://simple.wikipedia.org/wiki/A','Simple English Wikipedia'],['https://en.wikivoyage.org/wiki/A','Wikivoyage'],['https://medlineplus.gov/a.html','MedlinePlus'],['https://learningenglish.voanews.com/a/b/1.html','VOA Learning English'],['https://science.nasa.gov/mars/facts/','NASA Science']])assert.equal(sourceSite({url}).name,name);
  for(const host of ['simple.wikipedia.org','en.wikivoyage.org'])assert.ok(swift.includes(`"https://${host}/w/api.php"`),host);
  const {validateSnapshot}=require('../lib/snapshot-validation.ts'),snapshot=sources=>({persistenceVersion:3,topics:catalog.createCatalogTopics(),cards:[],settings:{obscurity:5,displayMode:'text',sentenceLength:3,...(sources?{sources}:{})}});
- for(const sources of [undefined,'all','wikipedia'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));
+ for(const sources of [undefined,'all','wikipedia','gemini'])assert.equal(validateSnapshot(snapshot(sources),'state','read'),true,String(sources));
  assert.equal(validateSnapshot(snapshot('anything'),'state','read'),false);
+});
+test('a second click on a reference closes it, and both apps close it from anywhere else',()=>{
+ const sourceSpotlightStates=new Map(),state={workspaceId:'w',revealGradually:false},card={id:'a'};
+ const context={state,sourceSpotlightStates,sourceSpotlightRequests:new Map(),nativeSpotlightKey:c=>c.id,nativeCardRevealModel:()=>({}),cardReveal:{getCardRevealProgress:()=>null},nativeCancelSpotlightRequests(){},storeNativeSpotlightState:(key,value)=>sourceSpotlightStates.set(key,value),focusedSpotlightTrigger:null,render(){}};
+ runInNewContext(native.slice(native.indexOf('  function toggleNativeSpotlight('),native.indexOf('  function toggleNativeSpotlightContext('))+';api=toggleNativeSpotlight;',context);
+ context.api(card,0,'sentence-0');assert.equal(sourceSpotlightStates.get('a').sentenceIndex,0);
+ context.api(card,1,'sentence-1');assert.equal(sourceSpotlightStates.get('a').sentenceIndex,1);
+ context.api(card,1,'footer-source-0');assert.equal(sourceSpotlightStates.size,0);
+ const website=readFileSync(new URL('../components/learned-media/FactCard.tsx',import.meta.url),'utf8');
+ assert.match(website,/document\.addEventListener\("click"/);
+ assert.match(native,/document\.addEventListener\("click", function \(event\) \{\n\s+if \(!sourceSpotlightStates\.size/);
 });
 test('both apps link to the exact fact and show the same relevance score',()=>{
  const view=readFileSync(new URL('../components/learned-media/FactCard.tsx',import.meta.url),'utf8');
@@ -627,11 +638,10 @@ test('a changed key cancels the open Wikipedia request, and the running batch as
  assert.ok(calls.every(call=>call==='Volcano'),'a canceled request is repeated, not searched for');
 });
 test('the Mac app asks Gemini for one card at a time and uses every answer',async()=>{
- let open=0;const {state,requests,frames,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:async request=>{assert.equal(open++,0,'one request at a time');await new Promise(resolve=>setTimeout(resolve,5));open--;return geminiReply(request);}});
+ let open=0;const {state,requests,frames,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,sources:'gemini',gemini:async request=>{assert.equal(open++,0,'one request at a time');await new Promise(resolve=>setTimeout(resolve,5));open--;return geminiReply(request);}});
  await run();
  assert.equal(state.generationError,'');assert.equal(state.cards.length,7);assert.equal(state.geminiStatus,'connected');
- // The first card is an instant excerpt, so the reader never waits for Gemini to start.
- assert.equal(state.cards[0].provenance.provider,'wikipedia');
+ assert.equal(state.cards[0].provenance.provider,'gemini','Gemini goes first when it is the chosen source');
  const written=state.cards.filter(card=>card.provenance.provider==='gemini').length;
  assert.ok(written>=3);assert.equal(requests.length,written,'no request is wasted');
  const passages=requests.map(request=>JSON.parse(request.body).contents[0].parts[0].text.split('Wikipedia evidence: ')[1]);
@@ -639,10 +649,16 @@ test('the Mac app asks Gemini for one card at a time and uses every answer',asyn
  assert.equal(requests[0].model,'gemini-3.6-flash');
  for(let count=1;count<=7;count++)assert.ok(frames.some(frame=>frame.cards===count),count+' cards were on screen at some point');
 });
+test('a saved Gemini key writes no cards on the Mac unless Gemini is the chosen source',async()=>{
+ for(const sources of [undefined,'all','wikipedia']){
+  const {state,requests,run}=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,sources,gemini:()=>{throw new Error('not asked');}});await run();
+  assert.equal(state.cards.length,7,String(sources));assert.equal(requests.length,0,String(sources));
+ }
+});
 test('the Mac app fills the cards Gemini could not write from Wikipedia',async()=>{
- const busy=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>({status:503,retryAfter:'',body:'{"error":{"message":"busy"}}'})});await busy.run();
+ const busy=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,sources:'gemini',gemini:()=>({status:503,retryAfter:'',body:'{"error":{"message":"busy"}}'})});await busy.run();
  assert.equal(busy.state.cards.length,7);assert.equal(busy.state.generationError,'');assert.equal(busy.requests.length,4,'each model is asked once');
- const rejected=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,gemini:()=>({status:400,retryAfter:'',body:'{"error":{"message":"API key not valid. Please pass a valid API key."}}'})});await rejected.run();
+ const rejected=nativeBatch({topics:[['Science','Volcano']],article:()=>volcanoArticle,sources:'gemini',gemini:()=>({status:400,retryAfter:'',body:'{"error":{"message":"API key not valid. Please pass a valid API key."}}'})});await rejected.run();
  assert.equal(rejected.state.cards.length,7);assert.equal(rejected.requests.length,1);assert.equal(rejected.state.geminiStatus,'invalid');
 });
 test('a restored key costs no request until the first card, and old facts keep their used passages',()=>{
@@ -670,7 +686,7 @@ test('Learn more without a key adds another passage from the same Wikipedia arti
  const card=clean(nativeCardWriter().excerptCard(volcanoArticle,nativeCardWriter().excerptChoices(volcanoArticle,'Volcano',2,5,'varied')[0],{path:['Science','Volcano'],target:5,index:0}));
  const runtime={};runInNewContext(readFileSync(new URL('../../App/Resources/frontend/answer-structure.js',import.meta.url),'utf8'),runtime);
  const state={workspaceId:'w',keyEditEpoch:0,key:'',cards:[card],errorByCard:{}};
- const context={state,generationToken:0,geminiReady:()=>false,cardWriter:nativeCardWriter(async()=>volcanoArticle),window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructureRevisions:new Map(),questionInstructionRevisions:new Map(),questionDraftKey:c=>c.id,cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:()=>'k',learningResponseCache:new Map(),render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(){throw new Error('Gemini must not be asked');}};
+ const context={state,generationToken:0,geminiReady:()=>false,geminiWritesCards:()=>false,cardWriter:nativeCardWriter(async()=>volcanoArticle),window:{LEARNED_MEDIA_ANSWER_STRUCTURE:runtime.LEARNED_MEDIA_ANSWER_STRUCTURE},questionStructureRevisions:new Map(),questionInstructionRevisions:new Map(),questionDraftKey:c=>c.id,cardExplanations:{cardExplanationFingerprint:c=>c.body},scopedCacheKey:()=>'k',learningResponseCache:new Map(),render(){},mergeGeminiModelOutcomes(){},saveState(){},bridge(){throw new Error('Gemini must not be asked');}};
  runInNewContext(native.slice(native.indexOf('  const learningTasks=new Map();'),native.indexOf('  function toggleCard('))+';api={learnMore,askQuestion};',context);
  await context.api.learnMore(card.id);
  assert.equal(state.errorByCard[card.id+':learn'],'');assert.equal(card.learnMoreProvider,'wikipedia');assert.ok(card.learnMore.length>40);assert.ok(!card.body.includes(card.learnMore));

@@ -18,9 +18,8 @@ Cards appear one at a time. The website writes a card, shows it, then starts the
 
 Wikipedia limits how many requests a network can make each minute. During a pause, cards can come from the other websites below. If none of them covers your topic, the feed says so, waits up to about a minute and carries on. After that, press **Try again**. Gemini cards wait too, because each one starts from a Wikipedia passage.
 
-With a Gemini key, Gemini writes cards from a Wikipedia passage on both the website and the Mac app. One card takes one request:
+When you choose **Gemini, with Wikipedia as backup**, Gemini writes cards from a Wikipedia passage on both the website and the Mac app. This needs a Gemini key. One card takes one request:
 
-- The first card of a run is an edited excerpt, so reading starts right away.
 - If a Gemini card takes longer than 4 seconds, an excerpt about your next topic appears first. The Gemini card follows when it’s done, so its request isn’t wasted.
 - `gemini-3.6-flash` goes first, then `gemini-3.8-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite`. The next model is tried only when one quickly reports a limit or an outage. A card that takes about 9 seconds is abandoned after that one request. An excerpt takes its place, and Gemini rests for 20 seconds. The rest gets longer each time this repeats.
 - A model that reaches its daily limit is left alone for up to an hour at a time, while the others carry on.
@@ -28,7 +27,7 @@ With a Gemini key, Gemini writes cards from a Wikipedia passage on both the webs
 
 Free limits depend on your Google project. Check them in [Google AI Studio](https://aistudio.google.com/).
 
-Without a working key or model, the website and the Mac app edit excerpts from real articles on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It works in four steps:
+With the other two choices, or without a working key or model, the website and the Mac app edit excerpts from real articles on your computer. This uses fixed rules, no AI model, and takes a fraction of a second. It works in four steps:
 
 1. **Pick a passage.** Every paragraph is scored on how it reads: things that happen, reasons, contrasts and records count for it, while jargon, lists, stock phrases and unexplained names count against it. One dull sentence in the middle may be left out.
 2. **Edit each sentence.** Formatting, asides and overly exact dates and figures go. Long sentences are split, stiff phrases become everyday ones, and “was written by” becomes “wrote” when a person is named.
@@ -39,7 +38,13 @@ The rules never add a claim. Each card links back to the original passage. A sho
 
 ### Where facts come from
 
-Cards written without Gemini take turns between Wikipedia and five other free websites:
+Open **Settings → Where facts come from** to pick one of three choices. Your choice is saved with your workspace and starts with the next card.
+
+- **Wikipedia and other websites** is the default. It uses no Gemini quota.
+- **Only Wikipedia** stays with the main English Wikipedia. It uses no Gemini quota either.
+- **Gemini, with Wikipedia as backup** has Gemini write each card from a Wikipedia article. If Gemini is slow or unavailable, or you have no key, the card comes straight from Wikipedia.
+
+By default, cards take turns between Wikipedia and five other free websites:
 
 | Website | Used for | License |
 | --- | --- | --- |
@@ -49,7 +54,7 @@ Cards written without Gemini take turns between Wikipedia and five other free we
 | [VOA Learning English](https://learningenglish.voanews.com/) | U.S. presidents, wars, elections, court cases and national parks, plus some inventions and books | Public domain |
 | [NASA Science](https://science.nasa.gov/) | Planets, moons, stars, galaxies and other space topics | Public domain |
 
-Another website is used only when its passage reads well, or when Wikipedia is busy or has no article. Every card names and links to its source. To stay with the main English Wikipedia, choose **Settings → Where facts come from → Only Wikipedia**. The choice is saved with your workspace.
+Another website is used only when its passage reads well, or when Wikipedia is busy or has no article. Every card names and links to its source.
 
 The website and the Mac app carry their own copies of the MedlinePlus, VOA and NASA articles, because a browser can’t read most of those pages from another website. A card downloads only the article it needs.
 
@@ -58,7 +63,7 @@ The website and the Mac app carry their own copies of the MedlinePlus, VOA and N
 
 After either update, run `npm run generate:native` from `Website`.
 
-To save Gemini for questions and explanations, turn on **Settings → Gemini API key → Write cards without Gemini**. The browser remembers your choice. In this mode, reading cards, opening **Learn more** and searching the topic checklist use no Gemini quota. You can still ask Gemini questions or request explanations. Neither reloading the page nor opening the Mac app tests a saved key.
+A connected Gemini key always answers questions and writes explanations, whichever source you choose. Neither reloading the page nor opening the Mac app tests a saved key.
 
 ### Run locally
 

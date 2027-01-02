@@ -46,15 +46,15 @@ export type TopicNode = {
   custom?: boolean;
 };
 
-/** "all" adds other free websites to Wikipedia. */
-export type CardSources = "all" | "wikipedia";
+/** "all" adds other free websites to Wikipedia. "gemini" has Gemini write the cards, with Wikipedia as backup. */
+export type CardSources = "all" | "wikipedia" | "gemini";
 
 export type FeedSettings = {
   obscurity: number;
   displayMode: DisplayMode;
   sentenceLength: SentenceLength;
   surpriseMe: boolean;
-  /** Where cards made without Gemini come from. Workspaces saved before this choice use every website. */
+  /** Where facts come from. Workspaces saved before this choice use every website. */
   sources?: CardSources;
 };
 
