@@ -7,6 +7,7 @@
   inset-block-start: 0;
   min-block-size: var(--project-lab-header-height);
   background-color: #cfe2ff;
+  color-scheme: light;
   z-index: 2;
 }
 

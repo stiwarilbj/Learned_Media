@@ -902,7 +902,9 @@ a { color: inherit; }
   --ambient-waves: url("/Learned_Media/ice-waves.svg");
 }
 
-.theme-dark {
+/* The page background sits outside .theme-dark, so the root needs these colors too. */
+:root:has(.theme-dark), .theme-dark {
+  color-scheme: dark;
   --page: #0b1b2c;
   --surface: #14273e;
   --surface-soft: #183650;
@@ -910,7 +912,7 @@ a { color: inherit; }
   --ink: #e8f5ff;
   --ink-strong: #ffffff;
   --muted: #a9c1d7;
-  --muted-soft: #7d9ab5;
+  --muted-soft: #90abc4;
   --border: #29445f;
   --border-strong: #3b5f7e;
   --primary: #75c9ed;
@@ -1026,8 +1028,8 @@ body { background: var(--page-gradient); }
 .custom-topic-input-wrap button:hover, .feed-custom-topic button:hover { background: #a6d9f6 !important; border-color: #a6d9f6 !important; color: #173f69 !important; }
 .fact-card .fact-body, .video-player-column, .question-panel { background: var(--surface); }
 .theme-dark .fact-card, .theme-dark .video-card, .theme-dark .video-player-shell, .theme-dark .video-unavailable { box-shadow: 0 14px 32px rgba(0, 0, 0, .22), inset 0 1px 0 var(--highlight); }
-.theme-dark .app-frame::before { opacity: .16; filter: saturate(.7) brightness(.72); }
-.theme-dark .app-frame::after { opacity: .25; }
+.theme-dark.app-frame::before { opacity: .16; filter: saturate(.7) brightness(.72); }
+.theme-dark.app-frame::after { opacity: .25; }
 
 @media (max-width: 680px) {
   .app-frame::before { height: 430px; background-size: auto 470px; opacity: .7; }
@@ -1781,3 +1783,88 @@ html[data-input-modality="pointer"] :is(input, select, textarea):focus {
 .answer-options-trigger[aria-expanded="true"], .fact-actions .learn-more-menu-trigger[aria-expanded="true"], .fact-actions .fact-more-trigger[aria-expanded="true"] { box-shadow:inset 0 0 0 1px var(--primary); background:var(--surface-blue); color:var(--primary); }
 .answer-options-trigger[aria-expanded="true"] { border-color:var(--primary); }
 .fact-actions .learn-more-menu-trigger[aria-expanded="true"] { border-left-color:var(--primary); }
+
+/* Dark theme: swap the fixed light colors above for theme colors. Light mode keeps the rules above. */
+.theme-dark .topic-difficulty-control,
+.theme-dark .feed-progress,
+.theme-dark .topic-weight,
+.theme-dark .topic-check:not(.checked) { background: var(--surface); }
+.theme-dark .topic-weight { border-color: var(--border-strong); }
+.theme-dark .topic-weight button { color: var(--muted); }
+.theme-dark .topic-weight button:hover:not(:disabled) { background: var(--surface-blue) !important; color: var(--primary); }
+.theme-dark .topic-check:not(.checked) { border-color: var(--muted-soft); }
+.theme-dark .topic-check.mixed { background: var(--surface-blue); border-color: var(--primary); }
+.theme-dark .topic-row:hover,
+.theme-dark .explore-symbol,
+.theme-dark .explore-topics button { background: var(--highlight); }
+.theme-dark .explore-topics button { border-color: var(--border-strong); }
+.theme-dark .video-empty { background: var(--surface-glass); }
+.theme-dark .video-tabs button:hover { background: var(--surface-soft); }
+.theme-dark .toggle:not(.on) { background: var(--border-strong); }
+.theme-dark .profile-avatar,
+.theme-dark .account-avatar,
+.theme-dark .settings-avatar { background: var(--surface-blue); color: var(--primary); }
+
+.theme-dark .secondary-button:hover,
+.theme-dark .ghost-button:hover,
+.theme-dark .icon-button:hover,
+.theme-dark .top-nav-link:hover { background-color: var(--surface-blue); }
+.theme-dark .mobile-nav-link.active,
+.theme-dark .workspace-menu-row > button:hover,
+.theme-dark .workspace-menu-row > button.active,
+.theme-dark .workspace-menu-actions button:hover,
+.theme-dark .workspace-menu-row-actions button:hover { background: var(--surface-blue); }
+
+.theme-dark .small-load-button { border-color: var(--border-strong); background: var(--surface-blue); color: var(--primary); }
+.theme-dark .small-load-button:hover { border-color: var(--primary); }
+.theme-dark .custom-topic-input-wrap button,
+.theme-dark .feed-custom-topic button,
+.theme-dark .icon-button.filled { border-color: var(--border-strong) !important; background: var(--surface-blue) !important; color: var(--primary) !important; }
+.theme-dark .custom-topic-input-wrap button:hover,
+.theme-dark .feed-custom-topic button:hover,
+.theme-dark .icon-button.filled:hover { border-color: var(--primary) !important; }
+.theme-dark .start-button:disabled { border-color: var(--border-strong) !important; background: var(--surface-blue) !important; color: var(--muted); }
+
+.theme-dark .topic-difficulty-control input[type="range"]::-webkit-slider-runnable-track,
+.theme-dark .feed-range::-webkit-slider-runnable-track { background: var(--border-strong); }
+.theme-dark .topic-difficulty-control input[type="range"]::-moz-range-track,
+.theme-dark .topic-difficulty-control input[type="range"]::-moz-range-progress,
+.theme-dark .feed-range::-moz-range-track,
+.theme-dark .feed-range::-moz-range-progress { background: var(--border-strong); }
+.theme-dark .topic-tree { scrollbar-color: var(--border-strong) var(--surface); }
+.theme-dark .topic-tree::-webkit-scrollbar-track { background: var(--surface); }
+.theme-dark .topic-tree::-webkit-scrollbar-thumb { background-color: var(--border-strong); }
+
+/* Dark theme: lighter purple, red, green and orange text. */
+.theme-dark .topic-detour-status { border-color: var(--border-strong); background: var(--lilac); }
+.theme-dark .topic-detour-status,
+.theme-dark .topic-detour-status button,
+.theme-dark .surprise-banner,
+.theme-dark .rabbit-banner,
+.theme-dark .rabbit-banner button,
+.theme-dark .difficulty-10,
+.theme-dark .settings-icon.lilac { color: #c0b0f5; }
+.theme-dark .feedback-button.unknown:not(.selected) { color: #a9b1f5 !important; }
+.theme-dark .video-search-error,
+.theme-dark .topic-remove:hover { background: var(--coral); }
+.theme-dark .danger-button,
+.theme-dark .video-search-error,
+.theme-dark .topic-remove:hover,
+.theme-dark .workspace-rename-error,
+.theme-dark .status-dot.unavailable,
+.theme-dark .status-dot.access-denied { color: #f59ca3; }
+.theme-dark .learning-error { color: #f59ca3 !important; }
+.theme-dark .settings-icon.mint,
+.theme-dark .status-dot.connected { color: #63cfa6; }
+.theme-dark .feedback-button.heard:not(.selected) { color: #63cfa6 !important; }
+.theme-dark .status-dot.invalid,
+.theme-dark .status-dot.rate-limited,
+.theme-dark .feed-error > svg { color: #eaa97c; }
+.theme-dark .global-search-wrap > svg,
+.theme-dark .global-search-wrap > .icon { color: var(--muted); }
+
+/* Dark theme: the primary color is light, so text on it is dark. */
+.theme-dark .card-pocket-map-number,
+.theme-dark .workspace-rename-actions button[type="submit"],
+.theme-dark .workspace-rename-actions button[type="submit"]:hover { color: var(--surface); }
+.theme-dark .card-pocket-map-pins text { fill: var(--surface); }
