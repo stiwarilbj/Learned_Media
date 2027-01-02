@@ -1984,8 +1984,8 @@ test("quick cards appear while Gemini writes, never share its passage and cost n
   assert.equal(geminiCallCount(state),1);
 });
 
-test("a run shows a quick card first and then uses every Gemini answer, even slow ones", async () => {
-  for (const [ms,providers] of [[0,["wikipedia","gemini","gemini","gemini"]],[220,["wikipedia","wikipedia","gemini","gemini"]]]) {
+test("a run uses every Gemini answer, and a quick card goes ahead of a slow one", async () => {
+  for (const [ms,providers] of [[0,["gemini","gemini","gemini","gemini"]],[220,["wikipedia","gemini","wikipedia","gemini"]]]) {
     const state=installNetworkMock({delayMs:ms});
     const sessionId=await connectMock(state);
     const shown=[];

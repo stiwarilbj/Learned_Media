@@ -11,8 +11,6 @@ type SyncStatus = "signed-out" | "syncing" | "synced" | "offline" | "error";
 type SettingsViewProps = {
   sources: CardSources;
   onSourcesChange: (sources: CardSources) => void;
-  wikipediaCards: boolean;
-  onWikipediaCardsChange: (enabled: boolean) => void;
   apiKey: string;
   onApiKeyChange: (value: string) => void;
   status: GeminiStatus;
@@ -56,7 +54,8 @@ const YOUTUBE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentia
 
 const CARD_SOURCE_CHOICES: { value: CardSources; label: string; help: string }[] = [
   { value: "all", label: "Wikipedia and other websites", help: "Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source." },
-  { value: "wikipedia", label: "Only Wikipedia", help: "Uses the main English Wikipedia and nothing else." }
+  { value: "wikipedia", label: "Only Wikipedia", help: "Uses the main English Wikipedia and nothing else." },
+  { value: "gemini", label: "Gemini, with Wikipedia as backup", help: "Gemini writes each card from a Wikipedia article. If Gemini is slow or unavailable, the card comes straight from Wikipedia." }
 ];
 
 const statusCopy: Record<GeminiStatus, string> = {
@@ -70,10 +69,11 @@ const statusCopy: Record<GeminiStatus, string> = {
   unavailable: "Gemini unavailable"
 };
 
-export function SettingsView({ sources, onSourcesChange, wikipediaCards, onWikipediaCardsChange, apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
+export function SettingsView({ sources, onSourcesChange, apiKey, onApiKeyChange, status, feedback, modelChecks, modelChecking, onTestConnection, onRemoveKey, theme, onThemeChange, revealGradually, onRevealGraduallyChange, onResetAll, onDeleteLearningData, onGoogleSignIn, onGoogleSignOut, account, syncStatus, syncError, youtubeKey, youtubeStatus, youtubeLastSyncAt, prioritizeRecentByChannel, onYoutubeKeyChange, onYoutubeRecentBiasChange, onConnectYoutube, onRemoveYoutubeKey, onPauseYoutubeImport, onResumeYoutubeImport, onRetryYoutubeImport, onRefreshYoutube, workspaceName, cards }: SettingsViewProps) {
   const checkedCount = modelChecks.filter((model) => model.checkedAt).length;
   const workingCount = new Set(modelChecks.filter((model) => model.status === "working").map((model) => model.resolvedModel ?? model.model)).size;
   const prioritizedChannelCount = APPROVED_YOUTUBE_CHANNELS.filter(({ name }) => prioritizeRecentByChannel[name]).length;
+  const needsGeminiKey = !apiKey.trim() || status === "not-configured" || status === "invalid" || status === "access-denied";
   return (
     <section className="content-view settings-view">
       <div className="view-heading">
@@ -90,7 +90,7 @@ export function SettingsView({ sources, onSourcesChange, wikipediaCards, onWikip
           <section className="settings-card card-sources-settings">
             <div className="settings-card-heading">
               <div className="settings-icon mint"><Icon name="compass" size={19} /></div>
-              <div><h2 id="card-sources-heading">Where facts come from</h2><p>For cards made without Gemini. Gemini always writes from Wikipedia. Your choice starts with the next card.</p></div>
+              <div><h2 id="card-sources-heading">Where facts come from</h2><p>Your choice starts with the next card.</p></div>
             </div>
             <div className="card-source-choices" role="radiogroup" aria-labelledby="card-sources-heading">
               {CARD_SOURCE_CHOICES.map(({ value, label, help }) => <label className="reveal-preference-row" key={value}>
@@ -98,6 +98,7 @@ export function SettingsView({ sources, onSourcesChange, wikipediaCards, onWikip
                 <input type="radio" name="card-sources" value={value} checked={sources === value} aria-label={label} aria-describedby={`card-sources-${value}`} onChange={() => onSourcesChange(value)} />
               </label>)}
             </div>
+            {sources === "gemini" && needsGeminiKey && <p className="settings-feedback" role="status">Connect a Gemini API key below to use this. Until then, cards come straight from Wikipedia.</p>}
           </section>
 
           <section className="settings-card gemini-settings-card">
@@ -105,19 +106,11 @@ export function SettingsView({ sources, onSourcesChange, wikipediaCards, onWikip
               <div className="settings-icon blue"><Icon name="key" size={19} /></div>
               <div>
                 <h2>Gemini API key</h2>
-                <p>Optional. Cards work without a key, straight from the websites you choose. Add one for far better results: sharper facts, explanations, and Q&A.</p>
+                <p>Optional. A key adds Q&A and deeper explanations. For sharper facts too, choose Gemini under Where facts come from.</p>
               </div>
               <span className={`status-dot ${status}`}>{statusCopy[status]}</span>
             </div>
 
-            <label className="reveal-preference-row">
-              <span>
-                <strong>Write cards without Gemini</strong>
-                <small id="wikipedia-cards-help">Off by default, so a connected key writes your cards with Gemini Flash. Turn this on to save Gemini for questions and explanations.</small>
-              </span>
-              <input type="checkbox" aria-label="Write cards without Gemini" aria-describedby="wikipedia-cards-help"
-                checked={wikipediaCards} onChange={event => onWikipediaCardsChange(event.target.checked)} />
-            </label>
             <label className="field-label" htmlFor="gemini-key">Paste your API key here</label>
             <div className="key-input-row">
               <input id="gemini-key" type="password" value={apiKey} onChange={(event) => onApiKeyChange(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onTestConnection(); } }} placeholder="Paste your API key here" autoComplete="new-password" aria-describedby="gemini-key-note" />

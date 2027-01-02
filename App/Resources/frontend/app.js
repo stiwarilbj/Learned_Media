@@ -364,6 +364,7 @@
       sparkles: '<path d="m12 3-1.2 4.2L7 8.5l3.8 1.3L12 14l1.2-4.2L17 8.5l-3.8-1.3L12 3Z"/><path d="m19 14-.6 2.1-1.9.9 1.9.9.6 2.1 1.9-.9 1.9.9-.6-2.1.6-2.1-1.9.9-1.9-.9Z"/>',
       check: '<path d="m5 12 4 4L19 6"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
+      x: '<path d="M18 6 6 18M6 6l12 12"/>',
       minus: '<path d="M5 12h14"/>',
       arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
       chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -1338,7 +1339,10 @@
       nativeUpdateSpotlightContext(card, sentenceIndex, contextKey, { status: "error" });
     }).finally(function () { if (sourceSpotlightRequests.get(requestKey) === request) sourceSpotlightRequests.delete(requestKey); });
   }
-  function openNativeSpotlight(card, sentenceIndex, triggerId) {
+  /** Open a sentence's references, or close them if they are already open. */
+  function toggleNativeSpotlight(card, sentenceIndex, triggerId) {
+    const open = sourceSpotlightStates.get(nativeSpotlightKey(card));
+    if (open && open.sentenceIndex === sentenceIndex) { closeNativeSpotlight(card); return; }
     const reveal = nativeCardRevealModel(card);
     const revealProgress = cardReveal.getCardRevealProgress(state.workspaceId, card.id, reveal.revealModel);
     const graduallyRevealing = !revealProgress?.complete && (Boolean(revealProgress) || state.revealGradually);
@@ -1390,7 +1394,7 @@
     const open = Boolean(current && current.sentenceIndex === sentenceIndex);
     const panel = node("span", { className: "source-spotlight-panel", id: nativeSpotlightPanelId(card, model, sentenceIndex), role: "region", ariaLabel: "Source spotlight" });
     if (!open) { panel.hidden = true; return panel; }
-    panel.appendChild(node("span", { className: "source-spotlight-heading" }, node("strong", { text: "Source spotlight" }), node("button", { className: "source-spotlight-close", ariaLabel: "Close source spotlight", onClick: function () { closeNativeSpotlight(card); } }, "Close")));
+    panel.appendChild(node("span", { className: "source-spotlight-heading" }, node("strong", { text: "Source spotlight" }), node("button", { className: "source-spotlight-close", ariaLabel: "Close source spotlight", onClick: function () { closeNativeSpotlight(card); } }, "Close ", svg("x", 12))));
     groups.forEach(function (group) {
       const source = group.source;
       const groupNode = node("span", { className: "source-spotlight-group" });
@@ -1456,7 +1460,7 @@
         const triggerId = "sentence-" + sentenceIndex;
         body.appendChild(node("button", { type: "button", className: "source-citation-marker", ariaLabel: "Open sources for sentence " + (sentenceIndex + 1), ariaExpanded: Boolean(current && current.sentenceIndex === sentenceIndex), ariaControls: nativeSpotlightPanelId(card, model, sentenceIndex), dataset: { spotlightCard: card.id, spotlightTrigger: triggerId }, onKeydown: function (event) { handleNativeSpotlightEscape(event, card); } }, String(sentenceIndex + 1)));
         const marker = body.lastChild;
-        marker.addEventListener("click", function () { openNativeSpotlight(card, sentenceIndex, triggerId); });
+        marker.addEventListener("click", function () { toggleNativeSpotlight(card, sentenceIndex, triggerId); });
         body.appendChild(nativeSpotlightPanel(card, model, sentenceIndex, groups));
       });
     } else {
@@ -1465,7 +1469,7 @@
       if (visibleCount > 0 && groups.length) {
         body.appendChild(document.createTextNode(" "));
         const triggerId = "whole-body";
-        body.appendChild(node("button", { type: "button", className: "source-citation-marker", ariaLabel: "Open saved sources for this fact", ariaExpanded: Boolean(current && current.sentenceIndex === 0), ariaControls: nativeSpotlightPanelId(card, model, 0), dataset: { spotlightCard: card.id, spotlightTrigger: triggerId }, text: "1", onClick: function () { openNativeSpotlight(card, 0, triggerId); }, onKeydown: function (event) { handleNativeSpotlightEscape(event, card); } }));
+        body.appendChild(node("button", { type: "button", className: "source-citation-marker", ariaLabel: "Open saved sources for this fact", ariaExpanded: Boolean(current && current.sentenceIndex === 0), ariaControls: nativeSpotlightPanelId(card, model, 0), dataset: { spotlightCard: card.id, spotlightTrigger: triggerId }, text: "1", onClick: function () { toggleNativeSpotlight(card, 0, triggerId); }, onKeydown: function (event) { handleNativeSpotlightEscape(event, card); } }));
         body.appendChild(nativeSpotlightPanel(card, model, 0, groups));
       }
     }
@@ -1655,7 +1659,7 @@
       const shown = (model.groups[sentenceIndex] || []).find(function (group) { return group.sourceIndex === sourceIndex; });
       const triggerId = "footer-source-" + sourceIndex;
       if (hasEvidence) {
-        const titleButton = node("button", { type: "button", className: "source-spotlight-link", ariaExpanded: Boolean(current && current.sentenceIndex === sentenceIndex), ariaControls: nativeSpotlightPanelId(card, model, sentenceIndex), dataset: { spotlightCard: card.id, spotlightTrigger: triggerId }, text: source.title || "Wikipedia", onClick: function () { openNativeSpotlight(card, sentenceIndex, triggerId); }, onKeydown: function (event) { handleNativeSpotlightEscape(event, card); } });
+        const titleButton = node("button", { type: "button", className: "source-spotlight-link", ariaExpanded: Boolean(current && current.sentenceIndex === sentenceIndex), ariaControls: nativeSpotlightPanelId(card, model, sentenceIndex), dataset: { spotlightCard: card.id, spotlightTrigger: triggerId }, text: source.title || "Wikipedia", onClick: function () { toggleNativeSpotlight(card, sentenceIndex, triggerId); }, onKeydown: function (event) { handleNativeSpotlightEscape(event, card); } });
         sourceControl.appendChild(titleButton);
       } else sourceControl.appendChild(node("span", { text: source.title || "Wikipedia" }));
       const external = externalLink(sourceSpotlight.sourceLink(source, shown && shown.evidence[0]), "", "source-external-link");
@@ -2642,6 +2646,18 @@
       clearWorkspaceRename();
       document.querySelectorAll(".workspace-menu, .search-popover").forEach(function (popover) { popover.remove(); });
     });
+    // Use the click, not the press, so the button being pressed stays in place. Capture it
+    // before the button acts, and leave the page as it is so that its action still counts.
+    document.addEventListener("click", function (event) {
+      if (!sourceSpotlightStates.size || event.target.closest(".source-spotlight-panel, .source-citation-marker, .source-spotlight-link") || String(window.getSelection() || "")) return;
+      for (const requestKey of Array.from(sourceSpotlightRequests.keys())) nativeCancelSpotlightRequest(requestKey);
+      sourceSpotlightStates.clear();
+      document.querySelectorAll(".source-spotlight-panel:not([hidden])").forEach(function (panel) {
+        panel.hidden = true;
+        panel.replaceChildren();
+        document.querySelectorAll('[aria-controls="' + CSS.escape(panel.id) + '"]').forEach(function (trigger) { trigger.setAttribute("aria-expanded", "false"); });
+      });
+    }, true);
     document.addEventListener("focusin", function (event) {
       const target = event.target;
       if (state.moreMenuCardId) {
@@ -2843,7 +2859,7 @@
     if (!geminiReady() && state.geminiStatus !== "testing") {
       const hasKey = Boolean(state.key.trim());
       const keyCallout = node("div", { className: "setup-key-callout" }, node("div", { className: "setup-key-callout-icon" }, svg("key", 16)), node("div", {}, node("strong", { text: hasKey ? "Gemini isn’t connected" : "No API key needed to start" }),
-        node("p", {}, hasKey ? "Cards come from edited excerpts for now. Connect Gemini for " : "Add a free Gemini key for ", node("b", { text: "far better results" }), ": sharper facts, Q&A, and deeper explanations.")));
+        node("p", {}, (hasKey ? "Connect Gemini" : "Add a free Gemini key") + " for Q&A and deeper explanations. In Settings, you can also choose Gemini for ", node("b", { text: "sharper facts" }), ".")));
       keyCallout.appendChild(node("button", { className: "text-button", onClick: function () { state.view = "settings"; render(); } }, hasKey ? "Open Settings " : "Add a key ", svg("arrow", 14)));
       panel.appendChild(keyCallout);
     }
@@ -3258,18 +3274,20 @@
     const grid = node("div", { className: "settings-grid" });
     const main = node("div", { className: "settings-main" });
     const sourceSettings = node("section", { className: "settings-card card-sources-settings" });
-    sourceSettings.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon mint" }, svg("compass", 19)), node("div", {}, node("h2", { id: "card-sources-heading", text: "Where facts come from" }), node("p", { text: "For cards made without Gemini. Gemini always writes from Wikipedia. Your choice starts with the next card." }))));
+    sourceSettings.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon mint" }, svg("compass", 19)), node("div", {}, node("h2", { id: "card-sources-heading", text: "Where facts come from" }), node("p", { text: "Your choice starts with the next card." }))));
     const sourceChoices = node("div", { className: "card-source-choices", role: "radiogroup" });
     sourceChoices.setAttribute("aria-labelledby", "card-sources-heading");
     [["all", "Wikipedia and other websites", "Adds Simple English Wikipedia, NASA, VOA Learning English, MedlinePlus and Wikivoyage. Every card names its source."],
-      ["wikipedia", "Only Wikipedia", "Uses the main English Wikipedia and nothing else."]].forEach(function (choice) {
+      ["wikipedia", "Only Wikipedia", "Uses the main English Wikipedia and nothing else."],
+      ["gemini", "Gemini, with Wikipedia as backup", "Gemini writes each card from a Wikipedia article. If Gemini is slow or unavailable, the card comes straight from Wikipedia."]].forEach(function (choice) {
       sourceChoices.appendChild(node("label", { className: "reveal-preference-row" }, node("span", {}, node("strong", { text: choice[1] }), node("small", { text: choice[2] })),
         node("input", { type: "radio", name: "card-sources", value: choice[0], checked: (state.settings.sources || "all") === choice[0], onChange: function () { state.settings.sources = choice[0]; saveState(); render(); } })));
     });
     sourceSettings.appendChild(sourceChoices);
+    if (state.settings.sources === "gemini" && !geminiReady()) sourceSettings.appendChild(node("p", { className: "settings-feedback", role: "status", text: "Connect a Gemini API key below to use this. Until then, cards come straight from Wikipedia." }));
     main.appendChild(sourceSettings);
     const gemini = node("section", { className: "settings-card gemini-settings-card" });
-    gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. Cards work without a key, straight from the websites you choose. Add one for far better results: sharper facts, explanations, and Q&A." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
+    gemini.appendChild(node("div", { className: "settings-card-heading" }, node("div", { className: "settings-icon blue" }, svg("key", 19)), node("div", {}, node("h2", { text: "Gemini API key" }), node("p", { text: "Optional. A key adds Q&A and deeper explanations. For sharper facts too, choose Gemini under Where facts come from." })), node("span", { className: "status-dot " + state.geminiStatus, text: statusLabel() })));
     gemini.appendChild(node("label", { className: "field-label", text: "Paste your API key here" }));
     const keyRow = node("div", { className: "key-input-row" });
     keyRow.appendChild(node("input", { id: "gemini-key", type: "password", value: state.key, placeholder: "Paste your API key here", autocomplete: "new-password", onInput: function (event) { cancelCardAdaptation(); cancelCardGlossary(); state.adaptationLoading = null; closeDifficultyMenu(false); state.keyEditEpoch += 1; state.key = event.target.value; clearSessionSearchCaches(); state.loadingCard = null; state.questionLoading = null; state.modelChecking = false; state.geminiStatus = "not-configured"; state.modelChecks = ALLOWED_GEMINI_MODELS.map(function (model) { return { model: model, status: "unchecked" }; }); state.generationError = ""; state.geminiConnectionToken += 1; editNativeCredential("gemini", state.key); }, onKeydown: function (event) { if (event.key === "Enter") testKey(); } }));
@@ -4117,6 +4135,8 @@
   }
   /** Limits and outages are temporary, so they keep the key in use. The card writer handles its own pauses. */
   function geminiReady() { return Boolean(state.key.trim()) && ["not-configured", "testing", "invalid", "access-denied"].indexOf(state.geminiStatus) < 0; }
+  // Other sources save Gemini for questions and explanations.
+  function geminiWritesCards(settings) { return settings.sources === "gemini" && geminiReady(); }
   function generationProgressCopy() {
     const detour = state.topicDetour && activeGenerationDetourId === state.topicDetour.id;
     if (generationSource === "gemini") return detour ? "Gemini is writing the next topic card" : "Gemini is writing the next card";
@@ -4164,7 +4184,7 @@
     return null;
   }
   async function writeCard(topic, index, quick, setup, signal) {
-    const key = geminiReady() ? state.key.trim() : "";
+    const key = geminiWritesCards(setup.settings) ? state.key.trim() : "";
     const source = key && !quick ? "gemini" : "wikipedia";
     if (generationSource !== source) { generationSource = source; render(); }
     const notice = source === "wikipedia" ? window.setTimeout(function () { if (!signal.aborted) { generationSource = "waiting"; render(); } }, WIKIPEDIA_WAIT_NOTICE_MS) : null;
@@ -4268,7 +4288,7 @@
       // Write one card, show it, then start the next.
       await cardWriter.runCardsOneByOne({
         count: requestSlots.length,
-        patienceMs: geminiReady() ? cardWriter.CARD_PATIENCE_MS : undefined,
+        patienceMs: geminiWritesCards(setup.settings) ? cardWriter.CARD_PATIENCE_MS : undefined,
         signal: run.signal,
         topics: function () {
           const promised = openSlots().map(function (slot) { return { path: slot.topicPath, difficulty: slot.difficulty }; });
@@ -4366,7 +4386,7 @@
     const cacheKey=scopedCacheKey(state.key,[action,card.topicPath,card.hook,card.title,card.body,card.claim,(card.sources||[]).map(function(source){return [source.canonicalUrl||source.url,source.extract||""];}),action==="question"?normalizedQuestion:"",action==="question"?detailed:false,action==="question"?structure:"",action==="question"?"answer-structure-v1":"",action==="question"?"question-instruction-override-v1":"",action==="question"?instructionPreference:"",action==="question"?resolutionIdentity:null,action==="question"?history:[]]);
     const cached=learningResponseCache.get(cacheKey);
     // A Wikipedia card, or any card without Gemini, gets another passage from its article.
-    const fromWikipedia=action==="learn" && (!geminiReady() || Boolean(card.provenance && card.provenance.provider==="wikipedia"));
+    const fromWikipedia=action==="learn" && (!geminiWritesCards(state.settings) || Boolean(card.provenance && card.provenance.provider==="wikipedia"));
     state[action==="learn"?"loadingCard":"questionLoading"]=card.id;state.errorByCard[errorKey]="";
     const entry={identity:identity,task:null};learningTasks.set(operationKey,entry);render();
     try{

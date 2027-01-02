@@ -38,7 +38,8 @@ export function cloudClient() {
   return client ??= createClient<Database>(CLOUD_URL, CLOUD_PUBLIC_KEY, { global: { fetch: backgroundCloudFetch }, auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 }
 export async function googleSignIn() {
-  const response = await fetch(CLOUD_URL + '/auth/v1/settings', { headers: { apikey: CLOUD_PUBLIC_KEY } });
+  const response = await fetch(CLOUD_URL + '/auth/v1/settings', { headers: { apikey: CLOUD_PUBLIC_KEY } })
+    .catch(() => { throw new Error('Google sign-in could not reach its server. Check your connection and try again. Your work remains saved on this device.'); });
   const settings = await response.json();
   if (!response.ok || !settings.external?.google) throw new Error('Google sign-in is not enabled yet. The project owner must configure Google OAuth in Supabase. Your work remains saved locally.');
   const { error } = await cloudClient().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });

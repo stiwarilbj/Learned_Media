@@ -30,7 +30,7 @@ export function referenceKey(name: string) {
 
 /** Other websites that may cover the topic, closest match first. Each card starts with a different one. */
 export function otherSites(path: readonly string[], index: number, sources: CardSources = "all"): ExtraSite[] {
-  if (sources === "wikipedia") return [];
+  if (sources !== "all") return [];
   const custom = !catalogRoots.has(path[0]), sites: ExtraSite[] = ["library"];
   if (custom || path.includes("Diseases")) sites.push("medlineplus");
   if (path[0] === "Geography") sites.push("wikivoyage");
